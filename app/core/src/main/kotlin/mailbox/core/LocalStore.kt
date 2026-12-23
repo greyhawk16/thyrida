@@ -1,0 +1,187 @@
+package mailbox.core
+
+import mailbox.protocol.Id
+import org.signal.libsignal.protocol.IdentityKey
+import org.signal.libsignal.protocol.IdentityKeyPair
+import java.util.concurrent.TimeUnit
+
+internal class Peer(
+    val id: Long,
+    val myMailbox: Id,
+    val myKey: ByteArray,
+    val mailbox: Id?,
+    val key: ByteArray?,
+    val name: String,
+    val verified: Boolean,
+    val burn: Boolean,
+    val burnRev: Long,
+    /** 상대가 아직 확인하지 않은 설정 변경의 고유 번호. */
+    val settingId: Id?,
+    val settingSentAt: Long?,
+)
+
+internal enum class InviteState { OFFERED, JOINED, WAITING, GREETED, DONE }
+
+internal class InviteRow(
+    val id: Long,
+    val state: InviteState,
+    val secret: ByteArray,
+    val created: Long,
+    val fingerprint: ByteArray,
+    val contact: Long?,
+    val helloHash: ByteArray?,
+    val name: String,
+)
+
+internal class Outgoing(val id: Long, val mailbox: Id, val body: ByteArray)
+
+/** 폰 DB의 표와 읽고 쓰는 함수. 대화 내용은 어떤 표에도 넣지 않는다. */
+internal class LocalStore(val db: Db) {
+    val identity: IdentityKeyPair
+    val registrationId: Int
+    val vaultKey: ByteArray
+
+    init {
+        db.tx {
+            SCHEMA.forEach { db.run(it) }
+            if (meta("identity") == null) {
+                setMeta("identity", IdentityKeyPair.generate().serialize())
+                setMeta("registration", (1 + random.nextInt(16380)).toString().toByteArray())
+                setMeta("vault_key", randomBytes(32))
+            }
+        }
+        identity = IdentityKeyPair(meta("identity"))
+        registrationId = String(meta("registration")!!).toInt()
+        vaultKey = meta("vault_key")!!
+    }
+
+    fun meta(key: String): ByteArray? = db.query("SELECT v FROM meta WHERE k = ?", key) { it.blob(0) }.firstOrNull()
+
+    fun setMeta(key: String, value: ByteArray?) =
+        if (value == null) db.run("DELETE FROM meta WHERE k = ?", key) else db.run("INSERT OR REPLACE INTO meta VALUES(?, ?)", key, value)
+
+    // 연락처
+
+    fun peers(): List<Peer> = selectPeers("")
+    fun peer(id: Long): Peer? = selectPeers("WHERE id = ?", id).firstOrNull()
+
+    private fun selectPeers(where: String, vararg args: Any?) = db.query(
+        """SELECT id, my_mailbox, my_key, mailbox, key, name, verified, burn, burn_rev, setting_id, setting_sent_at
+           FROM contact $where ORDER BY id""",
+        *args,
+    ) {
+        Peer(
+            it.long(0), Id(it.blob(1)), it.blob(2),
+            if (it.isNull(3)) null else Id(it.blob(3)), if (it.isNull(4)) null else it.blob(4),
+            it.text(5), it.long(6) != 0L, it.long(7) != 0L, it.long(8),
+            if (it.isNull(9)) null else Id(it.blob(9)), if (it.isNull(10)) null else it.long(10),
+        )
+    }
+
+    fun addPeer(name: String): Peer {
+        val id = db.insert(
+            "INSERT INTO contact(name, my_mailbox, my_key) VALUES(?, ?, ?)",
+            name, randomBytes(32), randomBytes(32),
+        )
+        return peer(id)!!
+    }
+
+    fun setPeerAddress(id: Long, mailbox: Id, key: ByteArray) =
+        db.run("UPDATE contact SET mailbox = ?, key = ? WHERE id = ?", mailbox.bytes, key, id)
+
+    fun peerIdentity(id: Long): IdentityKey? =
+        db.query("SELECT identity FROM contact WHERE id = ? AND identity IS NOT NULL", id) { IdentityKey(it.blob(0)) }.firstOrNull()
+
+    fun setVerified(id: Long) = db.run("UPDATE contact SET verified = 1 WHERE id = ?", id)
+
+    /** 새 설정. [settingId]가 있으면 상대에게 알려야 한다. */
+    fun setBurn(id: Long, on: Boolean, rev: Long, settingId: Id?) = db.run(
+        "UPDATE contact SET burn = ?, burn_rev = ?, setting_id = ?, setting_sent_at = NULL WHERE id = ?",
+        if (on) 1L else 0L, rev, settingId?.bytes, id,
+    )
+
+    fun settingSent(id: Long, now: Long) = db.run("UPDATE contact SET setting_sent_at = ? WHERE id = ?", now, id)
+    fun settingConfirmed(id: Long) = db.run("UPDATE contact SET setting_id = NULL, setting_sent_at = NULL WHERE id = ?", id)
+
+    fun removePeer(id: Long) {
+        db.run("DELETE FROM contact WHERE id = ?", id)
+        db.run("DELETE FROM session WHERE contact = ?", id)
+        db.run("DELETE FROM received WHERE contact = ?", id)
+        db.run("DELETE FROM vaulted WHERE contact = ?", id)
+    }
+
+    // 받은 번호
+
+    fun isReceived(contact: Long, id: Id) =
+        db.query("SELECT 1 FROM received WHERE contact = ? AND id = ?", contact, id.bytes) { }.isNotEmpty()
+
+    /** 보관함에는 썼지만 세션은 아직 저장하지 못한 메시지인지. */
+    fun isVaulted(contact: Long, id: Id) =
+        db.query("SELECT 1 FROM vaulted WHERE contact = ? AND id = ?", contact, id.bytes) { }.isNotEmpty()
+
+    fun markVaulted(contact: Long, id: Id) = db.run("INSERT OR IGNORE INTO vaulted VALUES(?, ?)", contact, id.bytes)
+
+    fun markReceived(contact: Long, id: Id, now: Long) {
+        db.run("INSERT OR IGNORE INTO received VALUES(?, ?, ?)", contact, id.bytes, day(now))
+        db.run("DELETE FROM vaulted WHERE contact = ? AND id = ?", contact, id.bytes)
+    }
+
+    fun pruneReceived(now: Long) = db.run("DELETE FROM received WHERE day < ?", day(now) - RECEIVED_DAYS)
+
+    // 초대
+
+    fun invites(): List<InviteRow> = db.query(
+        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name FROM invite ORDER BY created, id",
+    ) {
+        InviteRow(
+            it.long(0), InviteState.valueOf(it.text(1)), it.blob(2), it.long(3), it.blob(4),
+            if (it.isNull(5)) null else it.long(5), if (it.isNull(6)) null else it.blob(6), it.text(7),
+        )
+    }
+
+    fun setInvite(id: Long, state: InviteState, contact: Long) =
+        db.run("UPDATE invite SET state = ?, contact = ? WHERE id = ?", state.name, contact, id)
+
+    /** 인사를 받았다. 1회용 키를 함께 지운다. */
+    fun joinInvite(id: Long, contact: Long, helloHash: ByteArray) = db.run(
+        "UPDATE invite SET state = ?, contact = ?, hello_hash = ?, prekey = NULL, signed = NULL, kyber = NULL WHERE id = ?",
+        InviteState.JOINED.name, contact, helloHash, id,
+    )
+
+    fun removeInvite(id: Long) {
+        db.run("DELETE FROM invite WHERE id = ?", id)
+        db.run("DELETE FROM outgoing WHERE invite = ?", id)
+    }
+
+    fun queue(invite: Long, mailbox: Id, body: ByteArray) =
+        db.run("INSERT INTO outgoing(invite, mailbox, body) VALUES(?, ?, ?)", invite, mailbox.bytes, body)
+
+    fun outgoing(): List<Outgoing> =
+        db.query("SELECT id, mailbox, body FROM outgoing ORDER BY id") { Outgoing(it.long(0), Id(it.blob(1)), it.blob(2)) }
+
+    fun sent(outgoing: Long) = db.run("DELETE FROM outgoing WHERE id = ?", outgoing)
+
+    companion object {
+        const val RECEIVED_DAYS = 14L
+        fun day(ms: Long) = TimeUnit.MILLISECONDS.toDays(ms)
+
+        private val SCHEMA = listOf(
+            "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v BLOB NOT NULL)",
+            """CREATE TABLE IF NOT EXISTS contact(
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                 my_mailbox BLOB NOT NULL, my_key BLOB NOT NULL, mailbox BLOB, key BLOB, identity BLOB,
+                 verified INTEGER NOT NULL DEFAULT 0, burn INTEGER NOT NULL DEFAULT 0, burn_rev INTEGER NOT NULL DEFAULT 0,
+                 setting_id BLOB, setting_sent_at INTEGER)""",
+            "CREATE TABLE IF NOT EXISTS session(contact INTEGER PRIMARY KEY, record BLOB NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS received(contact INTEGER, id BLOB, day INTEGER NOT NULL, PRIMARY KEY(contact, id))",
+            "CREATE TABLE IF NOT EXISTS vaulted(contact INTEGER, id BLOB, PRIMARY KEY(contact, id))",
+            "CREATE TABLE IF NOT EXISTS slot(n INTEGER PRIMARY KEY, tag BLOB NOT NULL)",
+            """CREATE TABLE IF NOT EXISTS invite(
+                 id INTEGER PRIMARY KEY, state TEXT NOT NULL, secret BLOB NOT NULL, created INTEGER NOT NULL,
+                 fingerprint BLOB NOT NULL, contact INTEGER, hello_hash BLOB, name TEXT NOT NULL,
+                 prekey BLOB, signed BLOB, kyber BLOB)""",
+            """CREATE TABLE IF NOT EXISTS outgoing(
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, invite INTEGER NOT NULL, mailbox BLOB NOT NULL, body BLOB NOT NULL)""",
+        )
+    }
+}

@@ -1,0 +1,137 @@
+package mailbox.harness
+
+import mailbox.core.Contact
+import mailbox.core.Engine
+import mailbox.core.EngineEvents
+import mailbox.core.Message
+import mailbox.core.Probe
+import mailbox.core.Status
+import mailbox.core.Step
+import mailbox.protocol.Id
+import mailbox.protocol.hex
+import mailbox.server.Core
+import mailbox.server.VaultStep
+import org.signal.libsignal.protocol.message.CiphertextMessage
+import org.signal.libsignal.protocol.message.PreKeySignalMessage
+import org.signal.libsignal.protocol.message.SignalMessage
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.Path
+import kotlin.io.path.exists
+
+/** 앱 프로세스가 죽었다. Error라서 엔진이 잡아 뒷정리를 할 수 없다. */
+class Killed(val step: Step) : Error("killed at $step")
+
+/** 서버가 보관함을 쓰다가 죽었다. */
+class ServerKilled : Error("server killed")
+
+fun tempDir(): Path {
+    val shm = Path("/dev/shm")
+    return if (shm.exists()) Files.createTempDirectory(shm, "mailbox") else Files.createTempDirectory("mailbox")
+}
+
+/** 나간 암호문마다 (래칫 키, 순번)이 처음인지 확인한다. 같은 쌍이 다른 암호문에 다시 나오면 메시지 키 재사용이다. */
+class KeyLedger {
+    private val seen = HashMap<String, String>()
+    val count: Int get() = seen.size
+
+    @Synchronized
+    fun record(payload: ByteArray) {
+        val (key, hash) = describe(payload)
+        val before = seen.put(key, hash)
+        check(before == null || before == hash) { "message key reused: $key" }
+    }
+
+    companion object {
+        fun describe(payload: ByteArray): Pair<String, String> {
+            val body = payload.copyOfRange(1, payload.size)
+            val m = if (payload[0].toInt() == CiphertextMessage.PREKEY_TYPE) PreKeySignalMessage(body).whisperMessage else SignalMessage(body)
+            val hash = MessageDigest.getInstance("SHA-256").digest(m.serialize()).hex()
+            return "${m.senderRatchetKey.serialize().hex()}:${m.counter}" to hash
+        }
+    }
+}
+
+class World(val dir: Path) : AutoCloseable {
+    var now = TimeUnit.DAYS.toMillis(20_000)
+    var onServerStep: (VaultStep) -> Unit = {}
+    val keys = KeyLedger()
+    var core = open()
+        private set
+
+    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) })
+
+    fun restartServer() {
+        core.close()
+        core = open()
+    }
+
+    override fun close() {
+        core.close()
+        dir.toFile().deleteRecursively()
+    }
+}
+
+/** 폰 한 대. [restart]는 메모리를 모두 버리고 DB 파일만으로 다시 시작한다. */
+class Phone(val world: World, val name: String) : EngineEvents, Probe {
+    private val key = DeviceKey.generate()
+    val member: Id = world.core.members.add(key.publicKey)
+    private val path = world.dir.resolve("$name.db")
+    private var db = JdbcDb(path, durable = false)
+    private var link: LoopbackLink? = null
+
+    var onStep: (Step) -> Unit = {}
+    var fault: () -> LoopbackLink.Fault = { LoopbackLink.Fault.NONE }
+    val shownBurns = mutableListOf<Message>()
+    val statuses = HashMap<Id, Status>()
+    var undecryptable = 0
+    var conflicts = 0
+    var burnWaiting = 0
+
+    var engine = build()
+        private set
+
+    private fun build() = Engine(db, member, key, this, { world.now }, this)
+
+    suspend fun connect() {
+        val l = LoopbackLink(world.core, engine) { fault() }
+        link = l
+        engine.connect(l)
+    }
+
+    /** [lingering]이면 서버가 옛 연결이 끊긴 것을 아직 모른다. */
+    fun restart(lingering: Boolean = false) {
+        if (!lingering) link?.close()
+        db.close()
+        db = JdbcDb(path, durable = false)
+        engine = build()
+    }
+
+    override fun at(step: Step) = onStep(step)
+    override fun sending(ciphertext: ByteArray) = world.keys.record(ciphertext)
+    override fun onBurnMessage(message: Message) { shownBurns += message }
+    override fun onStatus(contact: Long, message: Id, status: Status) { statuses[message] = status }
+    override fun onUndecryptable(contact: Long) { undecryptable++ }
+    override fun onInviteConflict(contact: Long) { conflicts++ }
+    override fun onBurnWaiting(contact: Long) { burnWaiting++ }
+
+    suspend fun contact(peer: String): Contact? = engine.contacts().find { it.name == peer }
+    suspend fun id(peer: String): Long = contact(peer)!!.id
+
+    suspend fun fullHistory(peer: String): List<Message> {
+        do { val more = engine.loadOlder() } while (more)
+        return engine.history(id(peer))
+    }
+
+    suspend fun open(peer: String) = engine.openConversation(id(peer))
+    suspend fun texts(peer: String) = engine.history(id(peer)).map { it.text }
+}
+
+suspend fun link(a: Phone, b: Phone) {
+    b.engine.acceptInvite(a.engine.createInvite(b.name), a.name)
+    a.engine.sync()
+    b.engine.sync()
+    check(a.contact(b.name)!!.connected && b.contact(a.name)!!.connected)
+}

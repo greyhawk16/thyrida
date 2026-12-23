@@ -1,0 +1,174 @@
+package mailbox.server
+
+import mailbox.protocol.Id
+import mailbox.protocol.Limits
+import mailbox.protocol.Push
+import mailbox.protocol.Request
+import mailbox.protocol.Response
+import mailbox.protocol.SlotData
+import mailbox.protocol.authPayload
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Collections
+import java.util.concurrent.TimeUnit
+
+class CoreTest {
+    @TempDir
+    lateinit var dir: Path
+    private var now = TimeUnit.DAYS.toMillis(20_000)
+    private lateinit var core: Core
+
+    @BeforeEach
+    fun start() {
+        core = Core(dir, { now })
+    }
+
+    @AfterEach
+    fun stop() = core.close()
+
+    private inner class Client(val key: KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()) {
+        val member = core.members.add(key.public.encoded)
+        lateinit var challenge: ByteArray
+        val notices = mutableListOf<Id>()
+        var kicked = false
+        val session = core.connect(
+            { p -> when (p) { is Push.Hello -> challenge = p.challenge; is Push.NewMail -> notices += p.mailbox } },
+            { kicked = true },
+        ).also { it.start() }
+
+        fun sign(data: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run { initSign(key.private); update(data); sign() }
+        fun auth() = session.handle(Request.Auth(member, sign(authPayload(challenge, member))))
+        fun ask(r: Request) = session.handle(r)
+    }
+
+    private fun box() = Id(randomBytes(Limits.MAILBOX_ID))
+    private fun body() = randomBytes(1024)
+
+    @Test
+    @DisplayName("인증하지 않은 연결은 아무것도 할 수 없다")
+    fun authRequired() {
+        val c = Client()
+        val box = box()
+        val requests = listOf(
+            Request.Listen(listOf(box)), Request.Put(box, 7, body()), Request.Fetch(box, emptyList()),
+            Request.Delete(box, Id(randomBytes(16))), Request.VaultHead, Request.VaultRead(listOf(0)),
+        )
+        requests.forEach { assertEquals(Response.Refused, c.ask(it)) }
+        // 남의 번호로, 또는 다른 난수에 한 서명으로는 들어올 수 없다.
+        val other = Client()
+        assertEquals(Response.Refused, c.ask(Request.Auth(other.member, c.sign(authPayload(c.challenge, other.member)))))
+        assertEquals(Response.Refused, c.ask(Request.Auth(c.member, c.sign(authPayload(other.challenge, c.member)))))
+        assertEquals(Response.Ok, c.auth())
+    }
+
+    @Test
+    @DisplayName("같은 가입자가 새로 접속하면 옛 연결의 늦은 요청은 거절된다")
+    fun newConnectionRevokesOld() {
+        val old = Client()
+        old.auth()
+        val tag = (old.ask(Request.VaultHead) as Response.Vault).tag
+        val new = Client(old.key)
+        assertEquals(old.member, new.member)
+        assertEquals(Response.Ok, new.auth())
+        assertTrue(old.kicked)
+        val late = Request.VaultWrite(tag, Id(randomBytes(16)), listOf(SlotData(0, randomBytes(Limits.SLOT_SIZE))))
+        assertEquals(Response.Refused, old.ask(late))
+        assertEquals(tag, (new.ask(Request.VaultHead) as Response.Vault).tag)
+    }
+
+    @Test
+    @DisplayName("봉투는 넣은 순서대로 나오고, 듣는 사람만 꺼내고 지운다")
+    fun mailbox() {
+        val a = Client().apply { auth() }
+        val b = Client().apply { auth() }
+        val box = box()
+        b.ask(Request.Listen(listOf(box)))
+        val bodies = List(70) { body() }
+        bodies.forEach { assertEquals(Response.Ok, a.ask(Request.Put(box, 7, it))) }
+        assertEquals(70, b.notices.size)
+        assertEquals(Response.Refused, a.ask(Request.Fetch(box, emptyList())))
+
+        val got = mutableListOf<ByteArray>()
+        var page: Response.Mails
+        do {
+            page = b.ask(Request.Fetch(box, emptyList())) as Response.Mails
+            page.mails.forEach { got += it.body; b.ask(Request.Delete(box, it.id)) }
+        } while (page.more)
+        assertEquals(bodies.map { it.toList() }, got.map { it.toList() })
+        assertEquals(0, core.mailboxes.count())
+    }
+
+    @Test
+    @DisplayName("이미 든 봉투는 빼고 준다")
+    fun exclude() {
+        val a = Client().apply { auth() }
+        val box = box()
+        a.ask(Request.Listen(listOf(box)))
+        repeat(2) { a.ask(Request.Put(box, 7, body())) }
+        val all = (a.ask(Request.Fetch(box, emptyList())) as Response.Mails).mails
+        val rest = (a.ask(Request.Fetch(box, listOf(all[0].id))) as Response.Mails).mails
+        assertEquals(listOf(all[1].id), rest.map { it.id })
+    }
+
+    @Test
+    @DisplayName("크기가 정해진 셋이 아니거나, 보관 기간이 길거나, 우편함이 차면 받지 않는다")
+    fun limits() {
+        val a = Client().apply { auth() }
+        val box = box()
+        assertEquals(Response.Refused, a.ask(Request.Put(box, 7, randomBytes(1000))))
+        assertEquals(Response.Refused, a.ask(Request.Put(box, 8, body())))
+        repeat(Limits.MAILBOX_CAPACITY) { assertEquals(Response.Ok, a.ask(Request.Put(box, 7, body()))) }
+        assertEquals(Response.MailboxFull, a.ask(Request.Put(box, 7, body())))
+    }
+
+    @Test
+    @DisplayName("7일이 지나면 지우고, 지운 봉투와 우편함 번호는 DB와 WAL 파일에 없다")
+    fun expiryLeavesNothingInFiles() {
+        val a = Client().apply { auth() }
+        val box = box()
+        val body = body()
+        a.ask(Request.Put(box, 7, body))
+        now += TimeUnit.DAYS.toMillis(7)
+        core.housekeeping()
+        assertEquals(1, core.mailboxes.count())
+        now += TimeUnit.DAYS.toMillis(1)
+        core.housekeeping()
+        assertEquals(0, core.mailboxes.count())
+        for (name in listOf("mail.db", "mail.db-wal")) {
+            val bytes = Files.readAllBytes(dir.resolve(name)).toList()
+            assertFalse(Collections.indexOfSubList(bytes, box.bytes.toList()) >= 0, name)
+            assertFalse(Collections.indexOfSubList(bytes, body.copyOf(64).toList()) >= 0, name)
+        }
+    }
+
+    @Test
+    @DisplayName("내보내면 연결이 끊기고 보관함 파일이 사라진다")
+    fun remove() {
+        val a = Client().apply { auth() }
+        a.ask(Request.VaultHead)
+        core.remove(a.member)
+        assertTrue(a.kicked)
+        assertEquals(Response.Refused, a.ask(Request.VaultHead))
+        assertTrue(core.members.list().isEmpty())
+        assertEquals(0, Files.list(dir.resolve("vaults")).use { it.count() })
+    }
+
+    @Test
+    @DisplayName("같은 기기 공개키로 다시 가입하면 같은 번호를 준다")
+    fun addIsIdempotent() {
+        val c = Client()
+        assertEquals(c.member, core.members.add(c.key.public.encoded))
+        assertEquals(1, core.members.list().size)
+    }
+}

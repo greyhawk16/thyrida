@@ -1,0 +1,96 @@
+package mailbox.core
+
+import mailbox.protocol.ByteReader
+import mailbox.protocol.ByteWriter
+import mailbox.protocol.Id
+import mailbox.protocol.MalformedException
+import java.util.Base64
+
+enum class Status {
+    /** 받은 메시지. */
+    RECEIVED,
+
+    /** 보관함에는 있지만 서버가 아직 우편함에 넣지 못했다. */
+    SENDING,
+
+    /** 상대 우편함에 들어갔다. */
+    SENT,
+
+    /** 상대 앱이 받았다. */
+    DELIVERED,
+
+    /** 7일 안에 보내지 못했거나, "받음"을 더는 기다리지 않는다. */
+    UNCONFIRMED,
+}
+
+class Message(
+    val id: Id,
+    val contact: Long,
+    val outgoing: Boolean,
+    val status: Status,
+    val time: Long,
+    val text: String,
+    val burn: Boolean,
+)
+
+class Contact(
+    val id: Long,
+    val name: String,
+    /** 상대의 우편함을 아직 모르면 false. 보낼 수 없다. */
+    val connected: Boolean,
+    val verified: Boolean,
+    /** 지금 보내는 메시지에 burn-after-read를 적용하는지. */
+    val burn: Boolean,
+    /** 바꾼 설정을 상대가 아직 확인하지 않았다. */
+    val burnPending: Boolean,
+)
+
+class Conversation(val contact: Long, val lastTime: Long, val unread: Int)
+
+/** QR에 담는 상대 연결 초대. 서버 정보는 넣지 않는다. */
+class Invite(internal val secret: ByteArray, internal val fingerprint: ByteArray) {
+    fun encode(): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteWriter().u8(1).raw(secret).raw(fingerprint).done())
+
+    companion object {
+        /** @throws MalformedException 초대가 아니거나 모르는 버전이면 */
+        fun decode(text: String): Invite {
+            val data = try {
+                Base64.getUrlDecoder().decode(text)
+            } catch (_: IllegalArgumentException) {
+                throw MalformedException("not an invite")
+            }
+            val r = ByteReader(data)
+            if (r.u8() != 1) throw MalformedException("unknown invite version")
+            return Invite(r.raw(32), r.raw(32)).also { r.end() }
+        }
+    }
+}
+
+/** 엔진이 앱에 알리는 일. 엔진 잠금 안에서 부르므로 오래 걸리는 일을 하면 안 된다. */
+interface EngineEvents {
+    fun onMessage(message: Message) {}
+
+    /** 화면에 바로 보여야 한다. 돌아오면 엔진이 메시지 키를 버리므로 다시 받을 수 없다. */
+    fun onBurnMessage(message: Message) {}
+
+    /** 열지 않은 burn-after-read 메시지가 있다. */
+    fun onBurnWaiting(contact: Long) {}
+    fun onStatus(contact: Long, message: Id, status: Status) {}
+    fun onContactChanged(contact: Long) {}
+
+    /** 같은 초대에 두 명이 응답해 연결을 취소했다. 새 초대를 만들어야 한다. */
+    fun onInviteConflict(contact: Long) {}
+
+    /** 상대가 보낸 메시지를 풀 수 없어 버렸다. */
+    fun onUndecryptable(contact: Long) {}
+
+    /** 상대가 더 새로운 앱으로 보낸 메시지가 있다. */
+    fun onUpdateNeeded() {}
+}
+
+/** 서버가 준 보관함이 마지막으로 쓴 것과 다르다. 서버가 예전 내용을 돌려줬거나 고쳤다. */
+class VaultRolledBack(message: String) : Exception(message)
+
+/** "보내는 중"인 메시지가 너무 많다. */
+class OutboxFull : Exception("too many unsent messages")

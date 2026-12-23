@@ -1,0 +1,95 @@
+package mailbox.server
+
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readBytes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.onFailure
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import mailbox.protocol.Limits
+import mailbox.protocol.MalformedException
+import mailbox.protocol.Wire
+import java.nio.file.Path
+import kotlin.io.path.Path
+import kotlin.system.exitProcess
+import kotlin.time.Duration.Companion.seconds
+
+/** 연결마다 메모리에서만 재는 전송 속도 제한. 넘으면 끊지 않고 천천히 받는다. */
+private class Throttle(private val perSecond: Double, private val burst: Double) {
+    private var tokens = burst
+    private var last = System.nanoTime()
+
+    suspend fun take() {
+        val now = System.nanoTime()
+        tokens = minOf(burst, tokens + (now - last) / 1e9 * perSecond) - 1
+        last = now
+        if (tokens < 0) delay((-tokens / perSecond * 1000).toLong())
+    }
+}
+
+/** TLS는 3단계 배포에서 붙인다. 그 전에는 이 컴퓨터 안에서만 접속할 수 있다. */
+fun startServer(core: Core, port: Int): EmbeddedServer<*, *> = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+    install(WebSockets) {
+        pingPeriod = 20.seconds
+        timeout = 20.seconds
+        maxFrameSize = Limits.FRAME_MAX.toLong()
+    }
+    launch(Dispatchers.IO) {
+        while (isActive) {
+            core.housekeeping()
+            delay(10.seconds)
+        }
+    }
+    routing {
+        webSocket("/v1") {
+            // 받는 쪽이 너무 느려 넘치면 끊는다. 알림만 버리면 앱이 새 메시지를 모르고 지나간다.
+            val out = Channel<ByteArray>(256)
+            val session = core.connect(
+                push = { p -> out.trySend(Wire.encode(p)).onFailure { out.close() } },
+                kick = { out.close() },
+            )
+            val writer = launch {
+                for (frame in out) send(Frame.Binary(true, frame))
+                close()
+            }
+            val throttle = Throttle(perSecond = 100.0, burst = 500.0)
+            try {
+                session.start()
+                for (frame in incoming) {
+                    if (frame !is Frame.Binary) break
+                    val (seq, req) = Wire.decodeRequest(frame.readBytes())
+                    if (seq == 0) break
+                    throttle.take()
+                    val res = withContext(Dispatchers.IO) { session.handle(req) }
+                    out.trySend(Wire.encode(seq, res)).onFailure { break }
+                }
+            } catch (_: MalformedException) {
+                // 연결만 끊는다. 내용은 기록하지 않는다.
+            } finally {
+                session.close()
+                writer.cancel()
+            }
+        }
+    }
+}
+
+fun main(args: Array<String>) {
+    val usage = "사용법: server <데이터 폴더> <포트>"
+    val dir: Path = Path(args.getOrNull(0) ?: run { println(usage); exitProcess(2) })
+    val port = args.getOrNull(1)?.toIntOrNull() ?: run { println(usage); exitProcess(2) }
+    val core = Core(dir)
+    startServer(core, port).start(wait = true)
+}

@@ -1,0 +1,251 @@
+package mailbox.harness
+
+import kotlinx.coroutines.runBlocking
+import mailbox.core.LinkLost
+import mailbox.core.Status
+import mailbox.core.Step
+import mailbox.core.VaultRolledBack
+import mailbox.protocol.Limits
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.nio.file.Files
+
+class EngineTest {
+    private val world = World(tempDir())
+    private val a = Phone(world, "a")
+    private val b = Phone(world, "b")
+
+    @AfterEach
+    fun close() = world.close()
+
+    private fun connected(body: suspend () -> Unit) = runBlocking {
+        a.connect()
+        b.connect()
+        link(a, b)
+        body()
+        assertEquals(0, a.undecryptable + b.undecryptable)
+    }
+
+    @Test
+    @DisplayName("메시지가 오가고 받음이 표시된다")
+    fun exchangeWithReceipts() = connected {
+        a.open("b")
+        a.engine.send(a.id("b"), "안녕")
+        assertEquals(Status.SENT, a.fullHistory("b").single().status)
+        b.engine.sync()
+        assertEquals(1, b.engine.conversations().single().unread)
+        b.open("a")
+        assertEquals(0, b.engine.conversations().single().unread)
+        b.engine.send(b.id("a"), "반가워")
+        a.engine.sync()
+        assertEquals(listOf("안녕" to Status.DELIVERED, "반가워" to Status.RECEIVED), a.fullHistory("b").map { it.text to it.status })
+        assertEquals(listOf("안녕", "반가워"), b.texts("a"))
+        assertEquals(a.engine.safetyNumber(a.id("b")), b.engine.safetyNumber(b.id("a")))
+    }
+
+    @Test
+    @DisplayName("앱을 다시 켜도 대화가 보관함에서 돌아온다")
+    fun historySurvivesRestart() = connected {
+        a.open("b")
+        val long = "가".repeat(4_000)
+        a.engine.send(a.id("b"), "짧은 것")
+        a.engine.send(a.id("b"), long)
+        b.engine.sync()
+        b.restart()
+        b.connect()
+        assertEquals(listOf("짧은 것", long), b.texts("a"))
+    }
+
+    @Test
+    @DisplayName("burn 메시지는 열 때 보이고 보관함과 디스크에 남지 않는다")
+    fun burnLeavesNothingBehind() = connected {
+        a.open("b")
+        b.open("a")
+        a.engine.setBurn(a.id("b"), true)
+        assertTrue(a.contact("b")!!.burnPending)
+        b.engine.sync()
+        a.engine.sync()
+        assertFalse(a.contact("b")!!.burnPending)
+        assertTrue(b.contact("a")!!.burn)
+        b.engine.closeConversation(b.id("a"))
+
+        a.engine.send(a.id("b"), "비밀")
+        b.engine.sync()
+        assertEquals(1, b.burnWaiting)
+        assertTrue(b.shownBurns.isEmpty())
+        // 열지 않고 꺼져도 다시 온다.
+        b.restart()
+        b.connect()
+        assertEquals(2, b.burnWaiting)
+        b.open("a")
+        assertEquals("비밀", b.shownBurns.single().text)
+        a.engine.sync()
+        assertEquals(Status.DELIVERED, a.engine.burnMessages(a.id("b")).single().status)
+        b.engine.closeConversation(b.id("a"))
+        assertTrue(b.engine.burnMessages(b.id("a")).isEmpty())
+        assertTrue(a.texts("b").isEmpty() && b.texts("a").isEmpty())
+    }
+
+    @Test
+    @DisplayName("열지 않은 burn 뒤로 일반 메시지가 많이 와도 burn을 풀 수 있다")
+    fun burnStaysReadableBehindManyMessages() = connected {
+        a.open("b")
+        a.engine.setBurn(a.id("b"), true)
+        a.engine.send(a.id("b"), "비밀")
+        a.engine.setBurn(a.id("b"), false)
+        repeat(300) {
+            a.engine.send(a.id("b"), "일반 $it")
+            b.engine.sync()
+            a.engine.sync()
+        }
+        b.open("a")
+        assertEquals("비밀", b.shownBurns.single().text)
+        assertEquals(300, b.fullHistory("a").size)
+    }
+
+    @Test
+    @DisplayName("burn을 동시에 켜고 끄면 켜는 쪽으로 모인다")
+    fun simultaneousBurnSettingsConverge() = connected {
+        a.open("b")
+        b.open("a")
+        a.engine.setBurn(a.id("b"), true)
+        b.engine.sync()
+        a.engine.sync()
+        // 서로 모르는 채로: a는 껐다가 다시 켜고, b는 끈다.
+        a.engine.setBurn(a.id("b"), false)
+        a.engine.setBurn(a.id("b"), true)
+        world.now += 1
+        b.engine.disconnect()
+        assertThrows<LinkLost> { runBlocking { b.engine.setBurn(b.id("a"), false) } }
+        b.connect()
+        repeat(3) { a.engine.sync(); b.engine.sync() }
+        assertEquals(a.contact("b")!!.burn, b.contact("a")!!.burn)
+        assertTrue(a.contact("b")!!.burn)
+    }
+
+    @Test
+    @DisplayName("대화를 지우면 서버의 칸이 바뀌고 다시 온 메시지도 되살아나지 않는다")
+    fun deletedConversationStaysDeleted() = connected {
+        a.open("b")
+        b.onStep = { if (it == Step.RECEIVE_SAVED) throw Killed(it) }
+        a.engine.send(a.id("b"), "지울 말")
+        assertThrows<Killed> { runBlocking { b.engine.sync() } }
+        b.onStep = {}
+        b.restart()
+        b.fault = { LoopbackLink.Fault.NONE }
+        b.connect()
+        b.engine.deleteConversation(b.id("a"))
+        assertTrue(b.fullHistory("a").isEmpty())
+        // 같은 봉투가 다시 와도 받은 번호로 걸러진다.
+        b.restart()
+        b.connect()
+        assertTrue(b.fullHistory("a").isEmpty())
+        assertTrue(b.engine.conversations().isEmpty())
+    }
+
+    @Test
+    @DisplayName("보관함이 가득 차면 오래된 것부터 사라지고 최근 것은 모두 남는다")
+    fun fullVaultDropsOldest() = connected {
+        a.open("b")
+        val total = 180
+        repeat(total) { i ->
+            a.engine.send(a.id("b"), "$i:" + "x".repeat(11_900))
+            b.engine.sync()
+            a.engine.sync()
+        }
+        b.restart()
+        b.connect()
+        val got = b.fullHistory("a").map { it.text.substringBefore(':').toInt() }
+        assertTrue(got.size in 150 until total, "남은 메시지 ${got.size}")
+        assertEquals((total - got.size until total).toList(), got)
+    }
+
+    @Test
+    @DisplayName("7일이 지난 보내는 중 메시지는 다시 보내지 않는다")
+    fun staleUnsentMessageIsNotResent() = connected {
+        a.open("b")
+        a.fault = { LoopbackLink.Fault.NONE }
+        a.onStep = { if (it == Step.SEND_STORED) throw Killed(it) }
+        assertThrows<Killed> { runBlocking { a.engine.send(a.id("b"), "늦은 말") } }
+        a.onStep = {}
+        a.restart()
+        world.now += 8 * 86_400_000L
+        a.connect()
+        assertEquals(Status.UNCONFIRMED, a.fullHistory("b").single().status)
+        b.engine.sync()
+        assertTrue(b.fullHistory("a").isEmpty())
+    }
+
+    @Test
+    @DisplayName("서버가 보관함을 예전 것으로 되돌리면 알아챈다")
+    fun vaultRollbackIsDetected() = connected {
+        a.open("b")
+        a.engine.send(a.id("b"), "하나")
+        world.restartServer()
+        val file = world.dir.resolve("server/vaults/${a.member}.vault")
+        val old = Files.readAllBytes(file)
+        a.connect()
+        a.engine.send(a.id("b"), "둘")
+        val new = Files.readAllBytes(file)
+        a.restart()
+
+        // 통째로 되돌린 경우
+        world.restartServer()
+        Files.write(file, old)
+        assertThrows<VaultRolledBack> { runBlocking { a.connect() } }
+        // 표식은 그대로 두고 칸만 되돌린 경우
+        world.restartServer()
+        Files.write(file, new.copyOf(Limits.SLOT_SIZE) + old.copyOfRange(Limits.SLOT_SIZE, old.size))
+        assertThrows<VaultRolledBack> { runBlocking { a.connect() } }
+        // 제대로 된 것을 주면 다시 열린다.
+        world.restartServer()
+        Files.write(file, new)
+        a.connect()
+        assertEquals(listOf("하나", "둘"), a.texts("b"))
+    }
+
+    @Test
+    @DisplayName("같은 초대에 둘이 응답하면 연결을 취소한다")
+    fun secondGuestCancelsInvite() = runBlocking {
+        val c = Phone(world, "c")
+        listOf(a, b, c).forEach { it.connect() }
+        // 둘 다 초대를 받아 간 뒤 응답하도록, 초대 봉투가 지워지기 전에 죽인다.
+        val invite = a.engine.createInvite("b")
+        b.onStep = { if (it == Step.OFFER_ACCEPTED) throw Killed(it) }
+        assertThrows<Killed> { runBlocking { b.engine.acceptInvite(invite, "a") } }
+        c.engine.acceptInvite(invite, "a")
+        a.engine.sync()
+        assertNotNull(a.contact("b"))
+        b.onStep = {}
+        b.restart()
+        b.connect()
+        a.engine.sync()
+        assertEquals(1, a.conflicts)
+        assertNull(a.contact("b"))
+    }
+
+    @Test
+    @DisplayName("서버에 저장된 것에는 신원 키가 없다")
+    fun serverNeverSeesIdentityKey() = runBlocking {
+        a.connect()
+        b.connect()
+        link(a, b)
+        a.open("b")
+        a.engine.send(a.id("b"), "첫 말")
+        val identity = JdbcDb(world.dir.resolve("a.db")).use { db ->
+            db.query("SELECT v FROM meta WHERE k = 'identity'") { org.signal.libsignal.protocol.IdentityKeyPair(it.blob(0)) }.single()
+        }.publicKey.serialize().drop(1)
+        Files.walk(world.dir.resolve("server")).use { paths ->
+            paths.filter(Files::isRegularFile).forEach { f ->
+                assertTrue(java.util.Collections.indexOfSubList(Files.readAllBytes(f).toList(), identity) < 0, "$f")
+            }
+        }
+    }
+}

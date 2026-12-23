@@ -1,0 +1,120 @@
+package mailbox.harness
+
+import kotlinx.coroutines.runBlocking
+import mailbox.core.Engine
+import mailbox.core.EngineEvents
+import mailbox.protocol.Id
+import mailbox.protocol.hex
+import mailbox.protocol.unhex
+import mailbox.server.Core
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import java.io.File
+import java.net.ServerSocket
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.readLines
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.random.Random
+
+/** 앱 두 개와 서버를 실제 프로세스로 띄우고 kill -9로 죽인다. 소켓과 WebSocket도 실제로 쓴다. */
+class SigKillTest {
+    private val dir = tempDir()
+
+    private fun start(main: String, vararg args: String): Process {
+        // libsignal이 네이티브 파일을 임시 폴더에 풀어 놓는데, 죽으면 지우지 못한다.
+        val tmp = dir.resolve("tmp").also { it.toFile().pruneOldest(); it.createDirectories() }
+        return ProcessBuilder(
+            File(System.getProperty("java.home"), "bin/java").path, "-Xmx256m", "-XX:TieredStopAtLevel=1", "-Djava.io.tmpdir=$tmp",
+            "-cp", System.getProperty("java.class.path"), main, *args,
+        ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(dir.resolve("log").toFile())).start()
+    }
+
+    /** 살아 있는 프로세스가 쓰는 최근 것은 남긴다. */
+    private fun File.pruneOldest() {
+        listFiles()?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { it.deleteRecursively() }
+    }
+
+    @Test
+    @DisplayName("프로세스를 kill -9로 되풀이해 죽여도 유실, 중복, 메시지 키 재사용이 없다")
+    fun kill9() {
+        val seconds = Integer.getInteger("sigkill.seconds", 40)
+        val rnd = Random(System.nanoTime())
+        val port = ServerSocket(0).use { it.localPort }
+        val server = dir.resolve("server")
+        val names = listOf("a", "b")
+        Core(server).use { core ->
+            for (n in names) {
+                val key = DeviceKey.generate()
+                key.save(dir.resolve("$n.key"))
+                dir.resolve("$n.member").writeText(core.members.add(key.publicKey).bytes.hex())
+            }
+        }
+        val launch = listOf(
+            { start("mailbox.server.MainKt", server.toString(), port.toString()) },
+            { start("mailbox.harness.BotKt", dir.toString(), "a", "b", "ws://127.0.0.1:$port/v1") },
+            { start("mailbox.harness.BotKt", dir.toString(), "b", "a", "ws://127.0.0.1:$port/v1") },
+        )
+        val running = launch.map { it() }.toMutableList()
+        val kills = IntArray(3)
+        try {
+            val end = System.nanoTime() + seconds * 1_000_000_000L
+            Thread.sleep(2_500)
+            while (System.nanoTime() < end) {
+                Thread.sleep(rnd.nextLong(100, 1_500))
+                val i = rnd.nextInt(3)
+                assertTrue(running[i].isAlive, { "저절로 죽음: " + dir.resolve("log").readText().takeLast(3_000) })
+                running[i].destroyForcibly().waitFor()
+                kills[i]++
+                running[i] = launch[i]()
+            }
+        } finally {
+            running.forEach { it.destroyForcibly().waitFor() }
+        }
+        verify(server, names, kills)
+        dir.toFile().deleteRecursively()
+    }
+
+    private fun verify(server: Path, names: List<String>, kills: IntArray) = runBlocking {
+        val keys = KeyLedger()
+        val ledgers = names.associateWith { dir.resolve("$it.ledger").readLines() }
+        // 두 앱은 서로 다른 래칫 키를 쓰므로 장부 하나로 함께 검사한다.
+        ledgers.values.flatten().filter { it.startsWith("KEY ") }.forEach { line ->
+            // 죽으면서 반만 적힌 줄은 나가기 전에 적은 것이라 검사할 필요가 없다.
+            runCatching { line.removePrefix("KEY ").unhex() }.getOrNull()?.let { bytes ->
+                runCatching { KeyLedger.describe(bytes) }.onSuccess { keys.record(bytes) }
+            }
+        }
+        Core(server).use { core ->
+            var undecryptable = 0
+            val events = object : EngineEvents {
+                override fun onUndecryptable(contact: Long) { undecryptable++ }
+            }
+            val engines = names.associateWith { n ->
+                Engine(JdbcDb(dir.resolve("$n.db")), Id(dir.resolve("$n.member").readText().unhex()), DeviceKey.load(dir.resolve("$n.key")), events)
+            }
+            engines.values.forEach { it.connect(LoopbackLink(core, it)) }
+            repeat(3) { engines.values.forEach { it.sync() } }
+            assertEquals(0, undecryptable)
+            var accepted = 0
+            for (from in names) {
+                val to = names.single { it != from }
+                val engine = engines.getValue(to)
+                do { val more = engine.loadOlder() } while (more)
+                val got = engine.history(engine.contacts().single().id).filter { !it.outgoing }.map { it.text.substringAfter('#').toInt() }
+                assertEquals(got.distinct(), got, "$from->$to 중복")
+                assertEquals(got.sorted(), got, "$from->$to 순서")
+                val ok = ledgers.getValue(from).filter { it.startsWith("OK ") }.map { it.removePrefix("OK ").toInt() }
+                assertEquals(emptyList<Int>(), ok - got.toSet(), "$from->$to 유실")
+                val tried = ledgers.getValue(from).filter { it.startsWith("TRY ") }.map { it.removePrefix("TRY ").toInt() }.toSet()
+                assertEquals(emptyList<Int>(), got - tried, "$from->$to 보내지 않은 것")
+                accepted += ok.size
+            }
+            assertTrue(accepted > 50, "주고받은 메시지가 너무 적다: $accepted")
+            println("kill -9: 서버 ${kills[0]}, 앱 ${kills[1]} + ${kills[2]}. 메시지 $accepted, 검사한 암호문 ${keys.count}")
+        }
+    }
+}
