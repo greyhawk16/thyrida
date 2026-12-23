@@ -84,9 +84,13 @@ class MainActivity : ComponentActivity() {
         ComposeContentCapture.isEnabled = false
         enableEdgeToEdge()
         for (name in DeviceCheck.DEBUGGING) contentResolver.registerContentObserver(Settings.Global.getUriFor(name), false, settings)
-        lifecycleScope.launch { rooted = withContext(Dispatchers.IO) { DeviceCheck.rooted() } }
+        lifecycleScope.launch { rooted = withContext(Dispatchers.IO) { DeviceCheck.rooted() } && !rootAccepted }
         setContent {
-            App(messenger, debugging, rooted) { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            App(
+                messenger, debugging,
+                { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                rooted, onAcceptRoot = { rootAccepted = true; rooted = false }, onQuit = ::lock,
+            )
         }
     }
 
@@ -125,6 +129,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        /** 앱이 켜져 있는 동안만 기억한다. 화면을 돌리면 [MainActivity]가 새로 만들어진다. */
+        var rootAccepted = false
         const val LEAVE_MS = 5_000L
         const val IDLE_MS = 5 * 60_000L
     }

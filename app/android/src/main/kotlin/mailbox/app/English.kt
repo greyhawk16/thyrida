@@ -374,6 +374,14 @@ internal val ENGLISH_TEXTS = mapOf(
         "This contact has sent too many messages today. The rest will arrive tomorrow, so your other chats are not pushed out of the vault.",
     "이 폰은 루팅됐거나 부트로더가 풀린 것 같아요. 다른 프로그램이 이 앱의 대화와 열쇠를 읽을 수 있어요." to
         "This phone may be rooted, or its bootloader may be unlocked. Other software could read this app's messages and keys.",
+    "이 폰은 안전하지 않을 수 있어요" to
+        "This phone may not be safe",
+    "직접 한 일이 아니라면 열지 말고 폰을 점검해 주세요." to
+        "If you did not do this yourself, do not open the app and have the phone checked.",
+    "앱 종료" to
+        "Quit",
+    "위험을 알고 열기" to
+        "Open anyway",
     "USB 디버깅을 꺼 주세요" to
         "Turn off USB debugging",
     "USB 디버깅이 켜져 있으면 연결된 컴퓨터가 화면의 대화를 읽거나 폰을 대신 누를 수 있어요. 그래서 꺼야 앱을 열 수 있어요." to

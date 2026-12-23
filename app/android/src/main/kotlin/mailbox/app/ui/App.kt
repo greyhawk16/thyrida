@@ -27,15 +27,19 @@ import mailbox.app.Stage
 import mailbox.app.tr
 
 @Composable
-fun App(messenger: Messenger, debugging: Boolean = false, rooted: Boolean = false, onDebugSettings: () -> Unit = {}) = AppTheme {
+fun App(
+    messenger: Messenger, debugging: Boolean = false, onDebugSettings: () -> Unit = {},
+    rooted: Boolean = false, onAcceptRoot: () -> Unit = {}, onQuit: () -> Unit = {},
+) = AppTheme {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { KeyboardArea {
         val stage by messenger.stage.collectAsState()
         if (debugging) return@KeyboardArea DebuggingPage(onDebugSettings)
+        if (rooted) return@KeyboardArea RootedPage(onAcceptRoot, onQuit)
         when (val s = stage) {
             Stage.Loading -> Unit
-            is Stage.Join -> JoinPage(s, rooted, messenger::setLanguage, messenger::readInvite, messenger::readPhrase)
+            is Stage.Join -> JoinPage(s, messenger::setLanguage, messenger::readInvite, messenger::readPhrase)
             is Stage.NewPassword -> NewPasswordPage(s, messenger::setPassword)
-            is Stage.Locked -> LockedPage(s, rooted, messenger::tryPassword)
+            is Stage.Locked -> LockedPage(s, messenger::tryPassword)
             is Stage.Open -> OpenPages(s.session, messenger::lock, messenger::setLanguage)
             Stage.Destroyed -> DestroyedPage(messenger::startOver)
             is Stage.Unusable -> UnusablePage(s.reason, messenger::wipe)

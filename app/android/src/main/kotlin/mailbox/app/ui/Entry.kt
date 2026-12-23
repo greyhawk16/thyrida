@@ -41,9 +41,8 @@ import mailbox.core.Passwords
 import mailbox.protocol.ServerPhrase
 
 @Composable
-fun JoinPage(stage: Stage.Join, rooted: Boolean, onLanguage: (Language) -> Unit, onInvite: (String) -> Unit, onPhrase: (ServerPhrase) -> Unit) = FocusPage(tr("서버 초대 QR을 비춰 주세요")) {
+fun JoinPage(stage: Stage.Join, onLanguage: (Language) -> Unit, onInvite: (String) -> Unit, onPhrase: (ServerPhrase) -> Unit) = FocusPage(tr("서버 초대 QR을 비춰 주세요")) {
     LanguageChoice(onLanguage)
-    RootedNote(rooted)
     ErrorNote(stage.error)
     Scanner(onInvite)
     val code = remember { TextFieldState() }
@@ -121,7 +120,7 @@ private fun explain(problem: Passwords.Problem) = when (problem) {
 }
 
 @Composable
-fun LockedPage(stage: Stage.Locked, rooted: Boolean, onPassword: (String) -> Unit) = FocusPage(tr("잠겨 있어요")) {
+fun LockedPage(stage: Stage.Locked, onPassword: (String) -> Unit) = FocusPage(tr("잠겨 있어요")) {
     val password = remember { TextFieldState() }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(stage.waitUntil) {
@@ -132,17 +131,19 @@ fun LockedPage(stage: Stage.Locked, rooted: Boolean, onPassword: (String) -> Uni
     }
     val left = (stage.waitUntil - now + 999) / 1000
     val ready = !stage.busy && left <= 0 && password.text.isNotBlank()
-    RootedNote(rooted)
     PasswordField(password, tr("비밀번호"), !stage.busy) { if (ready) onPassword(password.text.toString()) }
     ErrorNote(stage.error)
     if (left > 0) Note(tr("{0} 뒤에 다시 시도할 수 있어요.", duration(left)))
     WideButton(if (stage.busy) tr("여는 중") else tr("열기"), ready) { onPassword(password.text.toString()) }
 }
 
-/** 루팅은 확실히 알 수 없으므로 막지 않고 알린다. */
+/** 앱을 켤 때마다 묻는다. 허락한 것을 저장하지 않으므로 다른 사람이 몰래 루팅해도 다음에 켤 때 드러난다. */
 @Composable
-private fun RootedNote(rooted: Boolean) {
-    if (rooted) ErrorNote(tr("이 폰은 루팅됐거나 부트로더가 풀린 것 같아요. 다른 프로그램이 이 앱의 대화와 열쇠를 읽을 수 있어요."))
+fun RootedPage(onAccept: () -> Unit, onQuit: () -> Unit) = FocusPage(tr("이 폰은 안전하지 않을 수 있어요")) {
+    Text(tr("이 폰은 루팅됐거나 부트로더가 풀린 것 같아요. 다른 프로그램이 이 앱의 대화와 열쇠를 읽을 수 있어요."))
+    Note(tr("직접 한 일이 아니라면 열지 말고 폰을 점검해 주세요."))
+    WideButton(tr("앱 종료"), onClick = onQuit)
+    InlineButton(tr("위험을 알고 열기"), danger = true, onClick = onAccept)
 }
 
 @Composable

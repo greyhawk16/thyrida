@@ -5,6 +5,9 @@ import android.provider.Settings
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -634,6 +637,22 @@ class ScreenTest {
         see("USB 디버깅을 꺼 주세요")
         compose.onAllNodesWithText("서버 초대 QR", substring = true).assertCountEquals(0)
         picture("30-debugging")
+    }
+
+    @Test
+    fun rootedPhoneAsksFirst() {
+        messenger = Messenger(FakePlatform(), scope)
+        var rooted by mutableStateOf(true)
+        var quit = false
+        compose.setContent {
+            CompositionLocalProvider(LocalScanner provides { }) { App(messenger, rooted = rooted, onAcceptRoot = { rooted = false }, onQuit = { quit = true }) }
+        }
+        see("안전하지 않을 수")
+        picture("31-rooted")
+        tap("앱 종료")
+        compose.runOnIdle { assertTrue(quit) }
+        tap("위험을 알고 열기")
+        see("서버 초대 QR")
     }
 
     @Test
