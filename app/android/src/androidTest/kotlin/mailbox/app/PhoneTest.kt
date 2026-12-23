@@ -139,9 +139,9 @@ class PhoneTest {
         report("보안 칩 복호화: " + time(20) { phone.keys.unwrap(sealed) })
         report("잠금 해제 전체 (USB로 이은 서버): " + time(10) { phone.unlock().forget() })
         val access = phone.unlock()
-        CipherDb(phone.db, access.databaseKey).use { Engine(it, access, object : EngineEvents {}) }
+        access.databaseKey.use { CipherDb(phone.db, it) }.use { Engine(it, access, object : EngineEvents {}) }
         report("폰 DB 열기와 엔진 시작: " + time(10) {
-            CipherDb(phone.db, access.databaseKey).use { Engine(it, access, object : EngineEvents {}) }
+            access.databaseKey.use { CipherDb(phone.db, it) }.use { Engine(it, access, object : EngineEvents {}) }
         })
     }
 
@@ -151,7 +151,7 @@ class PhoneTest {
             val phone = TrialPhone(if (name == "가") "a" else "b")
             phone.join()
             val access = phone.unlock()
-            phone to Engine(CipherDb(phone.db, access.databaseKey), access, object : EngineEvents {}).also { it.connect(KtorLink.dial(access.url, it)) }
+            phone to Engine(access.databaseKey.use { CipherDb(phone.db, it) }, access, object : EngineEvents {}).also { it.connect(KtorLink.dial(access.url, it)) }
         }
         val (a, b) = people.map { it.second }
         b.acceptInvite(a.createInvite("나"), "가")
@@ -176,7 +176,7 @@ class PhoneTest {
         val phone = TrialPhone("destroy")
         phone.join()
         val access = phone.unlock()
-        CipherDb(phone.db, access.databaseKey).use { Engine(it, access, object : EngineEvents {}) }
+        access.databaseKey.use { CipherDb(phone.db, it) }.use { Engine(it, access, object : EngineEvents {}) }
         assertTrue(phone.db.exists() && phone.state.exists() && phone.keys.exists())
         val oldState = phone.state.readBytes()
 

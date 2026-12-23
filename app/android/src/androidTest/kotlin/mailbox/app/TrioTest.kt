@@ -88,7 +88,7 @@ class TrioTest {
 
     private suspend fun opened(lock: Lock, db: File, body: suspend (Engine) -> Unit) = coroutineScope {
         val access: Access = (lock.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access
-        CipherDb(db, access.databaseKey).use {
+        access.databaseKey.use { CipherDb(db, it) }.use {
             val engine = Engine(it, access, object : EngineEvents {})
             val running = launch(Dispatchers.Default) { engine.run { l -> KtorLink.dial(access.url, l) } }
             while (!engine.connected) delay(50)

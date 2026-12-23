@@ -37,25 +37,25 @@ class Access internal constructor(
     val url: String,
     val member: Id,
     private val keys: DeviceKeys,
-    private val verifier: ByteArray,
+    private val verifier: Secret,
     master: ByteArray,
 ) {
-    val databaseKey: ByteArray = derive(master, "database")
-    internal val vaultKey: ByteArray = derive(master, "vault")
+    val databaseKey = Secret(derive(master, "database"))
+    internal val vaultKey = Secret(derive(master, "vault"))
 
     /** 연결을 새로 맺을 때마다 기기와 비밀번호를 모두 다시 증명한다. */
     internal suspend fun authenticate(link: Link) {
         login(link, keys, member)
-        val res = link.request(Request.Unlock(randomId(Limits.ATTEMPT_ID), verifier))
+        val res = verifier.use { link.request(Request.Unlock(randomId(Limits.ATTEMPT_ID), it)) }
         if (res !is Response.Unlocked) throw AccessRefused()
         res.share.fill(0)
     }
 
     /** 열쇠를 버린다. JVM이 이미 복사해 둔 것까지 지운다고 보장하지는 못하므로, 앱은 프로세스도 끝낸다. */
     fun forget() {
-        verifier.fill(0)
-        databaseKey.fill(0)
-        vaultKey.fill(0)
+        verifier.wipe()
+        databaseKey.wipe()
+        vaultKey.wipe()
     }
 }
 
@@ -150,7 +150,9 @@ class Lock(
             wipe()
             throw AccessRefused()
         }
-        val wrapped = Seal.seal(derive(b + res.share, "final"), res.member.bytes, randomBytes(32))
+        val wrapped = lastKey(b, res.share).use { Seal.seal(it, res.member.bytes, randomBytes(32)) }
+        b.fill(0)
+        verifier.fill(0)
         save(Saved(State.READY, s.url, s.salt, ByteArray(0), res.member.bytes, wrapped))
     }
 
@@ -176,6 +178,16 @@ class Lock(
             return UnlockResult.Missing
         } finally {
             b.fill(0)
+            verifier.fill(0)
+        }
+    }
+
+    /** 비밀번호와 폰에서 나온 [b]와 서버의 [share]를 합친 열쇠. [share]는 지운다. [b]는 다시 물을 때도 쓰므로 부른 쪽이 지운다. */
+    private fun lastKey(b: ByteArray, share: ByteArray): Secret {
+        val both = b + share
+        return Secret(derive(both, "final")).also {
+            both.fill(0)
+            share.fill(0)
         }
     }
 
@@ -184,9 +196,8 @@ class Lock(
         when (val res = link.request(Request.Unlock(attempt, verifier))) {
             is Response.Unlocked -> {
                 // 서버가 다른 조각을 주면 열리지 않는다.
-                val master = Seal.open(derive(b + res.share, "final"), member.bytes, s.wrapped) ?: throw AccessRefused()
-                res.share.fill(0)
-                UnlockResult.Unlocked(Access(s.url, member, keys, verifier, master)).also { master.fill(0) }
+                val master = lastKey(b, res.share).use { Seal.open(it, member.bytes, s.wrapped) } ?: throw AccessRefused()
+                UnlockResult.Unlocked(Access(s.url, member, keys, Secret(verifier.copyOf()), master)).also { master.fill(0) }
             }
             is Response.WrongPassword -> UnlockResult.Wrong(res.remaining, res.waitSeconds)
             is Response.TooSoon -> UnlockResult.Wait(res.waitSeconds)

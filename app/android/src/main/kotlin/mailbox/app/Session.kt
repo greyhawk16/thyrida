@@ -96,7 +96,7 @@ class Session(
 
     /** 지우는 중인 상대. 그동안 대화를 열지 못하게 목록에서 뺀다. */
     private val removing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
-    private val engine = Engine(platform.openDatabase(access.databaseKey), access, this)
+    private val engine = Engine(access.databaseKey.use { platform.openDatabase(it) }, access, this)
 
     init {
         engine.alert = platform.alert

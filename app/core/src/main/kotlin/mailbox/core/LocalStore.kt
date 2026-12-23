@@ -40,7 +40,7 @@ internal class InviteRow(
 internal class Outgoing(val id: Long, val mailbox: Id, val body: ByteArray)
 
 /** 폰 DB의 표와 읽고 쓰는 함수. 대화 내용은 어떤 표에도 넣지 않는다. */
-internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
+internal class LocalStore(val db: Db, val vaultKey: Secret) {
     val identity: IdentityKeyPair
     val registrationId: Int
 

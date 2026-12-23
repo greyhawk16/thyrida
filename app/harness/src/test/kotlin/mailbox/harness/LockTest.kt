@@ -41,7 +41,7 @@ class LockTest {
         val a = unlock() as UnlockResult.Unlocked
         world.restartServer()
         val b = testLock(world.dir, "p") { dial() }.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked
-        assertArrayEquals(a.access.databaseKey, b.access.databaseKey)
+        assertArrayEquals(a.access.databaseKey.use { it.copyOf() }, b.access.databaseKey.use { it.copyOf() })
     }
 
     @Test

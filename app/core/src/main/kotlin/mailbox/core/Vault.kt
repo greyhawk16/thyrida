@@ -110,7 +110,7 @@ internal class Vault(private val store: LocalStore, private val probe: Probe) {
     }
 
     private fun aad(slot: Int, tag: Id) = ByteWriter().u16(slot).raw(tag.bytes).done()
-    private fun sealSlot(slot: Int, tag: Id, plain: ByteArray) = SlotData(slot, Seal.seal(store.vaultKey, aad(slot, tag), plain))
+    private fun sealSlot(slot: Int, tag: Id, plain: ByteArray) = SlotData(slot, store.vaultKey.use { Seal.seal(it, aad(slot, tag), plain) })
 
     private suspend fun vault(req: Request): Response.Vault = link!!.request(req) as? Response.Vault ?: throw LinkLost()
 
@@ -120,7 +120,7 @@ internal class Vault(private val store: LocalStore, private val probe: Probe) {
             val res = vault(Request.VaultRead(chunk))
             if (res.tag != tag || res.slots.map { it.slot } != chunk) throw VaultRolledBack("unexpected vault contents")
             for (s in res.slots) {
-                out[s.slot] = Seal.open(store.vaultKey, aad(s.slot, tags.getValue(s.slot)), s.data)
+                out[s.slot] = store.vaultKey.use { Seal.open(it, aad(s.slot, tags.getValue(s.slot)), s.data) }
                     ?: throw VaultRolledBack("slot ${s.slot} is not what was last written")
             }
         }

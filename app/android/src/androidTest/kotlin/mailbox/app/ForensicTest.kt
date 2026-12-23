@@ -15,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mailbox.core.Access
 import mailbox.core.Invite
+import mailbox.core.Secret
 import mailbox.core.Status
 import mailbox.protocol.hex
 import org.junit.Assume.assumeTrue
@@ -76,10 +77,10 @@ class ForensicTest {
         // 찾아볼 값을 상대에게 알린다. 글로 된 값은 16진수로 바꿔 보내므로 이 말 때문에 찾아지지는 않는다.
         val access = field<Access>(session, "access")
         exchange(session, id, "key password ${password.toByteArray().hex()}", answers = 0)
-        exchange(session, id, "key database-key ${access.databaseKey.hex()}", answers = 0)
-        exchange(session, id, "key vault-key ${field<ByteArray>(access, "vaultKey").hex()}", answers = 0)
+        exchange(session, id, "key database-key ${access.databaseKey.use { it.hex() }}", answers = 0)
+        exchange(session, id, "key vault-key ${field<Secret>(access, "vaultKey").use { it.hex() }}", answers = 0)
         // 이 값과 폰의 보안 칩만 있으면 비밀번호 없이 서버 조각을 받는다.
-        exchange(session, id, "key verifier-key ${field<ByteArray>(access, "verifier").hex()}", answers = 0)
+        exchange(session, id, "key verifier-key ${field<Secret>(access, "verifier").use { it.hex() }}", answers = 0)
         val identity = field<IdentityKeyPair>(field(field(session, "engine"), "store"), "identity")
         exchange(session, id, "key identity-key ${identity.privateKey.serialize().hex()}", answers = 0)
         press("메시지")

@@ -3,7 +3,7 @@
 // GC는 살아 있는 객체를 새 자리로 옮기고 옛 자리를 통째로 돌려준다. 커널은 그 페이지를 다시 내줄 때에야 지우므로
 // 대화와 열쇠가 빈 메모리에 남고, 잠글 때는 이미 이 앱의 것이 아니라서 찾아 지울 수 없다.
 //
-// ART가 부르는 madvise와 munmap의 주소를 이 파일의 함수로 바꾼다. ART의 모양이 달라 바꿀 곳이 없으면 그대로 둔다.
+// ART가 부르는 madvise, munmap, mremap의 주소를 이 파일의 함수로 바꾼다. ART의 모양이 달라 바꿀 곳이 없으면 그대로 둔다.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <elf.h>
@@ -66,6 +66,20 @@ static int guarded_munmap(void *at, size_t size) {
     return munmap(at, size);
 }
 
+// 안드로이드 17의 GC는 힙을 옮길 자리에 mremap으로 덮는다. 거기 남아 있던 페이지는 madvise를 거치지 않고 버려진다.
+static void *guarded_mremap(void *at, size_t size, size_t new_size, int flags, void *to) {
+    if (flags & MREMAP_FIXED) zero_present((uintptr_t)to, new_size);
+    if (new_size < size) zero_present((uintptr_t)at + new_size, size - new_size);
+    return mremap(at, size, new_size, flags, to);
+}
+
+static void *replacement(const char *name) {
+    if (strcmp(name, "madvise") == 0) return (void *)guarded_madvise;
+    if (strcmp(name, "munmap") == 0) return (void *)guarded_munmap;
+    if (strcmp(name, "mremap") == 0) return (void *)guarded_mremap;
+    return NULL;
+}
+
 static int ends(const char *s, const char *tail) {
     const size_t n = strlen(s), m = strlen(tail);
     return n >= m && strcmp(s + n - m, tail) == 0;
@@ -97,7 +111,7 @@ static int patch(struct dl_phdr_info *lib, size_t size, void *count) {
     for (size_t i = 0; i < bytes / sizeof(ElfW(Rela)); i++) {
         const ElfW(Rela) *r = (const ElfW(Rela) *)relocations + i;
         const char *name = (const char *)names + ((const ElfW(Sym) *)symbols)[ELF64_R_SYM(r->r_info)].st_name;
-        void *with = strcmp(name, "madvise") == 0 ? (void *)guarded_madvise : strcmp(name, "munmap") == 0 ? (void *)guarded_munmap : NULL;
+        void *with = replacement(name);
         if (with == NULL) continue;
         void **slot = (void **)(base + r->r_offset);
         void *around = (void *)((uintptr_t)slot / page * page);
