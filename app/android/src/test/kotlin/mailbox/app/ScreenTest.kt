@@ -1,5 +1,6 @@
 package mailbox.app
 
+import android.os.Looper
 import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.activity.OnBackPressedDispatcher
@@ -14,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -548,6 +550,28 @@ class ScreenTest {
             compose.waitForIdle()
             assertEquals(listOf("질문 $i", "답 $i"), session.view.value.messages.takeLast(2).map { it.text })
         }
+    }
+
+    /** 화면이 한 번 그려지는 사이에 여러 개가 와도 맨 아래를 보고 있었으면 따라간다. */
+    @Test
+    fun followsMessagesThatArriveTogether() {
+        joinAndOpen()
+        meetFriend()
+        val session = (messenger.stage.value as Stage.Open).session
+        val id = session.view.value.people.single().contact.id
+        session.go(Page.Chat(id))
+        repeat(20) { friendSends("앞선 글 $it") }
+        see("앞선 글 19")
+        compose.mainClock.autoAdvance = false
+        repeat(5) { friendSends("한꺼번에 $it") }
+        val limit = System.nanoTime() + 5_000_000_000
+        while (session.view.value.messages.size < 25 && System.nanoTime() < limit) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals(25, session.view.value.messages.size)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("한꺼번에 4").assertIsDisplayed()
     }
 
     @Test

@@ -69,7 +69,13 @@ fun ChatPage(view: View, session: Session, id: Long) {
         val list = rememberLazyListState()
         val newest = view.messages.lastOrNull()
         // 새 메시지가 오거나 보내면 맨 아래로 간다. 이전 대화를 보고 있을 때 받은 것은 따라가지 않는다.
-        LaunchedEffect(newest?.id) { if (newest?.outgoing == true || list.firstVisibleItemIndex <= 1) list.scrollToItem(0) }
+        // 여러 개가 한꺼번에 올 수 있으므로, 앞서 맨 아래에 있던 메시지가 지금 몇 번째인지로 따진다.
+        var bottom by remember { mutableStateOf(newest?.id) }
+        LaunchedEffect(newest?.id) {
+            val added = view.messages.asReversed().indexOfFirst { it.id == bottom }.coerceAtLeast(0)
+            bottom = newest?.id
+            if (newest?.outgoing == true || list.firstVisibleItemIndex <= added + 1) list.scrollToItem(0)
+        }
         val atTop by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == list.layoutInfo.totalItemsCount - 1 } }
         LaunchedEffect(atTop, view.messages.size) { if (atTop && view.messages.isNotEmpty()) session.loadOlder() }
         LazyColumn(
