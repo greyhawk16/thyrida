@@ -70,6 +70,8 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
         robot.openConversation(m.contact)
         if (robot.contacts().any { it.id == m.contact && it.burnStopped }) robot.confirmBurnStopped(m.contact)
         robot.send(m.contact, if (m.burn) "저장하지 않고 받았어: ${m.text}" else "받았어: ${m.text}")
+        // 상대가 사라지는 메시지를 끄면 화면이 어떻게 되는지 볼 때 쓴다.
+        if (m.burn && m.text.replace(" ", "") == "꺼줘") robot.setBurn(m.contact, false)
     }
 }
 
@@ -85,7 +87,7 @@ svg { width: 100%; background: #fff; border-radius: 12px }
 <p>폰을 USB로 연결한 동안만 됩니다. 시험용이라 진짜 대화나 평소 쓰는 비밀번호는 넣지 마세요.</p>
 <main>
 <section><h2>1. 서버 가입</h2>${svg(server)}<p>앱을 처음 열면 나오는 카메라로 비추세요. 한 번만 쓸 수 있습니다.</p></section>
-<section><h2>2. 로봇과 연결</h2>${svg(friend)}<p>가입한 뒤 "상대 추가하기", "상대의 QR 비추기"로 비추세요. 한 번 쓰면 몇 초 뒤 새 QR로 바뀝니다. 보낸 말을 그대로 되돌려 줍니다.</p></section>
+<section><h2>2. 로봇과 연결</h2>${svg(friend)}<p>가입한 뒤 "상대 추가하기", "상대의 QR 비추기"로 비추세요. 한 번 쓰면 몇 초 뒤 새 QR로 바뀝니다. 보낸 말을 그대로 되돌려 줍니다. 사라지는 메시지를 켜고 "꺼 줘"라고 보내면 로봇이 그 설정을 끕니다.</p></section>
 </main></html>
 """.trimIndent()
 
