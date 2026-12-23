@@ -124,7 +124,10 @@ class Messenger(
                 waitUntil = after(result.waitSeconds),
             )
             is UnlockResult.Wait -> Stage.Locked(waitUntil = after(result.seconds))
-            UnlockResult.Destroyed -> Stage.Destroyed
+            UnlockResult.Destroyed -> {
+                stopAlert()
+                Stage.Destroyed
+            }
             UnlockResult.Missing -> Stage.Unusable(
                 tr("서버에 이 계정이 없어요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."),
             )
@@ -141,8 +144,14 @@ class Messenger(
     fun wipe() {
         scope.launch {
             withContext(io) { lock.wipe() }
+            stopAlert()
             current.value = Stage.Join()
         }
+    }
+
+    private fun stopAlert() {
+        platform.alert = false
+        platform.updateAlert()
     }
 
     fun startOver() {

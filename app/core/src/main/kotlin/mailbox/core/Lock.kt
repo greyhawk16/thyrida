@@ -10,6 +10,7 @@ import mailbox.protocol.Response
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.authPayload
 import mailbox.protocol.joinPayload
+import mailbox.protocol.watchPayload
 import org.signal.libsignal.protocol.kdf.HKDF
 
 /** Argon2id (64 MiB, 3회, 병렬 4), 결과 32바이트. */
@@ -196,6 +197,28 @@ class Lock(
             else -> throw LinkLost()
         }
     }
+
+    /**
+     * 잠긴 채로 새 메시지가 왔는지만 듣는 연결을 맺는다. 비밀번호도 대화 열쇠도 쓰지 않는다.
+     * @throws AccessRefused 가입하지 않았거나 서버가 이 기기를 받아 주지 않으면
+     * @throws LinkLost 끊기면
+     */
+    suspend fun watch(): Watching {
+        val s = load()?.takeIf { it.state == State.READY } ?: throw AccessRefused()
+        val member = Id(s.member)
+        val link = dial(s.url)
+        try {
+            val res = link.request(Request.Watch(member, keys.sign(watchPayload(link.challenge, member))))
+            if (res != Response.Ok && res != Response.NotWatched) throw AccessRefused()
+            return Watching(link, known = res == Response.Ok)
+        } catch (e: Exception) {
+            link.close()
+            throw e
+        }
+    }
+
+    /** [known]이 false면 앱을 한 번 열어야 서버가 무엇을 지켜볼지 안다. */
+    class Watching(val link: Link, val known: Boolean)
 
     /** 이 폰의 키와 DB를 지운다. 키를 먼저 지워, 도중에 꺼져도 남은 파일을 열 수 없게 한다. */
     fun wipe() {

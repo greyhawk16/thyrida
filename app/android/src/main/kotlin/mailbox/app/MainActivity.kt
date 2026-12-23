@@ -27,6 +27,8 @@ class MailboxApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 알림 프로세스에는 지울 비밀이 없다.
+        if (getProcessName() != packageName) return
         if (Wipe.guard() == 0) Log.w("mailbox", "memory guard is off")
         // 오류로 꺼질 때도 메모리를 지운다. 오류의 내용은 Android가 이 처리기보다 먼저 기록한다.
         Thread.setDefaultUncaughtExceptionHandler { _, _ -> platform.exit() }

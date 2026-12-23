@@ -38,6 +38,7 @@ class LoopbackLink(core: Core, listener: LinkListener, private val fault: () -> 
                 when (push) {
                     is Push.Hello -> challenge = push.challenge
                     is Push.NewMail -> listener.onNewMail(push.mailbox)
+                    is Push.Alert -> listener.onAlert(push.token)
                 }
             }) { _, _ -> error("not a push") }
         },

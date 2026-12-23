@@ -21,7 +21,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
+import mailbox.protocol.Request
 import mailbox.protocol.ServerInvite
+import mailbox.protocol.WATCH_PING
 import mailbox.protocol.Wire
 import java.io.PrintStream
 import kotlin.io.path.Path
@@ -75,6 +77,8 @@ fun startServer(core: Core, port: Int): EmbeddedServer<*, *> = embeddedServer(CI
                     if (seq == 0) break
                     throttle.take()
                     val res = withContext(Dispatchers.IO) { session.handle(req) }
+                    // 잠긴 폰은 내내 연결해 두므로, 확인을 뜸하게 해 배터리를 아낀다.
+                    if (req is Request.Watch) pingIntervalMillis = WATCH_PING.inWholeMilliseconds
                     out.trySend(Wire.encode(seq, res)).onFailure { break }
                 }
             } catch (_: MalformedException) {

@@ -278,6 +278,26 @@ internal val ENGLISH_TEXTS = mapOf(
         "Use phone keyboard in chats",
     "폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요." to
         "What you type can stay in the phone's keyboard app even after locking, and this app cannot erase it. Passwords and contact names always use the in-app keyboard.",
+    "새 메시지 알림" to
+        "New message alerts",
+    "잠근 동안 메시지가 오면 알려요. 내용과 보낸 사람은 적지 않아요. 켜 두면 알림창에 연결 표시가 늘 떠 있고, 알림이 온 시각이 폰에 남을 수 있어요." to
+        "Tells you when a message arrives while the app is locked. It never shows the text or the sender. While this is on, a connection notice stays in the notification shade, and the phone may keep the times alerts arrived.",
+    "이 앱의 알림이 막혀 있어요. 폰 설정에서 알림을 허용한 뒤 다시 켜 주세요." to
+        "Notifications are blocked for this app. Allow them in the phone's settings, then turn this on again.",
+    "연결 표시" to
+        "Connection status",
+    "새 메시지" to
+        "New messages",
+    "새 메시지가 있어요" to
+        "You have a new message",
+    "서버에 연결하는 중" to
+        "Connecting to the server",
+    "서버에 다시 연결하는 중" to
+        "Reconnecting to the server",
+    "새 메시지를 기다리고 있어요" to
+        "Waiting for new messages",
+    "앱을 한 번 열면 새 메시지를 알려 드려요" to
+        "Open the app once to start getting alerts",
     "자동 잠금" to
         "Auto-lock",
     "화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요." to

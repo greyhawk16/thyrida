@@ -65,6 +65,8 @@ data class View(
     val notice: String? = null,
     /** 대화에서 앱 안의 키보드 대신 폰의 키보드를 쓴다. */
     val systemKeyboard: Boolean = false,
+    /** 잠근 동안 새 메시지가 오면 알린다. */
+    val alert: Boolean = false,
 ) {
     val page: Page get() = pages.last()
     fun person(id: Long): Person? = people.find { it.contact.id == id }
@@ -81,7 +83,7 @@ class Session(
 ) : EngineEvents {
     private val scope = parent + SupervisorJob(parent.coroutineContext[Job])
     val memberNumber: String = access.member.bytes.hex()
-    private val state = MutableStateFlow(View())
+    private val state = MutableStateFlow(View(alert = platform.alert))
     val view: StateFlow<View> = state.asStateFlow()
 
     private val stale = Channel<Unit>(Channel.CONFLATED)
@@ -97,6 +99,7 @@ class Session(
     private val engine = Engine(platform.openDatabase(access.databaseKey), access, this)
 
     init {
+        engine.alert = platform.alert
         startDeadline()
         scope.launch(io) { for (x in stale) refresh() }
         scope.launch(io) {
@@ -126,6 +129,8 @@ class Session(
             deadline?.cancel()
             deadline = null
             act(null) { followPage() }
+            // 서버가 지켜볼 우편함을 받은 뒤라야 알림 연결이 제대로 맺어진다.
+            act(null) { platform.updateAlert() }
         } else {
             startDeadline()
         }
@@ -275,6 +280,18 @@ class Session(
     }
 
     fun setSystemKeyboard(on: Boolean) = act { engine.setOption(SYSTEM_KEYBOARD, on) }
+
+    fun setAlert(on: Boolean) {
+        platform.alert = on
+        engine.alert = on
+        state.update { it.copy(alert = on) }
+        if (!on) platform.updateAlert()
+        // 끊겨 있으면 다시 연결될 때 서버에 알린다.
+        act(null) {
+            engine.sync()
+            platform.updateAlert()
+        }
+    }
 
     /** 화면이 저절로 부르므로 끊겨도 알리지 않는다. */
     fun loadOlder() = act(null) { engine.loadOlder() }

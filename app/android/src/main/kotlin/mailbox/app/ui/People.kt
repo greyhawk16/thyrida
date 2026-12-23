@@ -1,5 +1,15 @@
 package mailbox.app.ui
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,9 +39,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -319,7 +331,7 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         Text(session.memberNumber.chunked(4).chunked(4).joinToString("\n") { it.joinToString(" ") }, fontFamily = FontFamily.Monospace)
         Note(tr("종이에 적어 다른 곳에 두세요. 폰을 잃어버렸을 때 서버를 운영하는 사람에게 이 번호를 알려 주면, 서버에서 내 열쇠와 대화를 지울 수 있어요."))
         HorizontalDivider()
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(tr("대화에서 폰 키보드 쓰기"), style = MaterialTheme.typography.titleMedium)
                 Note(tr("폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요."))
@@ -327,9 +339,46 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
             Switch(view.systemKeyboard, session::setSystemKeyboard)
         }
         HorizontalDivider()
+        AlertChoice(view.alert, session)
+        HorizontalDivider()
         Text(tr("자동 잠금"), style = MaterialTheme.typography.titleMedium)
         Note(tr("화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요."))
         WideButton(tr("지금 잠그기"), onClick = onLock)
+    }
+}
+
+@Composable
+private fun AlertChoice(on: Boolean, session: Session) {
+    val context = LocalContext.current
+    val allowed = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    fun turnOn() {
+        session.setAlert(true)
+        // 폰이 잠든 동안에도 연결을 지키려면 배터리 절약에서 빼야 한다. 거절해도 늦게 올 뿐 동작은 한다.
+        if (!context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)) {
+            @SuppressLint("BatteryLife")
+            val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri())
+            try {
+                context.startActivity(ask)
+            } catch (_: ActivityNotFoundException) {
+                // 이 화면이 없는 폰이다.
+            }
+        }
+    }
+    val refused = tr("이 앱의 알림이 막혀 있어요. 폰 설정에서 알림을 허용한 뒤 다시 켜 주세요.")
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) turnOn() else session.notify(refused) }
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(tr("새 메시지 알림"), style = MaterialTheme.typography.titleMedium)
+            Note(tr("잠근 동안 메시지가 오면 알려요. 내용과 보낸 사람은 적지 않아요. 켜 두면 알림창에 연결 표시가 늘 떠 있고, 알림이 온 시각이 폰에 남을 수 있어요."))
+        }
+        Switch(on && allowed, { wanted ->
+            when {
+                !wanted -> session.setAlert(false)
+                allowed -> turnOn()
+                Build.VERSION.SDK_INT >= 33 -> ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else -> session.notify(refused)
+            }
+        })
     }
 }
 

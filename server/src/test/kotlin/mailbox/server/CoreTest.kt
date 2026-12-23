@@ -8,6 +8,7 @@ import mailbox.protocol.Response
 import mailbox.protocol.SlotData
 import mailbox.protocol.authPayload
 import mailbox.protocol.joinPayload
+import mailbox.protocol.watchPayload
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -43,9 +44,10 @@ class CoreTest {
         lateinit var member: Id
         lateinit var challenge: ByteArray
         val notices = mutableListOf<Id>()
+        val alerts = mutableListOf<Id>()
         var kicked = false
         val session = core.connect(
-            { p -> when (p) { is Push.Hello -> challenge = p.challenge; is Push.NewMail -> notices += p.mailbox } },
+            { p -> when (p) { is Push.Hello -> challenge = p.challenge; is Push.NewMail -> notices += p.mailbox; is Push.Alert -> alerts += p.token } },
             { kicked = true },
         ).also { it.start() }
 
@@ -64,6 +66,10 @@ class CoreTest {
         fun unlock(v: ByteArray = verifier, attempt: Id = Id(randomBytes(16))) = session.handle(Request.Unlock(attempt, v))
         fun auth() = device().also { if (it == Response.Ok) assertTrue(unlock() is Response.Unlocked) }
         fun ask(r: Request) = session.handle(r)
+        fun watch(of: Id = member) = session.handle(Request.Watch(of, sign(watchPayload(challenge, of))))
+
+        /** 같은 폰에서 새로 맺은 연결. */
+        fun again() = Client(key).also { it.member = member }
     }
 
     private fun box() = Id(randomBytes(Limits.MAILBOX_ID))
@@ -124,6 +130,73 @@ class CoreTest {
         } while (page.more)
         assertEquals(bodies.map { it.toList() }, got.map { it.toList() })
         assertEquals(0, core.mailboxes.count())
+    }
+
+    @Test
+    @DisplayName("잠긴 폰에는 앱이 가져가지 않은 새 메시지가 있을 때만, 있다는 것만 알린다")
+    fun alerts() {
+        val friend = Client().apply { auth() }
+        val app = Client().apply { auth() }
+        val box = box()
+        fun mail(notice: Boolean = true) = assertEquals(Response.Ok, friend.ask(Request.Put(box, 7, body(), notice)))
+
+        val phone = app.again()
+        assertEquals(Response.NotWatched, phone.watch())
+        app.ask(Request.Listen(listOf(box), alert = true))
+        // 앱이 열려 있으면 앱이 직접 받는다.
+        mail()
+        assertEquals(1, app.notices.size)
+        app.ask(Request.Fetch(box, emptyList()))
+        app.session.close()
+        assertEquals(0, phone.alerts.size)
+
+        mail(notice = false)
+        assertEquals(0, phone.alerts.size)
+        mail()
+        mail()
+        assertEquals(2, phone.alerts.distinct().size)
+        listOf(Request.Listen(listOf(box)), Request.Fetch(box, emptyList()), Request.VaultHead).forEach {
+            assertEquals(Response.Refused, phone.ask(it))
+        }
+
+        // 다시 연결하면 같은 표시로 한 번 더 알려, 끊긴 사이에 온 것을 놓치지 않는다.
+        val next = app.again()
+        assertEquals(Response.Ok, next.watch())
+        assertTrue(phone.kicked)
+        assertEquals(listOf(phone.alerts.last()), next.alerts)
+
+        // 앱이 가져가지 못하고 끊기면 끊긴 뒤에 알린다.
+        val reopened = app.again().apply { member = app.member }
+        assertEquals(Response.Ok, reopened.device())
+        assertTrue(reopened.session.handle(Request.Unlock(Id(randomBytes(16)), app.verifier)) is Response.Unlocked)
+        assertFalse(next.kicked)
+        reopened.ask(Request.Listen(listOf(box), alert = true))
+        reopened.ask(Request.Fetch(box, emptyList()))
+        mail()
+        assertEquals(1, next.alerts.size)
+        reopened.session.close()
+        assertEquals(2, next.alerts.size)
+
+        // 끄면 더 알리지 않는다.
+        val off = app.again()
+        off.device()
+        off.unlock(app.verifier)
+        off.ask(Request.Listen(listOf(box)))
+        off.session.close()
+        mail()
+        assertEquals(2, next.alerts.size)
+        core.remove(app.member)
+        assertTrue(next.kicked)
+    }
+
+    @Test
+    @DisplayName("남의 새 메시지는 지켜볼 수 없다")
+    fun watchNeedsKey() {
+        val a = Client()
+        val b = Client()
+        assertEquals(Response.Refused, a.watch(b.member))
+        // 앱의 로그인 서명을 알림용으로 돌려쓸 수 없다.
+        assertEquals(Response.Refused, a.ask(Request.Watch(a.member, a.sign(authPayload(a.challenge, a.member)))))
     }
 
     @Test
@@ -267,7 +340,7 @@ class CoreTest {
             stop()
             core = Core(dir, { now })
             assertTrue(core.members.list().isEmpty(), "$stopAt")
-            assertFalse(core.members.verify(c.member, c.challenge, c.sign(authPayload(c.challenge, c.member))))
+            assertFalse(core.members.verify(c.member, authPayload(c.challenge, c.member), c.sign(authPayload(c.challenge, c.member))))
             Files.walk(dir).use { it.filter(Files::isRegularFile).toList() }.forEach { f ->
                 assertFalse(f.toString().endsWith(".lock") || f.toString().endsWith(".vault"), "$stopAt $f")
                 assertFalse(Collections.indexOfSubList(Files.readAllBytes(f).toList(), share.toList()) >= 0, "$stopAt $f")

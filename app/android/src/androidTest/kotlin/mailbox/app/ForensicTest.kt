@@ -67,6 +67,8 @@ class ForensicTest {
         val session = (messenger.stage.value as Stage.Open).session
         until { session.view.value.loaded }
 
+        // 알림 프로세스에 비밀이 들어가지 않는 것도 함께 본다.
+        session.setAlert(true)
         session.acceptInvite(Invite.decode(friend), "상대")
         until { session.view.value.people.singleOrNull()?.contact?.connected == true }
         val id = session.view.value.people.single().contact.id

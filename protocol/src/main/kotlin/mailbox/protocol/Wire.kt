@@ -1,5 +1,7 @@
 package mailbox.protocol
 
+import kotlin.time.Duration.Companion.minutes
+
 /** 앱과 서버가 함께 지키는 크기와 상한. */
 object Limits {
     const val PROTOCOL_VERSION = 1
@@ -32,6 +34,9 @@ object Limits {
     const val MAX_MEMBERS = 100
 }
 
+/** 잠긴 폰의 연결이 살아 있는지 확인하는 간격. 통신사나 클라우드가 조용한 연결을 끊기 전이어야 한다. */
+val WATCH_PING = 4.minutes
+
 class SlotData(val slot: Int, val data: ByteArray)
 
 class Mail(val id: Id, val body: ByteArray)
@@ -52,10 +57,20 @@ sealed interface Request {
      */
     class Unlock(val attempt: Id, val verifier: ByteArray) : Request
 
-    /** 이 연결이 받을 우편함 전체. 부를 때마다 앞의 목록을 대신한다. */
-    class Listen(val mailboxes: List<Id>) : Request
+    /**
+     * 잠긴 폰이 새 메시지가 왔는지만 듣는다. [Auth]와 달리 앱의 연결을 끊지 않고, 이 뒤로는 아무것도 요청할 수 없다.
+     * [Response.NotWatched]면 앱이 [Listen]으로 목록을 다시 줘야 알림이 온다.
+     */
+    class Watch(val member: Id, val signature: ByteArray) : Request
 
-    class Put(val mailbox: Id, val ttlDays: Int, val body: ByteArray) : Request
+    /**
+     * 이 연결이 받을 우편함 전체. 부를 때마다 앞의 목록을 대신한다.
+     * [alert]면 연결이 끊긴 뒤에도 서버가 이 목록을 메모리에 두고 [Watch]로 온 연결에 새 메시지를 알린다.
+     */
+    class Listen(val mailboxes: List<Id>, val alert: Boolean = false) : Request
+
+    /** [notice]는 사람이 쓴 메시지라는 표시다. "받음" 같은 것으로 잠긴 폰에 알림이 뜨지 않게 한다. 서버는 저장하지 않는다. */
+    class Put(val mailbox: Id, val ttlDays: Int, val body: ByteArray, val notice: Boolean = false) : Request
 
     /** 오래된 것부터 준다. [exclude]는 앱이 이미 들고 있어 다시 받지 않을 메시지다. */
     class Fetch(val mailbox: Id, val exclude: List<Id>) : Request
@@ -88,6 +103,9 @@ sealed interface Response {
     /** 틀린 횟수를 다 써서 서버 조각과 보관함을 지웠다. */
     data object Destroyed : Response
 
+    /** 서버가 다시 켜져 어느 우편함을 지켜볼지 모른다. */
+    data object NotWatched : Response
+
     /** 거절. 이유를 자세히 알리지 않는다. */
     data object Refused : Response
 }
@@ -98,10 +116,16 @@ sealed interface Push {
 
     /** 이 우편함에 새 메시지가 있다. */
     class NewMail(val mailbox: Id) : Push
+
+    /** 잠긴 폰에 온 새 메시지가 있다. 다시 연결하면 또 오므로, 같은 것인지 [token]으로 가린다. */
+    class Alert(val token: Id) : Push
 }
 
 fun authPayload(challenge: ByteArray, member: Id): ByteArray =
     "mailbox-auth-v1".toByteArray() + member.bytes + challenge
+
+fun watchPayload(challenge: ByteArray, member: Id): ByteArray =
+    "mailbox-watch-v1".toByteArray() + member.bytes + challenge
 
 fun joinPayload(challenge: ByteArray, deviceKey: ByteArray, verifier: ByteArray): ByteArray =
     "mailbox-join-v1".toByteArray() + challenge + verifier + deviceKey
@@ -112,13 +136,14 @@ object Wire {
         val w = ByteWriter().i32(seq)
         when (r) {
             is Request.Auth -> w.u8(1).raw(r.member.bytes).blob(r.signature)
-            is Request.Listen -> { w.u8(2); w.ids(r.mailboxes) }
-            is Request.Put -> w.u8(3).raw(r.mailbox.bytes).u8(r.ttlDays).blob(r.body)
+            is Request.Listen -> { w.u8(2).u8(if (r.alert) 1 else 0); w.ids(r.mailboxes) }
+            is Request.Put -> w.u8(3).raw(r.mailbox.bytes).u8(r.ttlDays).u8(if (r.notice) 1 else 0).blob(r.body)
             is Request.Fetch -> { w.u8(4).raw(r.mailbox.bytes); w.ids(r.exclude) }
             is Request.Delete -> w.u8(5).raw(r.mailbox.bytes).raw(r.mail.bytes)
             Request.VaultHead -> w.u8(6)
             is Request.Join -> w.u8(9).blob(r.invite).blob(r.deviceKey).blob(r.verifier).blob(r.signature)
             is Request.Unlock -> w.u8(10).raw(r.attempt.bytes).blob(r.verifier)
+            is Request.Watch -> w.u8(11).raw(r.member.bytes).blob(r.signature)
             is Request.VaultRead -> { w.u8(7).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultWrite -> { w.u8(8).raw(r.expected.bytes).raw(r.next.bytes); w.slots(r.slots) }
         }
@@ -130,8 +155,13 @@ object Wire {
         val seq = r.i32()
         val req = when (r.u8()) {
             1 -> Request.Auth(Id(r.raw(Limits.MEMBER_ID)), r.blob())
-            2 -> Request.Listen(r.ids(Limits.MAILBOX_ID))
-            3 -> Request.Put(Id(r.raw(Limits.MAILBOX_ID)), r.u8(), r.blob())
+            2 -> { val alert = r.u8() == 1; Request.Listen(r.ids(Limits.MAILBOX_ID), alert) }
+            3 -> {
+                val mailbox = Id(r.raw(Limits.MAILBOX_ID))
+                val ttlDays = r.u8()
+                val notice = r.u8() == 1
+                Request.Put(mailbox, ttlDays, r.blob(), notice)
+            }
             4 -> Request.Fetch(Id(r.raw(Limits.MAILBOX_ID)), r.ids(Limits.MAIL_ID))
             5 -> Request.Delete(Id(r.raw(Limits.MAILBOX_ID)), Id(r.raw(Limits.MAIL_ID)))
             6 -> Request.VaultHead
@@ -139,6 +169,7 @@ object Wire {
             8 -> Request.VaultWrite(Id(r.raw(Limits.TAG)), Id(r.raw(Limits.TAG)), r.slots())
             9 -> Request.Join(r.blob(), r.blob(), r.blob(), r.blob())
             10 -> Request.Unlock(Id(r.raw(Limits.ATTEMPT_ID)), r.blob())
+            11 -> Request.Watch(Id(r.raw(Limits.MEMBER_ID)), r.blob())
             else -> throw MalformedException("unknown request")
         }
         r.end()
@@ -163,6 +194,7 @@ object Wire {
             is Response.WrongPassword -> w.u8(9).u16(r.remaining).i32(r.waitSeconds)
             is Response.TooSoon -> w.u8(10).i32(r.waitSeconds)
             Response.Destroyed -> w.u8(11)
+            Response.NotWatched -> w.u8(12)
         }
         return w.done()
     }
@@ -172,6 +204,7 @@ object Wire {
         when (p) {
             is Push.Hello -> w.u8(1).u16(p.minClientVersion).blob(p.challenge)
             is Push.NewMail -> w.u8(2).raw(p.mailbox.bytes)
+            is Push.Alert -> w.u8(3).raw(p.token.bytes)
         }
         return w.done()
     }
@@ -185,6 +218,7 @@ object Wire {
             val p = when (op) {
                 1 -> Push.Hello(r.u16(), r.blob())
                 2 -> Push.NewMail(Id(r.raw(Limits.MAILBOX_ID)))
+                3 -> Push.Alert(Id(r.raw(Limits.MAIL_ID)))
                 else -> throw MalformedException("unknown push")
             }
             r.end()
@@ -206,6 +240,7 @@ object Wire {
             9 -> Response.WrongPassword(r.u16(), r.i32())
             10 -> Response.TooSoon(r.i32())
             11 -> Response.Destroyed
+            12 -> Response.NotWatched
             else -> throw MalformedException("unknown response")
         }
         r.end()

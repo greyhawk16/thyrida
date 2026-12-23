@@ -19,6 +19,12 @@ interface Platform {
     val hash: PasswordHash
     /** 사용자가 고른 언어. 고른 적이 없으면 null. */
     var language: String?
+
+    /** 새 메시지 알림을 켰는지. 잠긴 동안에도 알아야 하므로 언어처럼 암호화하지 않은 파일에 둔다. */
+    var alert: Boolean
+
+    /** [alert]에 맞춰 알림을 기다리기 시작하거나 멈추고, 떠 있던 새 메시지 알림을 지운다. */
+    fun updateAlert()
     fun openDatabase(key: ByteArray): Db
     fun deleteDatabase()
     suspend fun dial(url: String, listener: LinkListener): Link
@@ -27,7 +33,7 @@ interface Platform {
     fun exit()
 }
 
-class AndroidPlatform(context: Context) : Platform {
+class AndroidPlatform(private val context: Context) : Platform {
     private val dir = context.noBackupFilesDir
     private val database = File(dir, "phone.db")
 
@@ -38,6 +44,15 @@ class AndroidPlatform(context: Context) : Platform {
     override var language: String?
         get() = chosen.takeIf { it.exists() }?.readText()
         set(tag) = if (tag == null) Unit.also { chosen.delete() } else chosen.writeText(tag)
+
+    private val alertOn = File(dir, "alert")
+    override var alert: Boolean
+        get() = alertOn.exists()
+        set(on) {
+            if (on) alertOn.createNewFile() else alertOn.delete()
+        }
+
+    override fun updateAlert() = AlertService.update(context, alert)
 
     override fun openDatabase(key: ByteArray) = CipherDb(database, key)
     override fun deleteDatabase() = CipherDb.delete(database)

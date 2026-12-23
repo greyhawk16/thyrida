@@ -5,7 +5,9 @@ import mailbox.protocol.Limits
 import mailbox.protocol.Push
 import mailbox.protocol.Request
 import mailbox.protocol.Response
+import mailbox.protocol.authPayload
 import mailbox.protocol.joinPayload
+import mailbox.protocol.watchPayload
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -24,6 +26,17 @@ class Core(
     private val listeners = HashMap<Id, Session>()
     private val online = HashMap<Id, Session>()
 
+    /** 알림을 켠 가입자의 잠긴 폰을 위해 지켜볼 우편함. 디스크에 쓰지 않으므로 서버를 다시 켜면 사라진다. */
+    private class Alerts(val mailboxes: Set<Id>) {
+        /** 새 메시지가 왔고 앱이 아직 가져가지 않은 우편함. */
+        val pending = HashSet<Id>()
+        var token = Id(randomBytes(Limits.MAIL_ID))
+    }
+
+    // 아래 둘은 [listeners]의 잠금으로 함께 지킨다.
+    private val alerts = HashMap<Id, Alerts>()
+    private val watchers = HashMap<Id, Session>()
+
     init {
         Files.createDirectories(dir)
         members = Members(dir, hook, destroyHook)
@@ -36,6 +49,10 @@ class Core(
 
     fun remove(member: Id) {
         synchronized(online) { online[member] }?.revoke()
+        synchronized(listeners) {
+            alerts.remove(member)
+            watchers.remove(member)
+        }?.revoke()
         members.remove(member)
     }
 
@@ -50,36 +67,48 @@ class Core(
     }
 
     override fun close() {
-        synchronized(online) { online.values.toList() }.forEach { it.revoke() }
+        (synchronized(online) { online.values.toList() } + synchronized(listeners) { watchers.values.toList() }).forEach { it.revoke() }
         members.close()
         mailboxes.close()
     }
 
-    inner class Session internal constructor(private val push: (Push) -> Unit, private val kick: () -> Unit) {
+    /** 가져가지 않은 새 메시지가 있으면 잠긴 폰에 알린다. */
+    private fun alert(member: Id) {
+        val (watcher, token) = synchronized(listeners) {
+            val a = alerts[member]?.takeIf { it.pending.isNotEmpty() } ?: return
+            (watchers[member] ?: return) to a.token
+        }
+        watcher.push(Push.Alert(token))
+    }
+
+    inner class Session internal constructor(internal val push: (Push) -> Unit, private val kick: () -> Unit) {
         private val challenge = randomBytes(32)
         private var member: Id? = null
         private var revoked = false
         private var unlocked = false
+        private var watching = false
         private var listening: Set<Id> = emptySet()
 
         fun start() = push(Push.Hello(minClientVersion = 1, challenge))
 
         @Synchronized
         fun handle(req: Request): Response {
-            if (revoked) return Response.Refused
+            if (revoked || watching) return Response.Refused
             val me = member ?: return when (req) {
                 is Request.Auth -> auth(req)
                 is Request.Join -> join(req)
+                is Request.Watch -> watch(req)
                 else -> Response.Refused
             }
             // 기기 키만 가진 잠긴 폰은 비밀번호를 시도할 수만 있다.
             if (!unlocked) return if (req is Request.Unlock) unlock(me, req) else Response.Refused
             return when (req) {
-                is Request.Auth, is Request.Join, is Request.Unlock -> Response.Refused
-                is Request.Listen -> listen(req.mailboxes)
+                is Request.Auth, is Request.Join, is Request.Unlock, is Request.Watch -> Response.Refused
+                is Request.Listen -> listen(me, req)
                 is Request.Put -> put(req)
                 is Request.Fetch -> {
                     if (req.mailbox !in listening) return Response.Refused
+                    synchronized(listeners) { alerts[me]?.pending?.remove(req.mailbox) }
                     val (mails, more) = mailboxes.fetch(req.mailbox, req.exclude.toHashSet())
                     Response.Mails(mails, more)
                 }
@@ -106,7 +135,7 @@ class Core(
         }
 
         private fun auth(req: Request.Auth): Response {
-            if (!members.verify(req.member, challenge, req.signature)) return Response.Refused
+            if (!members.verify(req.member, authPayload(challenge, req.member), req.signature)) return Response.Refused
             // 앞선 연결을 먼저 끊는다. 늦게 도착한 옛 요청이 새 연결의 보관함을 바꾸지 못하게 한다.
             synchronized(online) { online.put(req.member, this) }?.revoke()
             member = req.member
@@ -124,16 +153,43 @@ class Core(
             if (req.verifier.size != Limits.VERIFIER) return Response.Refused
             val res = members.unlock(me, req.attempt, req.verifier, clock())
             unlocked = res is Response.Unlocked
-            if (res == Response.Destroyed) close()
+            if (res == Response.Destroyed) {
+                close()
+                synchronized(listeners) {
+                    alerts.remove(me)
+                    watchers.remove(me)
+                }?.revoke()
+            }
             return res
         }
 
-        private fun listen(ids: List<Id>): Response {
+        /** 앱의 연결과 따로 둔다. 잠긴 폰에는 새 메시지가 있다는 것 말고는 아무것도 주지 않는다. */
+        private fun watch(req: Request.Watch): Response {
+            if (!members.verify(req.member, watchPayload(challenge, req.member), req.signature)) return Response.Refused
+            watching = true
+            member = req.member
+            val old: Session?
+            val known: Boolean
+            synchronized(listeners) {
+                old = watchers.put(req.member, this)
+                known = req.member in alerts
+            }
+            old?.revoke()
+            alert(req.member)
+            return if (known) Response.Ok else Response.NotWatched
+        }
+
+        private fun listen(me: Id, req: Request.Listen): Response {
+            val ids = req.mailboxes
             if (ids.size > Limits.LISTEN_MAX) return Response.Refused
             synchronized(listeners) {
                 listening.forEach { listeners.remove(it, this) }
                 listening = ids.toHashSet()
                 listening.forEach { listeners[it] = this }
+                val before = alerts.remove(me)
+                if (req.alert) {
+                    alerts[me] = Alerts(listening).apply { before?.let { pending += it.pending.intersect(listening) } }
+                }
             }
             return Response.Ok
         }
@@ -141,7 +197,15 @@ class Core(
         private fun put(req: Request.Put): Response {
             if (req.body.size !in Limits.ENVELOPE_SIZES || req.ttlDays !in 1..Limits.MAIL_TTL_DAYS) return Response.Refused
             if (!mailboxes.put(req.mailbox, req.body, today() + req.ttlDays)) return Response.MailboxFull
-            synchronized(listeners) { listeners[req.mailbox] }?.push?.invoke(Push.NewMail(req.mailbox))
+            val (listener, watched) = synchronized(listeners) {
+                val watched = if (req.notice) alerts.entries.find { req.mailbox in it.value.mailboxes } else null
+                watched?.value?.run {
+                    pending += req.mailbox
+                    token = Id(randomBytes(Limits.MAIL_ID))
+                }
+                listeners[req.mailbox] to watched?.key
+            }
+            if (listener != null) listener.push(Push.NewMail(req.mailbox)) else watched?.let(::alert)
             return Response.Ok
         }
 
@@ -154,8 +218,14 @@ class Core(
         @Synchronized
         fun close() {
             revoked = true
-            synchronized(listeners) { listening.forEach { listeners.remove(it, this) } }
-            member?.let { synchronized(online) { online.remove(it, this) } }
+            val me = member
+            synchronized(listeners) {
+                listening.forEach { listeners.remove(it, this) }
+                if (me != null) watchers.remove(me, this)
+            }
+            if (me != null) synchronized(online) { online.remove(me, this) }
+            // 끊기기 직전에 와서 앱이 가져가지 못한 것이 있으면 이제 알린다.
+            if (me != null && listening.isNotEmpty()) alert(me)
         }
     }
 }

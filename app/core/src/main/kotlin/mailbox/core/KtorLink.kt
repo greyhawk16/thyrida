@@ -20,6 +20,7 @@ import mailbox.protocol.Response
 import mailbox.protocol.Wire
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** WebSocket 연결. 인증서 지문 확인은 서버에 TLS를 붙일 때 함께 넣는다. */
@@ -58,6 +59,7 @@ class KtorLink private constructor(
         when (push) {
             is Push.Hello -> hello.complete(push)
             is Push.NewMail -> listener.onNewMail(push.mailbox)
+            is Push.Alert -> listener.onAlert(push.token)
         }
     }
 
@@ -101,10 +103,10 @@ class KtorLink private constructor(
         private val TIMEOUT = 20.seconds
 
         /** @throws LinkLost 접속하지 못하면 */
-        suspend fun dial(url: String, listener: LinkListener): Link {
+        suspend fun dial(url: String, listener: LinkListener, ping: Duration = 20.seconds): Link {
             val client = HttpClient(CIO) {
                 install(WebSockets) {
-                    pingIntervalMillis = 20_000
+                    pingIntervalMillis = ping.inWholeMilliseconds
                     maxFrameSize = Limits.FRAME_MAX.toLong()
                 }
             }

@@ -1,0 +1,204 @@
+package mailbox.app
+
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.PowerManager
+import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import mailbox.core.AccessRefused
+import mailbox.core.KtorLink
+import mailbox.core.Link
+import mailbox.core.LinkListener
+import mailbox.core.LinkLost
+import mailbox.core.Lock
+import mailbox.protocol.Id
+import mailbox.protocol.Request
+import mailbox.protocol.WATCH_PING
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * 잠긴 동안 새 메시지가 왔는지만 듣는다. 서버는 있다는 것만 알려 주므로 누가 무엇을 보냈는지 이쪽도 모른다.
+ * 앱을 잠가도 끝나지 않게 별도 프로세스에서 돈다.
+ */
+class AlertService : Service() {
+    private val scope = MainScope()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            wake.trySend(Unit)
+        }
+    }
+
+    private var link: Link? = null
+    private var known = false
+    private var closed = CompletableDeferred<Unit>()
+
+    /** 마지막으로 띄운 새 메시지의 표시. 다시 연결할 때 서버가 같은 것을 또 알려도 띄우지 않는다. */
+    @Volatile
+    private var shown: Id? = null
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val platform = AndroidPlatform(this)
+        Language.current = Language.of(platform.language)
+        notifications.createNotificationChannel(NotificationChannel(STATUS, tr("연결 표시"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        notifications.createNotificationChannel(NotificationChannel(MESSAGE, tr("새 메시지"), NotificationManager.IMPORTANCE_HIGH))
+        startForeground(STATUS_ID, status(tr("서버에 연결하는 중")))
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
+        val lock = Lock(platform.keys, platform.state, platform.hash, platform::deleteDatabase) { KtorLink.dial(it, Listener(closed), WATCH_PING) }
+        scope.launch { listen(lock) }
+    }
+
+    /** 앱을 열었을 때와 [CHECK_MS]마다 불린다. */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 폰이 잠들면 앱 안의 시계도 멈춰 끊긴 것을 모를 수 있으므로 알람으로 깨어나 확인한다.
+        getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + CHECK_MS, alarm(this),
+        )
+        val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mailbox:alert")
+        awake.acquire(AWAKE_MS)
+        scope.launch {
+            try {
+                check()
+            } finally {
+                if (awake.isHeld) awake.release()
+            }
+        }
+        return START_STICKY
+    }
+
+    private suspend fun check() {
+        val link = link
+        if (link == null) {
+            wake.trySend(Unit)
+            return
+        }
+        // 앱을 열어 서버가 지켜볼 것을 알게 됐으면 다시 맺어 확인한다.
+        if (!known) return link.close()
+        try {
+            // 이 연결로는 아무것도 요청할 수 없어 거절이 온다. 답이 온다는 것만 확인한다.
+            withContext(Dispatchers.IO) { link.request(Request.VaultHead) }
+        } catch (_: LinkLost) {
+            link.close()
+        }
+    }
+
+    private suspend fun listen(lock: Lock) {
+        var wait = FIRST_WAIT
+        while (true) {
+            closed = CompletableDeferred()
+            try {
+                val watching = withContext(Dispatchers.IO) { lock.watch() }
+                link = watching.link
+                known = watching.known
+                wait = FIRST_WAIT
+                say(if (known) tr("새 메시지를 기다리고 있어요") else tr("앱을 한 번 열면 새 메시지를 알려 드려요"))
+                closed.await()
+            } catch (_: AccessRefused) {
+                // 가입하지 않았거나 서버가 내보냈다. 자세한 것은 앱을 열면 보여 준다.
+                return stopSelf()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 서버에 닿지 못했거나 보안 칩이 잠시 답하지 않는다. 아래에서 기다렸다가 다시 한다.
+            } finally {
+                link?.close()
+                link = null
+            }
+            say(tr("서버에 다시 연결하는 중"))
+            withTimeoutOrNull(wait) { wake.receive() }
+            wait = (wait * 2).coerceAtMost(LONGEST_WAIT)
+        }
+    }
+
+    private inner class Listener(private val closed: CompletableDeferred<Unit>) : LinkListener {
+        override fun onNewMail(mailbox: Id) = Unit
+
+        override fun onClosed() {
+            closed.complete(Unit)
+        }
+
+        override fun onAlert(token: Id) {
+            if (token == shown) return
+            shown = token
+            // 이미 떠 있으면 다시 울리지 않는다. 몇 개가 언제 왔는지 폰에 덜 남는다.
+            if (notifications.activeNotifications.any { it.id == MESSAGE_ID }) return
+            notifications.notify(MESSAGE_ID, build(MESSAGE, tr("새 메시지가 있어요")).setAutoCancel(true).build())
+        }
+    }
+
+    private fun say(text: String) = notifications.notify(STATUS_ID, status(text))
+
+    private fun status(text: String) = build(STATUS, text).setOngoing(true).build()
+
+    private fun build(channel: String, text: String): Notification.Builder = Notification.Builder(this, channel)
+        .setSmallIcon(R.drawable.ic_alert)
+        .setContentTitle(text)
+        .setShowWhen(channel == MESSAGE)
+        .setVisibility(Notification.VISIBILITY_PUBLIC)
+        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+
+    override fun onDestroy() {
+        getSystemService(AlarmManager::class.java).cancel(alarm(this))
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
+        scope.cancel()
+        link?.close()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val STATUS = "status"
+        private const val MESSAGE = "message"
+        private const val STATUS_ID = 1
+        private const val MESSAGE_ID = 2
+        private const val CHECK_MS = 15 * 60_000L
+        private const val AWAKE_MS = 30_000L
+        private val FIRST_WAIT = 5.seconds
+        private val LONGEST_WAIT = 15.minutes
+
+        private fun alarm(context: Context) =
+            PendingIntent.getForegroundService(context, 0, Intent(context, AlertService::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+        fun update(context: Context, on: Boolean) {
+            context.getSystemService(NotificationManager::class.java).cancel(MESSAGE_ID)
+            val service = Intent(context, AlertService::class.java)
+            if (!on) {
+                context.stopService(service)
+                return
+            }
+            try {
+                context.startForegroundService(service)
+            } catch (_: IllegalStateException) {
+                // 그 사이 앱이 뒤로 갔다. 다음에 열 때 시작한다.
+            }
+        }
+    }
+}
+
+/** 폰을 다시 켜거나 앱을 새로 설치한 뒤에도 알림을 이어서 기다린다. */
+class AlertStarter : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (AndroidPlatform(context).alert) AlertService.update(context, on = true)
+    }
+}

@@ -19,6 +19,9 @@ interface Link : AutoCloseable {
 /** 서버가 먼저 알리는 일을 받는 곳. 어느 스레드에서나 부를 수 있다. */
 interface LinkListener {
     fun onNewMail(mailbox: Id)
+
+    /** [Lock.watch]로 맺은 연결에만 온다. */
+    fun onAlert(token: Id) = Unit
     fun onClosed()
 }
 

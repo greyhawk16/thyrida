@@ -63,6 +63,11 @@ class Engine(
     /** 다시 확인할 우편함. 알림은 다른 스레드에서도 온다. */
     private val dirty: MutableSet<Id> = ConcurrentHashMap.newKeySet()
     private var listening: Set<Id> = emptySet()
+
+    /** 잠근 뒤에도 새 메시지가 왔는지 듣고 싶다고 서버에 알릴지. 바꾸면 [sync]를 부른다. */
+    @Volatile
+    var alert = false
+    private var alerting: Boolean? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     /** 이 연결에서 다시 받지 않을 메시지. 열지 않은 burn-after-read 메시지가 대표적이다. */
@@ -88,6 +93,7 @@ class Engine(
         guard {
             access.authenticate(link)
             listening = emptySet()
+            alerting = null
             skip.clear()
             waiting.clear()
             vault.open(link)
@@ -424,7 +430,7 @@ class Engine(
         probe.at(Step.SEND_SESSION_SAVED)
         probe.sending(payload)
         val body = Envelope(kind, id, payload).seal(p.mailbox!!, p.key!!)
-        val res = request(Request.Put(p.mailbox, Limits.MAIL_TTL_DAYS, body))
+        val res = request(Request.Put(p.mailbox, Limits.MAIL_TTL_DAYS, body, notice = kind == Kind.NORMAL || kind == Kind.BURN))
         probe.at(Step.SEND_PUT)
         return when (res) {
             Response.Ok -> true
@@ -706,8 +712,10 @@ class Engine(
             }
             val before = store.invites()
             val wanted = (store.peers().map { it.myMailbox } + before.mapNotNull(::inbox)).toSet()
-            if (wanted != listening) {
-                ok(Request.Listen(wanted.toList()))
+            if (wanted != listening || alert != alerting) {
+                val alert = alert
+                ok(Request.Listen(wanted.toList(), alert))
+                alerting = alert
                 // 듣기 시작하기 전에 온 것은 알림이 없으므로 한 번씩 확인한다.
                 dirty += wanted - listening
                 listening = wanted

@@ -3,7 +3,6 @@ package mailbox.server
 import mailbox.protocol.Id
 import mailbox.protocol.Limits
 import mailbox.protocol.Response
-import mailbox.protocol.authPayload
 import mailbox.protocol.hex
 import java.nio.file.Files
 import java.nio.file.Path
@@ -124,9 +123,9 @@ class Members(
     fun list(): List<Id> = db.query("SELECT id FROM member") { Id(it.getBytes(1)) }
 
     @Synchronized
-    fun verify(member: Id, challenge: ByteArray, signature: ByteArray): Boolean {
+    fun verify(member: Id, payload: ByteArray, signature: ByteArray): Boolean {
         val key = db.query("SELECT device_key FROM member WHERE id = ?", member.bytes) { it.getBytes(1) }.firstOrNull() ?: return false
-        return verifySignature(key, authPayload(challenge, member), signature)
+        return verifySignature(key, payload, signature)
     }
 
     /**

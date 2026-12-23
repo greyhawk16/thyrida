@@ -1,6 +1,7 @@
 package mailbox.app
 
 import android.graphics.Bitmap
+import android.provider.Settings
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,14 +14,21 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +45,7 @@ import mailbox.core.EngineEvents
 import mailbox.core.Invite
 import mailbox.core.LinkListener
 import mailbox.core.LinkLost
+import mailbox.core.Lock
 import mailbox.core.PasswordHash
 import mailbox.core.Passwords
 import mailbox.core.Phrase
@@ -47,6 +56,7 @@ import mailbox.harness.NoListener
 import mailbox.harness.PASSWORD
 import mailbox.harness.SoftKeys
 import mailbox.harness.testLock
+import mailbox.protocol.Id
 import mailbox.protocol.ServerInvite
 import mailbox.server.Core
 import org.junit.After
@@ -57,13 +67,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
-import java.io.File
-import java.nio.file.Files
-import java.security.MessageDigest
-import java.time.Duration
 
 /** 실제 화면과 엔진, 서버를 한 프로세스에서 돌린다. 보안 칩, 카메라, SQLCipher만 다른 것으로 바꿨다. */
 @RunWith(RobolectricTestRunner::class)
@@ -79,6 +87,8 @@ class ScreenTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var reachable = true
     private var exited = false
+    private val links = CopyOnWriteArrayList<LoopbackLink>()
+    private val alertUpdates = CopyOnWriteArrayList<Boolean>()
     private var scanned = ""
     private lateinit var back: OnBackPressedDispatcher
     private lateinit var messenger: Messenger
@@ -88,10 +98,14 @@ class ScreenTest {
         override val state = AtomicStateFile(dir.resolve("me.lock").toFile())
         override val hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) }
         override var language: String? = null
+        override var alert = false
+        override fun updateAlert() {
+            alertUpdates += alert
+        }
         override fun openDatabase(key: ByteArray) = JdbcDb(dir.resolve("me.db"), durable = false)
         override fun deleteDatabase() = listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("me.db$it")) }
         override suspend fun dial(url: String, listener: LinkListener) =
-            if (reachable) LoopbackLink(core, listener) { if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE } else throw LinkLost()
+            if (reachable) LoopbackLink(core, listener) { if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE }.also(links::add) else throw LinkLost()
         override fun exit() {
             exited = true
         }
@@ -188,7 +202,7 @@ class ScreenTest {
         see("번호가 같아요")
         picture("6-person")
         compose.onNodeWithText("사라지는 메시지").assertExists()
-        compose.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
         see("지난 대화도 지울까요?")
         picture("7-burn")
         tap("남겨 두고 켜기")
@@ -291,7 +305,7 @@ class ScreenTest {
 
         compose.onNodeWithContentDescription("뒤로").performClick()
         compose.onNodeWithContentDescription("설정").performClick()
-        compose.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
         compose.waitUntil(5_000) { (messenger.stage.value as Stage.Open).session.view.value.systemKeyboard }
         picture("19-settings")
         compose.onNodeWithContentDescription("뒤로").performClick()
@@ -478,6 +492,42 @@ class ScreenTest {
             assertEquals(true, stored)
             session.back()
         }
+    }
+
+    @Test
+    fun alertsWhileLocked() {
+        val app = RuntimeEnvironment.getApplication()
+        joinAndOpen()
+        meetFriend()
+        compose.onNodeWithContentDescription("설정").performClick()
+        val session = (messenger.stage.value as Stage.Open).session
+        assertFalse(session.view.value.alert)
+        compose.onAllNodes(isToggleable()).onLast().performScrollTo().performClick()
+        compose.waitUntil(5_000) { alertUpdates.lastOrNull() == true }
+        picture("28-alert")
+        assertEquals(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, shadowOf(app).nextStartedActivity.action)
+
+        val alerts = CopyOnWriteArrayList<Id>()
+        val listener = object : LinkListener {
+            override fun onNewMail(mailbox: Id) = Unit
+            override fun onClosed() = Unit
+            override fun onAlert(token: Id) {
+                alerts += token
+            }
+        }
+        val phone = FakePlatform()
+        val watching = runBlocking { Lock(phone.keys, phone.state, phone.hash, {}) { LoopbackLink(core, listener) }.watch() }
+        assertTrue(watching.known)
+        friendSends("열려 있을 때")
+        compose.waitUntil(5_000) { session.view.value.people.single().unread == 1 }
+        assertEquals(0, alerts.size)
+        reachable = false
+        links.forEach { it.close() }
+        // 사람이 쓴 것이 아니면 뜨지 않는다.
+        runBlocking { friend.setBurn(friend.contacts().single().id, true) }
+        assertEquals(0, alerts.size)
+        friendSends("잠겼을 때")
+        assertEquals(1, alerts.size)
     }
 
     private fun loseServer() {

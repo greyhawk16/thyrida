@@ -27,6 +27,7 @@ phone install -r -t "$apk"
 phone install -r -t test.apk
 # 권한 창이 뜨면 앱 화면을 누를 수 없다.
 phone shell pm grant mailbox.app android.permission.CAMERA
+phone shell pm grant mailbox.app android.permission.POST_NOTIFICATIONS
 phone reverse "tcp:$PORT" "tcp:$PORT"
 
 rm -rf "$out/robot" "$out/needles" "$out/invites" "$out/result"
@@ -53,6 +54,14 @@ memory() {
 
 echo "== 대화를 열어 둔 상태의 메모리 (여기서는 나와야 검색이 되는 것이다)"
 memory open
+echo "== 알림 프로세스의 메모리"
+alert=$(phone shell pidof mailbox.app:alert | tr -d '\r' || true)
+[[ -n $alert ]] || { echo "알림 프로세스가 없다"; exit 1; }
+phone exec-out "grep ' rw' /proc/$alert/maps | grep -v ' /dev/' | cut -d' ' -f1 | while IFS=- read from to; do
+    dd if=/proc/$alert/mem bs=4096 iflag=skip_bytes skip=\$((0x\$from)) count=\$(((0x\$to - 0x\$from) / 4096)) 2>/dev/null; done" >"$out/alert.mem"
+[[ $(wc -c <"$out/alert.mem") -gt 10000000 ]] || { echo "알림 프로세스의 메모리를 읽지 못했다"; exit 1; }
+search "$out/alert.mem" 2>"$out/alert.where" | tee "$out/alert"
+rm "$out/alert.mem"
 phone shell input keyevent KEYCODE_POWER
 for _ in $(seq 100); do [[ -z $(phone shell pidof mailbox.app || true) ]] && break; sleep 0.1; done
 [[ -z $(phone shell pidof mailbox.app || true) ]] || { echo "화면을 껐는데 앱이 끝나지 않았다"; exit 1; }
@@ -69,6 +78,6 @@ memory later
 found() { grep -Eq '=[1-9][0-9]*/' "$out/$1"; }
 grep -Eq 'normal-received=[1-9]' "$out/open" || { echo "검색이 제대로 되지 않는다"; exit 1; }
 failed=0
-for step in locked later files logs; do if found "$step"; then echo "실패: $step 에서 나왔다. 자리는 $out/$step.where"; failed=1; fi; done
+for step in alert locked later files logs; do if found "$step"; then echo "실패: $step 에서 나왔다. 자리는 $out/$step.where"; failed=1; fi; done
 [[ $failed == 0 ]] && echo "통과"
 exit $failed
