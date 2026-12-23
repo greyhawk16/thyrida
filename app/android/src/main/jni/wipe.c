@@ -143,8 +143,10 @@ static void zero(uintptr_t at, size_t size) {
 }
 
 // 쓰인 페이지만 고른다. pagemap의 63번은 메모리에, 62번은 스왑에 있다는 표시다.
+// 스왑에 있는 것은 덮어쓰려면 메모리로 풀어야 한다. 그 자리를 만드느라 커널이 아직 지우지 않은 페이지를 스왑으로 내보내고
+// 원래 자리를 지우지 않은 채 비우므로, 풀지 않고 버린다. 함께 쓰는 구역([shared])은 버려도 남아서 덮어쓴다.
 // 61번은 파일의 페이지라는 표시다. [closed]는 쓰기를 막아 둔 구역이다. 이 앱이 쓴 페이지가 있는 곳만 열어서 지운다.
-static void wipe_area(uintptr_t from, uintptr_t to, int pagemap, size_t page, int closed) {
+static void wipe_area(uintptr_t from, uintptr_t to, int pagemap, size_t page, int closed, int shared) {
     const size_t batch = sizeof(pages) / sizeof(pages[0]);
     for (uintptr_t at = from; at < to; at += batch * page) {
         const size_t n = (to - at) / page < batch ? (to - at) / page : batch;
@@ -153,6 +155,7 @@ static void wipe_area(uintptr_t from, uintptr_t to, int pagemap, size_t page, in
             int open = !closed;
             for (size_t i = 0; i < n; i++) {
                 if (pages[i] >> 62 == 0 || (closed && (pages[i] >> 61 & 1))) continue;
+                if (pages[i] >> 62 == 1 && !shared && call(SYS_madvise, (long)(at + i * page), (long)page, MADV_DONTNEED, 0) == 0) continue;
                 if (!open && call(SYS_mprotect, (long)at, (long)(n * page), PROT_READ | PROT_WRITE, 0) != 0) break;
                 open = 1;
                 zero(at + i * page, page);
@@ -232,7 +235,7 @@ static void wipe_maps(int pagemap, size_t page, int closed, const char *here) {
         if (starts(name, "/dev/") && !starts(name, "/dev/ashmem")) keep = 1;
         if (mode[3] == 's' && (!contains(name, "dalvik") || contains(name, "zygote") || contains(name, "jit"))) keep = 1;
         if (keep) continue;
-        wipe_area(from, to, pagemap, page, closed);
+        wipe_area(from, to, pagemap, page, closed, mode[3] == 's');
     }
 }
 

@@ -111,13 +111,16 @@ class ScreenTest {
         }
     }
 
+    /** 상대 폰의 시계가 늦은 정도. */
+    private var friendBehindMs = 0L
+
     /** 화면 없는 상대. */
     private val friend: Engine by lazy {
         runBlocking {
             val lock = testLock(dir, "friend") { LoopbackLink(core, NoListener) }
             lock.join(ServerInvite("test", core.invite()), PASSWORD.toCharArray())
             val access = (lock.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access
-            Engine(JdbcDb(dir.resolve("friend.db"), durable = false), access, object : EngineEvents {}).also {
+            Engine(JdbcDb(dir.resolve("friend.db"), durable = false), access, object : EngineEvents {}, clock = { System.currentTimeMillis() - friendBehindMs }).also {
                 scope.launch { it.run { l -> LoopbackLink(core, l) } }
                 while (!it.connected) delay(5)
             }
@@ -476,6 +479,26 @@ class ScreenTest {
     }
 
     /** 열자마자 보내도, 닫자마자 다시 열어도 대화는 열려 있다. */
+    @Test
+    fun repliesStayAfterWhatTheyAnswer() {
+        friendBehindMs = 60_000
+        joinAndOpen()
+        meetFriend()
+        val session = (messenger.stage.value as Stage.Open).session
+        val id = session.view.value.people.single().contact.id
+        session.go(Page.Chat(id))
+        for ((i, burn) in listOf(false, true).withIndex()) {
+            if (burn) session.setBurn(id, true)
+            compose.waitUntil(5_000) { session.view.value.person(id)!!.contact.let { it.burn == burn && !it.burnPending } }
+            session.send(id, "질문 $i") {}
+            compose.waitUntil(5_000) { session.view.value.messages.lastOrNull()?.text == "질문 $i" }
+            friendSends("답 $i")
+            compose.waitUntil(5_000) { session.view.value.messages.size == 2 * i + 2 }
+            compose.waitForIdle()
+            assertEquals(listOf("질문 $i", "답 $i"), session.view.value.messages.takeLast(2).map { it.text })
+        }
+    }
+
     @Test
     fun sendingRightAfterOpeningWorks() {
         joinAndOpen()

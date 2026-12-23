@@ -269,7 +269,7 @@ class Engine(
         val plain = decrypt(work, env) ?: return reject(p, mail)
         probe.at(Step.RECEIVE_DECRYPTED)
         val (time, text) = decodeText(plain) ?: return reject(p, mail)
-        val message = Message(env.id, p.id, false, Status.RECEIVED, time, text, burn = true)
+        val message = Message(env.id, p.id, false, Status.RECEIVED, minOf(time, clock()), text, burn = true)
         // 저장보다 먼저 보여 준다. 여기서 종료되면 한 번 더 보일 수 있지만 잃지는 않는다.
         burns.getValue(p.id).let { list -> if (list.none { it.id == env.id }) list += message }
         events.onBurnMessage(message)

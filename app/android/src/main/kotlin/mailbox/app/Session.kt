@@ -180,7 +180,7 @@ class Session(
         val invites = engine.pendingInvites()
         val systemKeyboard = engine.option(SYSTEM_KEYBOARD)
         val chat = state.value.chat
-        val messages = if (chat == null) emptyList() else (engine.history(chat) + engine.burnMessages(chat)).sortedBy { it.time }
+        val messages = if (chat == null) emptyList() else inOrder(engine.history(chat), engine.burnMessages(chat))
         state.update {
             it.copy(
                 loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard,
@@ -188,6 +188,15 @@ class Session(
             )
         }
     }
+
+    /**
+     * 받은 메시지의 시각은 상대 폰의 시계라, 시각으로만 놓으면 시계가 다른 상대의 답이 내 말보다 앞에 온다.
+     * 두 목록 안에서는 주고받은 차례를 지키고, 서로 섞을 때만 시각을 본다.
+     */
+    private fun inOrder(vararg lists: List<Message>): List<Message> = lists.flatMap { list ->
+        var latest = 0L
+        list.map { m -> maxOf(latest, m.time).also { latest = it } to m }
+    }.sortedBy { it.first }.map { it.second }
 
     private val View.chat: Long? get() = pages.firstNotNullOfOrNull { (it as? Page.Chat)?.contact }
 
