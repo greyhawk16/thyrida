@@ -32,7 +32,7 @@ JDK 21 이상이 필요하다.
 - **`SigKillTest`**: 앱 두 개와 서버를 실제 프로세스로 띄워 소켓으로 대화시키며 `kill -9`로 죽인다.
   `./gradlew :app:harness:test --tests '*SigKill*' -Dsigkill.seconds=300`
 
-- **`volume-check.sh`**: 새 ext4 볼륨에서 서버를 쓰고 파기한 뒤, 볼륨 전체에서 서버 조각과 덮어쓴 보관함 내용을 찾는다. Linux root가 필요하다.
+- **`volume-check.sh`**: 새 ext4 볼륨에서 서버를 쓰고 파기한 뒤, 볼륨 전체에서 서버 조각과 덮어쓴 보관함 내용을 찾는다. 이어서 엔진 세 개를 대화시키고, 지운 대화의 보관함 칸, 대화 원문, 신원 키, 접속 IP도 찾는다. Linux root가 필요하다.
   `sudo app/harness/volume-check.sh`
 - **`PhoneTest`**: USB로 연결한 폰에서 Argon2id 기준값, 폰 DB 암호화, 잠금 해제 시간, 10번 실패 파기를 시험한다. 시험용 서버는 기다리는 시간을 200배 빠르게 돌린다.
   `./gradlew :app:android:phoneTestKit && app/android/build/phone-test/phone-test.sh`

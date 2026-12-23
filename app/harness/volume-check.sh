@@ -1,5 +1,6 @@
 #!/bin/bash
-# 새 ext4 볼륨에서 서버를 쓰고 파기한 뒤, 볼륨 전체(빈 공간과 저널 포함)에서 지운 값을 찾는다.
+# 새 ext4 볼륨에서 서버를 쓴 뒤, 볼륨 전체(빈 공간과 저널 포함)에서 남으면 안 되는 값을 찾는다.
+# 1) 10번 틀려 파기한 가입자의 서버 조각과 보관함  2) 앱에서 지운 대화, 대화 원문, 신원 키, 접속 IP
 # Linux의 root 권한이 필요하다. 사용법: sudo app/harness/volume-check.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -8,14 +9,24 @@ cp_=$(./gradlew -q :app:harness:printClasspath | tail -1)
 
 work=$(mktemp -d)
 trap 'mountpoint -q "$work/mnt" && umount "$work/mnt"; rm -rf "$work"' EXIT
-truncate -s 48M "$work/disk.img"
-mkfs.ext4 -q "$work/disk.img"
 mkdir "$work/mnt"
-touch "$work/secrets"
+
+new_disk() {
+    truncate -s 0 "$work/disk.img"
+    truncate -s 48M "$work/disk.img"
+    mkfs.ext4 -q "$work/disk.img"
+    : > "$work/secrets"
+}
 
 trial() {
     mount -o loop "$work/disk.img" "$work/mnt"
     java -cp "$cp_" mailbox.harness.VolumeTrialKt "$1" "$work/mnt/server" "$work/secrets"
+    umount "$work/mnt"
+}
+
+talk() {
+    mount -o loop "$work/disk.img" "$work/mnt"
+    java -cp "$cp_" mailbox.harness.TalkTrialKt "$1" "$work/mnt/server" "$work/phones" "$work/secrets"
     umount "$work/mnt"
 }
 
@@ -32,6 +43,7 @@ print(' '.join(f'{k}={hits[k]}/{total[k]}' for k in total))
 PY
 }
 
+new_disk
 trial use
 before=$(found)
 echo "파기 전에 볼륨에서 찾은 것: $before"
@@ -41,4 +53,16 @@ echo "파기 뒤에 볼륨에서 찾은 것: $after"
 
 [[ $before == share=3/3* ]] || { echo "검색이 제대로 되지 않는다"; exit 1; }
 [[ $after =~ ^share=0/3\ vault=0/300$ ]] || { echo "실패: 파기한 값이 남았다"; exit 1; }
-echo "통과"
+
+new_disk
+talk talk
+before=$(found)
+echo "대화한 뒤에 볼륨에서 찾은 것: $before"
+talk delete
+after=$(found)
+echo "대화를 지운 뒤에 볼륨에서 찾은 것: $after"
+for result in "$before" "$after"; do
+    [[ $result =~ live=([0-9]+)/([0-9]+)\  && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || { echo "검색이 제대로 되지 않는다"; exit 1; }
+    [[ $result == *" dead=0/"* && $result == *"identity=0/6 text=0/2 ip=0/1"* ]] || { echo "실패: 남으면 안 되는 값이 남았다"; exit 1; }
+done
+echo "통과 (전달하고 지운 봉투 envelope은 SQLite에 두므로 일부 남을 수 있다)"
