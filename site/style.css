@@ -55,3 +55,4 @@ footer{padding-block:32px;font-size:15px;color:var(--soft)}
 nav b{flex-basis:100%}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.say{white-space:nowrap}
