@@ -1,0 +1,79 @@
+#!/bin/bash
+# 서버 관리 명령. EC2에 설치되며, Session Manager로 접속해 쓴다.
+set -euo pipefail
+[[ $EUID == 0 ]] || exec sudo "$0" "$@"
+. /etc/mailbox.conf # IMAGE(태그 없는 이미지 이름), ADDRESS(고정 IP)
+NAME=mailbox
+
+server() { docker exec "$NAME" /app/bin/server "$@"; }
+version() { docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1"; }
+
+# SQLite가 네이티브 코드를 /tmp에 풀어 실행한다.
+start() {
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker run -d --name "$NAME" --restart unless-stopped --read-only --tmpfs /tmp:exec,nosuid,size=64m --cap-drop ALL \
+        --security-opt no-new-privileges --ulimit core=0 --log-driver local --log-opt max-size=1m --log-opt max-file=2 \
+        -p 443:8443 -v /data/mailbox:/data "$1" >/dev/null
+}
+
+# 접속을 받고, 잠시 뒤에도 꺼지지 않았는지 본다.
+healthy() {
+    for _ in $(seq 30); do
+        sleep 1
+        if curl -sk -o /dev/null --max-time 2 https://127.0.0.1/; then
+            sleep 3
+            [[ $(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$NAME") == "true 0" ]] && return 0
+        fi
+    done
+    return 1
+}
+
+case "${1:-}" in
+    invite) server invite /data "$ADDRESS" ;;
+    members) server members /data ;;
+    remove)
+        [[ $# -ge 2 ]] || { echo "사용법: msgctl remove <가입자 번호>"; exit 2; }
+        shift
+        echo "가입자 $* 를 내보내고 서버에 있는 열쇠 조각과 대화를 지운다. 되돌릴 수 없다."
+        read -rp "계속하려면 yes를 입력: " answer
+        [[ $answer == yes ]] || { echo "그만뒀다."; exit 1; }
+        server remove /data "$@"
+        ;;
+    status)
+        echo "버전: $(version "$NAME")"
+        echo "상태: $(docker inspect -f '{{.State.Status}}, {{.State.StartedAt}}부터, 다시 켜진 횟수 {{.RestartCount}}' "$NAME")"
+        echo "가입자: $(server members /data | wc -l)명"
+        df -h /data | awk 'NR == 2 { print "디스크: " $3 " 사용, " $4 " 남음" }'
+        echo "최근 오류:"
+        docker logs --tail 20 "$NAME" 2>&1 | sed 's/^/  /'
+        ;;
+    update)
+        [[ $# == 2 ]] || { echo "사용법: msgctl update <버전>"; exit 2; }
+        before=$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null || true)
+        docker pull "$IMAGE:$2"
+        start "$IMAGE:$2" || true # 켜지지 않으면 아래에서 되돌린다.
+        if healthy; then
+            echo "$2 버전으로 바꿨다."
+            docker image prune -af >/dev/null
+        elif [[ -n $before ]]; then
+            echo "새 버전이 켜지지 않아 이전 버전으로 되돌린다."
+            docker logs --tail 20 "$NAME" 2>&1 || true
+            start "$before"
+            healthy || echo "이전 버전도 켜지지 않는다. msgctl status를 확인한다."
+            exit 1
+        else
+            echo "서버가 켜지지 않는다. msgctl status를 확인한다."
+            exit 1
+        fi
+        ;;
+    *)
+        cat <<'HELP'
+msgctl invite            가입 초대를 QR과 문구로 보여 준다. 24시간 동안 한 번 쓸 수 있다
+msgctl members           가입자 번호를 보여 준다
+msgctl remove <번호>     내보내고 그 사람의 열쇠 조각과 대화를 지운다
+msgctl status            버전, 디스크, 최근 오류를 보여 준다
+msgctl update <버전>     새 버전으로 바꾼다. 켜지지 않으면 되돌린다
+HELP
+        exit 2
+        ;;
+esac

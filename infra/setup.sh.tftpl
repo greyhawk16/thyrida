@@ -1,0 +1,39 @@
+#!/bin/bash
+# EC2가 처음 켜질 때 한 번 돈다. 비밀값은 넣지 않는다. 인증서와 초대는 서버가 직접 만든다.
+set -euxo pipefail
+
+# 고정 주소가 붙어야 밖으로 나갈 수 있다.
+for _ in $(seq 120); do
+    token=$(curl -sX PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
+    [[ $(curl -s -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/public-ipv4) == ${address} ]] && break
+    sleep 2
+done
+dnf install -y docker
+echo 'kernel.core_pattern=|/bin/false' >/etc/sysctl.d/90-no-core.conf
+sysctl -p /etc/sysctl.d/90-no-core.conf
+
+# 데이터 디스크. 이미 쓰던 디스크면 포맷하지 않는다.
+disk=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${replace(volume_id, "-", "")}
+for _ in $(seq 120); do [[ -e $disk ]] && break; sleep 2; done
+[[ -e $disk ]]
+if [[ -z $(blkid -o value -s TYPE "$disk" || true) ]]; then mkfs.ext4 -m 0 "$disk"; fi
+mkdir -p /data
+echo "$disk /data ext4 defaults,noatime 0 2" >>/etc/fstab
+mount /data
+install -d -m 700 -o 1000 -g 1000 /data/mailbox
+
+cat >/etc/mailbox.conf <<'CONF'
+IMAGE=${image}
+ADDRESS=${address}
+CONF
+base64 -d >/usr/local/bin/msgctl <<'MSGCTL'
+${msgctl}
+MSGCTL
+chmod 755 /usr/local/bin/msgctl
+
+# 디스크가 붙기 전에 서버가 빈 폴더로 켜지지 않게 한다.
+mkdir -p /etc/systemd/system/docker.service.d
+printf '[Unit]\nRequiresMountsFor=/data\n' >/etc/systemd/system/docker.service.d/data.conf
+systemctl daemon-reload
+systemctl enable --now docker
+msgctl update ${version}
