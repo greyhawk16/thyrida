@@ -1,8 +1,9 @@
-# v1.2.3 같은 태그를 올리면 서버를 시험하고 이미지를 ghcr.io에 올린다. msgctl update가 받는 이미지다.
+# infra/VERSION을 바꿔 올리면 서버를 시험하고 이미지를 ghcr.io에 올린다. msgctl update가 받는 이미지다.
 name: 서버 이미지
 on:
   push:
-    tags: ["v*"]
+    branches: [main, app]
+    paths: [infra/VERSION]
 permissions:
   contents: read
   packages: write
@@ -21,8 +22,10 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
-          image=ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}
-          docker build -f infra/Dockerfile --build-arg "VERSION=${GITHUB_REF_NAME#v}" \
+          version=$(cat infra/VERSION)
+          image=ghcr.io/$GITHUB_REPOSITORY:$version
+          docker build -f infra/Dockerfile --build-arg "VERSION=$version" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$image" .
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "$image" >/dev/null 2>&1; then echo "$version 버전이 이미 있다"; exit 1; fi
           docker push "$image"

@@ -14,9 +14,9 @@ variable "region" {
   default = "ap-northeast-2"
 }
 
-variable "server_version" {
-  type        = string
-  description = "처음 설치할 서버 버전. 그 뒤에는 서버에서 msgctl update로 바꾼다."
+# 처음 설치할 때만 쓴다. 그 뒤에는 서버에서 msgctl update로 바꾼다.
+locals {
+  server_version = trimspace(file("${path.module}/VERSION"))
 }
 
 variable "image" {
@@ -138,7 +138,7 @@ resource "aws_instance" "server" {
   user_data = templatefile("${path.module}/setup.sh.tftpl", {
     volume_id = aws_ebs_volume.data.id
     image     = var.image
-    version   = var.server_version
+    version   = local.server_version
     address   = aws_eip.main.public_ip
     msgctl    = base64encode(file("${path.module}/msgctl"))
   })
