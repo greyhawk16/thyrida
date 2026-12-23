@@ -111,6 +111,43 @@ class EngineTest {
     }
 
     @Test
+    @DisplayName("열지 않은 burn을 둔 채 자동 재전송과 새 메시지가 번갈아 이어져도 burn을 풀 수 있다")
+    fun burnSurvivesRepeatedResends() = connected {
+        a.open("b")
+        b.open("a")
+        a.engine.disconnect()
+        // 상대 우편함이 가득 차야 "보내는 중"이 여러 개 쌓인다.
+        repeat(Limits.MAILBOX_CAPACITY) { b.engine.send(b.id("a"), "먼저 $it") }
+        val rounds = 12
+        repeat(rounds) { b.engine.send(b.id("a"), "밀린 $it") }
+        assertEquals(rounds, b.fullHistory("a").count { it.status == Status.SENDING })
+        b.engine.closeConversation(b.id("a"))
+        b.engine.disconnect()
+
+        a.connect()
+        a.engine.setBurn(a.id("b"), true)
+        a.engine.send(a.id("b"), "비밀")
+        a.engine.setBurn(a.id("b"), false)
+        // b가 하나를 보내고 꺼질 때마다 a가 답한다. 매번 양쪽 래칫이 돈다.
+        b.onStep = { if (it == Step.SEND_MARKED) throw Killed(it) }
+        repeat(rounds) {
+            b.restart()
+            runCatching { b.connect() }.exceptionOrNull()?.let { e -> if (e !is Killed) throw e }
+            a.engine.sync()
+            a.engine.send(a.id("b"), "답 $it")
+        }
+        b.onStep = {}
+        b.restart()
+        b.connect()
+        b.open("a")
+        a.engine.sync()
+        assertEquals(0, b.undecryptable)
+        assertEquals("비밀", b.shownBurns.single().text)
+        assertEquals(rounds, b.fullHistory("a").count { it.text.startsWith("답") })
+        assertEquals(rounds, a.fullHistory("b").count { it.text.startsWith("밀린") })
+    }
+
+    @Test
     @DisplayName("burn을 동시에 켜고 끄면 켜는 쪽으로 모인다")
     fun simultaneousBurnSettingsConverge() = connected {
         a.open("b")

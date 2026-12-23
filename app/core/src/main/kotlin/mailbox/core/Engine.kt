@@ -21,8 +21,6 @@ import org.signal.libsignal.protocol.InvalidMessageException
 import org.signal.libsignal.protocol.InvalidVersionException
 import org.signal.libsignal.protocol.LegacyMessageException
 import org.signal.libsignal.protocol.NoSessionException
-import org.signal.libsignal.protocol.SessionBuilder
-import org.signal.libsignal.protocol.SessionCipher
 import org.signal.libsignal.protocol.UntrustedIdentityException
 import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.ecc.ECPublicKey
@@ -163,10 +161,19 @@ class Engine(
         for (p in store.peers()) {
             if (p.mailbox == null) continue
             drain(p.id)
-            flushSetting(p.id)
-            flushOutbox(p.id)
-            flushBurns(p.id)
+            flush(p.id)
         }
+    }
+
+    /**
+     * 밀린 것을 이어서 보낸다. 열지 않은 burn 메시지가 있으면 대화를 열 때까지 미룬다.
+     * libsignal은 최근 수신 체인 5개의 키만 두므로, 그 사이 주고받기를 거듭하면 burn을 풀 수 없게 된다.
+     */
+    private suspend fun flush(contact: Long) {
+        if (contact in waiting) return
+        flushSetting(contact)
+        flushOutbox(contact)
+        flushBurns(contact)
     }
 
     /** 우편함이 빌 때까지 하나씩 처리한다. */
@@ -430,6 +437,7 @@ class Engine(
             val p = store.peer(contact)!!
             if (store.isReceived(contact, env.id)) acknowledge(p, mail, env) else receiveBurn(p, mail, env)
         }
+        if (store.peer(contact)?.mailbox != null) flush(contact)
     }
 
     /** 대화를 닫는다. 이 대화의 burn-after-read 메시지는 되살릴 수 없다. */
@@ -614,7 +622,7 @@ class Engine(
             db.tx {
                 val p = store.addPeer(row.name)
                 val work = SignalWork(db, store, p.id)
-                SessionBuilder(work, work.address).process(bundle)
+                work.builder().process(bundle)
                 val hello = encrypt(work, address(p))
                 work.save()
                 store.queue(row.id, channel.toHost, channel.seal(Kind.HELLO, channel.toHost, hello))
@@ -734,7 +742,7 @@ class Engine(
     private fun Message.with(status: Status) = Message(id, contact, outgoing, status, time, text, burn)
 
     private fun encrypt(work: SignalWork, plain: ByteArray): ByteArray {
-        val message = SessionCipher(work, work.address).encrypt(plain)
+        val message = work.cipher().encrypt(plain)
         return byteArrayOf(message.type.toByte()) + message.serialize()
     }
 
@@ -742,7 +750,7 @@ class Engine(
     private fun decrypt(work: SignalWork, env: Envelope): ByteArray? {
         if (env.payload.isEmpty()) return null
         val body = env.payload.copyOfRange(1, env.payload.size)
-        val cipher = SessionCipher(work, work.address)
+        val cipher = work.cipher()
         return try {
             when (env.payload[0].toInt()) {
                 CiphertextMessage.PREKEY_TYPE -> cipher.decrypt(PreKeySignalMessage(body))

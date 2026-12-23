@@ -4,6 +4,8 @@ import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.IdentityKeyPair
 import org.signal.libsignal.protocol.InvalidKeyIdException
 import org.signal.libsignal.protocol.NoSessionException
+import org.signal.libsignal.protocol.SessionBuilder
+import org.signal.libsignal.protocol.SessionCipher
 import org.signal.libsignal.protocol.SignalProtocolAddress
 import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.groups.state.SenderKeyRecord
@@ -26,7 +28,12 @@ internal class SignalWork(private val db: Db, private val store: LocalStore, pri
     private var session: SessionRecord? = null
     private var peerIdentity: IdentityKey? = null
 
-    val address = address(contact)
+    /** 로컬 연락처 번호로만 만든 주소다. 상대에게 보내지 않는다. */
+    private val address = SignalProtocolAddress(contact.toString(), 1)
+
+    // 두 생성자는 내 주소와 상대 주소의 순서가 서로 반대다.
+    fun cipher() = SessionCipher(this, LOCAL, address)
+    fun builder() = SessionBuilder(this, address, LOCAL)
 
     /** 반드시 [Db.tx] 안에서 부른다. */
     fun save() {
@@ -98,7 +105,10 @@ internal class SignalWork(private val db: Db, private val store: LocalStore, pri
     private fun unused(): Nothing = throw UnsupportedOperationException()
 
     companion object {
-        /** 로컬 연락처 번호로만 만든 주소다. 상대에게 보내지 않는다. */
-        fun address(contact: Long) = SignalProtocolAddress(contact.toString(), 1)
+        /**
+         * libsignal은 두 주소가 모두 UUID일 때만 메시지에 주소를 넣는다. 우리 주소는 UUID가
+         * 아니므로 들어가지 않는다. 누구의 메시지인지는 신원 키로 확인한다.
+         */
+        private val LOCAL = SignalProtocolAddress("self", 1)
     }
 }

@@ -64,7 +64,10 @@ class SigKillTest {
             val end = System.nanoTime() + seconds * 1_000_000_000L
             Thread.sleep(2_500)
             while (System.nanoTime() < end) {
-                Thread.sleep(rnd.nextLong(100, 1_500))
+                // 대부분은 메시지가 오가는 중에, 나머지는 막 켜지는 중에 죽인다.
+                // 시간으로만 정하면 PC가 바쁠 때 켜지기도 전에 죽이는 일만 되풀이된다.
+                if (rnd.nextInt(4) != 0) awaitProgress()
+                Thread.sleep(rnd.nextLong(50, 1_000))
                 val i = rnd.nextInt(3)
                 assertTrue(running[i].isAlive, { "저절로 죽음: " + dir.resolve("log").readText().takeLast(3_000) })
                 running[i].destroyForcibly().waitFor()
@@ -76,6 +79,16 @@ class SigKillTest {
         }
         verify(server, names, kills)
         dir.toFile().deleteRecursively()
+    }
+
+    private fun accepted() = listOf("a", "b").sumOf { n ->
+        dir.resolve("$n.ledger").toFile().takeIf { it.exists() }?.readLines()?.count { it.startsWith("OK ") } ?: 0
+    }
+
+    private fun awaitProgress() {
+        val before = accepted()
+        val limit = System.nanoTime() + 20_000_000_000L
+        while (accepted() == before && System.nanoTime() < limit) Thread.sleep(20)
     }
 
     private fun verify(server: Path, names: List<String>, kills: IntArray) = runBlocking {

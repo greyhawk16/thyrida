@@ -7,16 +7,16 @@ plugins {
 
 subprojects {
     plugins.withId("org.jetbrains.kotlin.jvm") {
-        // Android에서도 쓰는 코드라 바이트코드는 17로 맞춘다.
+        // libsignal이 21 이상을 요구한다.
         extensions.configure<KotlinJvmProjectExtension> {
             compilerOptions {
-                jvmTarget.set(JvmTarget.JVM_17)
+                jvmTarget.set(JvmTarget.JVM_21)
                 allWarningsAsErrors.set(true)
             }
         }
         extensions.configure<JavaPluginExtension> {
-            sourceCompatibility = JavaVersion.VERSION_17
-            targetCompatibility = JavaVersion.VERSION_17
+            sourceCompatibility = JavaVersion.VERSION_21
+            targetCompatibility = JavaVersion.VERSION_21
         }
         tasks.withType<Test>().configureEach {
             useJUnitPlatform()
