@@ -423,9 +423,9 @@ class CoreTest {
     @Test
     @DisplayName("한꺼번에 많이 만료돼도 저널이 커지지 않는다")
     fun expiryKeepsJournalSmall() {
-        repeat(2_000) { assertTrue(core.mailboxes.put(box(), ByteArray(16 * 1024), 20_001)) }
+        repeat(4_000) { assertTrue(core.mailboxes.put(box(), ByteArray(16 * 1024), if (it % 2 == 0) 20_001 else 20_005)) }
         core.mailboxes.expire(20_002)
-        assertEquals(0, core.mailboxes.count())
+        assertEquals(2_000, core.mailboxes.count())
         assertTrue(Files.size(dir.resolve("mail.db-journal")) < 4 shl 20, "${Files.size(dir.resolve("mail.db-journal"))}")
         assertTrue(core.mailboxes.put(box(), body(), 20_010))
     }

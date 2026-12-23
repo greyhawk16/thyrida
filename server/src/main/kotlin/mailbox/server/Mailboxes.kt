@@ -19,6 +19,7 @@ class Mailboxes(private val path: Path, private val capacity: Int = Limits.MAILB
 
     /** 저널을 덮은 뒤에 쓴 적이 있는지. 이 DB에는 이 프로세스만 쓴다. */
     private var written = true
+    private var expiredDay: Long? = null
 
     init {
         db.run(
@@ -76,22 +77,38 @@ class Mailboxes(private val path: Path, private val capacity: Int = Limits.MAILB
         total -= size.sum()
     }
 
+    /** 만료는 날짜로만 정하므로 하루에 한 번이면 된다. */
     fun expire(today: Long) {
-        do { val more = expireSome(today) } while (more)
+        if (today == expiredDay) return
+        var from: Pair<ByteArray, Long>? = ByteArray(0) to 0L
+        while (from != null) {
+            from = expireSome(today, from)
+            Thread.sleep(2) // 쉬지 않으면 기다리던 요청보다 먼저 잠금을 다시 잡는다.
+        }
+        expiredDay = today
     }
 
-    /** 한 번에 지우면 그만큼 커진 저널이 줄지 않고 남으므로 나눠 지운다. 그 사이에 다른 요청도 처리한다. */
+    /**
+     * [from] 다음부터 조금만 훑고 어디까지 봤는지 돌려준다. 끝까지 봤으면 null.
+     * 한 번에 지우면 그만큼 커진 저널이 줄지 않고 남고, 그동안 다른 요청도 기다려야 한다.
+     */
     @Synchronized
-    private fun expireSome(today: Long): Boolean {
-        val old = db.query("SELECT mailbox, n, length(body) FROM mail WHERE expires_day < ? LIMIT $EXPIRE_BATCH", today) {
-            Triple(it.getBytes(1), it.getLong(2), it.getInt(3))
+    private fun expireSome(today: Long, from: Pair<ByteArray, Long>): Pair<ByteArray, Long>? {
+        val rows = db.query(
+            "SELECT mailbox, n, expires_day, length(body) FROM mail WHERE (mailbox, n) > (?, ?) ORDER BY mailbox, n LIMIT $EXPIRE_SCAN",
+            from.first, from.second,
+        ) { Row(it.getBytes(1), it.getLong(2), it.getLong(3), it.getInt(4)) }
+        val old = rows.filter { it.expiresDay < today }.take(EXPIRE_BATCH)
+        if (old.isNotEmpty()) {
+            written = true
+            db.transaction { old.forEach { db.run("DELETE FROM mail WHERE mailbox = ? AND n = ?", it.mailbox, it.n) } }
+            total -= old.sumOf { it.size }
         }
-        if (old.isEmpty()) return false
-        written = true
-        db.transaction { old.forEach { (mailbox, n, _) -> db.run("DELETE FROM mail WHERE mailbox = ? AND n = ?", mailbox, n) } }
-        total -= old.sumOf { it.third }
-        return true
+        val last = if (old.size == EXPIRE_BATCH) old.last() else rows.lastOrNull()
+        return last?.let { it.mailbox to it.n }
     }
+
+    private class Row(val mailbox: ByteArray, val n: Long, val expiresDay: Long, val size: Int)
 
     @Synchronized
     fun count(): Int = db.query("SELECT count(*) FROM mail") { it.getInt(1) }.single()
@@ -108,6 +125,7 @@ class Mailboxes(private val path: Path, private val capacity: Int = Limits.MAILB
     override fun close() = db.close()
 
     private companion object {
+        const val EXPIRE_SCAN = 1000
         const val EXPIRE_BATCH = 64
     }
 }
