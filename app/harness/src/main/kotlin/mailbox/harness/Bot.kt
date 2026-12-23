@@ -4,17 +4,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import mailbox.core.Access
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Invite
 import mailbox.core.KtorLink
 import mailbox.core.LinkLost
+import mailbox.core.Lock
 import mailbox.core.OutboxFull
 import mailbox.core.Probe
 import mailbox.core.Step
-import mailbox.protocol.Id
+import mailbox.core.UnlockResult
 import mailbox.protocol.hex
-import mailbox.protocol.unhex
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -34,12 +35,12 @@ import kotlin.io.path.writeText
  * - `KEY <나간 암호문>`: 메시지 키 재사용 검사용
  */
 fun main(args: Array<String>) {
-    val (dirArg, name, peer, url) = args
+    val (dirArg, name, peer) = args
     val dir = Path(dirArg)
-    runBot(dir, name, peer, url)
+    runBot(dir, name, peer)
 }
 
-private fun runBot(dir: Path, name: String, peer: String, url: String) {
+private fun runBot(dir: Path, name: String, peer: String) {
     val ledgerPath = dir.resolve("$name.ledger")
     val next = if (ledgerPath.exists()) ledgerPath.readLines().count { it.startsWith("TRY ") } else 0
     val ledger = FileOutputStream(ledgerPath.toFile(), true)
@@ -49,11 +50,12 @@ private fun runBot(dir: Path, name: String, peer: String, url: String) {
         override fun at(step: Step) = Unit
         override fun sending(ciphertext: ByteArray) = note("KEY ${ciphertext.hex()}")
     }
-    val member = Id(dir.resolve("$name.member").readText().unhex())
-    val engine = Engine(JdbcDb(dir.resolve("$name.db")), member, DeviceKey.load(dir.resolve("$name.key")), object : EngineEvents {}, probe = probe)
+    val lock = testLock(dir, name) { KtorLink.dial(it, NoListener) }
 
     runBlocking(Dispatchers.Default) {
-        launch { engine.run { KtorLink.dial(url, it) } }
+        val access = unlock(lock)
+        val engine = Engine(JdbcDb(dir.resolve("$name.db")), access, object : EngineEvents {}, probe = probe)
+        launch { engine.run { KtorLink.dial(access.url, it) } }
         introduce(engine, dir.resolve("invite"), name, peer)
         var n = next
         while (true) {
@@ -71,6 +73,20 @@ private fun runBot(dir: Path, name: String, peer: String, url: String) {
                 delay(100)
             }
             delay(10)
+        }
+    }
+}
+
+/** 서버가 죽어 있으면 살아날 때까지 되풀이한다. 맞는 비밀번호라 횟수는 쌓이지 않는다. */
+private suspend fun unlock(lock: Lock): Access {
+    while (true) {
+        try {
+            when (val r = lock.unlock(PASSWORD.toCharArray())) {
+                is UnlockResult.Unlocked -> return r.access
+                else -> error("cannot unlock: $r")
+            }
+        } catch (_: LinkLost) {
+            delay(100)
         }
     }
 }

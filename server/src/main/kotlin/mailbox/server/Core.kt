@@ -5,6 +5,7 @@ import mailbox.protocol.Limits
 import mailbox.protocol.Push
 import mailbox.protocol.Request
 import mailbox.protocol.Response
+import mailbox.protocol.joinPayload
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -14,6 +15,7 @@ class Core(
     dir: Path,
     private val clock: () -> Long = System::currentTimeMillis,
     hook: (VaultStep) -> Unit = {},
+    destroyHook: (DestroyStep) -> Unit = {},
 ) : AutoCloseable {
     val members: Members
     val mailboxes: Mailboxes
@@ -24,7 +26,7 @@ class Core(
 
     init {
         Files.createDirectories(dir)
-        members = Members(dir, hook)
+        members = Members(dir, hook, destroyHook)
         mailboxes = Mailboxes(dir.resolve("mail.db"))
     }
 
@@ -37,10 +39,14 @@ class Core(
         members.remove(member)
     }
 
+    /** 가입 초대. 비밀은 한 번만 보여 주고 서버에는 해시만 둔다. */
+    fun invite(): ByteArray = members.invite(clock())
+
     /** 만료된 봉투를 지우고 WAL을 비운다. 서버가 짧은 간격으로 부른다. */
     fun housekeeping() {
         mailboxes.expire(today())
         mailboxes.truncateWal()
+        members.expireInvites(clock())
     }
 
     override fun close() {
@@ -53,6 +59,7 @@ class Core(
         private val challenge = randomBytes(32)
         private var member: Id? = null
         private var revoked = false
+        private var unlocked = false
         private var listening: Set<Id> = emptySet()
 
         fun start() = push(Push.Hello(minClientVersion = 1, challenge))
@@ -60,9 +67,15 @@ class Core(
         @Synchronized
         fun handle(req: Request): Response {
             if (revoked) return Response.Refused
-            val me = member ?: return if (req is Request.Auth) auth(req) else Response.Refused
+            val me = member ?: return when (req) {
+                is Request.Auth -> auth(req)
+                is Request.Join -> join(req)
+                else -> Response.Refused
+            }
+            // 기기 키만 가진 잠긴 폰은 비밀번호를 시도할 수만 있다.
+            if (!unlocked) return if (req is Request.Unlock) unlock(me, req) else Response.Refused
             return when (req) {
-                is Request.Auth -> Response.Refused
+                is Request.Auth, is Request.Join, is Request.Unlock -> Response.Refused
                 is Request.Listen -> listen(req.mailboxes)
                 is Request.Put -> put(req)
                 is Request.Fetch -> {
@@ -98,6 +111,21 @@ class Core(
             synchronized(online) { online.put(req.member, this) }?.revoke()
             member = req.member
             return Response.Ok
+        }
+
+        private fun join(req: Request.Join): Response {
+            val signed = joinPayload(challenge, req.deviceKey, req.verifier)
+            if (req.verifier.size != Limits.VERIFIER || !verifySignature(req.deviceKey, signed, req.signature)) return Response.Refused
+            val (id, share) = members.join(req.invite, req.deviceKey, req.verifier, clock()) ?: return Response.Refused
+            return Response.Joined(id, share)
+        }
+
+        private fun unlock(me: Id, req: Request.Unlock): Response {
+            if (req.verifier.size != Limits.VERIFIER) return Response.Refused
+            val res = members.unlock(me, req.attempt, req.verifier, clock())
+            unlocked = res is Response.Unlocked
+            if (res == Response.Destroyed) close()
+            return res
         }
 
         private fun listen(ids: List<Id>): Response {

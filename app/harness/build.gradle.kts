@@ -13,3 +13,8 @@ dependencies {
 tasks.test {
     maxHeapSize = "2g"
 }
+
+tasks.register("printClasspath") {
+    val classpath = sourceSets.main.get().runtimeClasspath
+    doLast { println(classpath.asPath) }
+}

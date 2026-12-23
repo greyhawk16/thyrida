@@ -12,7 +12,6 @@ import mailbox.protocol.Mail
 import mailbox.protocol.MalformedException
 import mailbox.protocol.Request
 import mailbox.protocol.Response
-import mailbox.protocol.authPayload
 import org.signal.libsignal.protocol.DuplicateMessageException
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.InvalidKeyException
@@ -47,13 +46,12 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class Engine(
     private val db: Db,
-    private val member: Id,
-    private val signer: DeviceSigner,
+    private val access: Access,
     private val events: EngineEvents,
     private val clock: () -> Long = System::currentTimeMillis,
     private val probe: Probe = Probe.None,
 ) : LinkListener {
-    private val store = LocalStore(db)
+    private val store = LocalStore(db, access.vaultKey)
     private val vault = Vault(store, probe)
     private val lock = Mutex()
     private var link: Link? = null
@@ -76,6 +74,7 @@ class Engine(
 
     /**
      * 새 연결로 바꾸고 밀린 일을 모두 처리한다.
+     * @throws AccessRefused 서버가 이 기기를 받아 주지 않으면
      * @throws LinkLost 도중에 끊기면. 새 연결로 다시 부른다.
      * @throws VaultRolledBack 서버의 보관함이 마지막으로 쓴 것과 다르면
      */
@@ -83,8 +82,7 @@ class Engine(
         this.link?.close()
         this.link = link
         guard {
-            val signature = signer.sign(authPayload(link.challenge, member))
-            if (link.request(Request.Auth(member, signature)) != Response.Ok) throw LinkLost()
+            access.authenticate(link)
             listening = emptySet()
             skip.clear()
             waiting.clear()

@@ -1,0 +1,250 @@
+package mailbox.core
+
+import mailbox.protocol.ByteReader
+import mailbox.protocol.ByteWriter
+import mailbox.protocol.Id
+import mailbox.protocol.Limits
+import mailbox.protocol.MalformedException
+import mailbox.protocol.Request
+import mailbox.protocol.Response
+import mailbox.protocol.authPayload
+import mailbox.protocol.joinPayload
+import org.signal.libsignal.protocol.kdf.HKDF
+import java.text.Normalizer
+import java.util.Base64
+
+/** Argon2id (64 MiB, 3회, 병렬 4), 결과 32바이트. */
+fun interface PasswordHash {
+    fun argon2id(password: ByteArray, salt: ByteArray): ByteArray
+
+    companion object {
+        const val MEMORY_KIB = 64 * 1024
+        const val PASSES = 3
+        const val LANES = 4
+        const val SIZE = 32
+    }
+}
+
+/** 잠금을 풀기 전에 읽는 작은 파일. [write]는 모두 바뀌거나 그대로여야 한다. */
+interface StateFile {
+    fun read(): ByteArray?
+    fun write(data: ByteArray)
+    fun delete()
+}
+
+/** 서버 가입 초대. `msgctl invite`가 만든다. 인증서 지문은 서버에 TLS를 붙일 때 더한다. */
+class ServerInvite(val url: String, val secret: ByteArray) {
+    fun encode(): String = Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(ByteWriter().u8(1).raw(secret).raw(url.toByteArray()).done())
+
+    companion object {
+        /** @throws MalformedException */
+        fun decode(text: String): ServerInvite {
+            val data = try {
+                Base64.getUrlDecoder().decode(text.trim())
+            } catch (_: IllegalArgumentException) {
+                throw MalformedException("not an invite")
+            }
+            val r = ByteReader(data)
+            if (r.u8() != 1) throw MalformedException("unknown invite version")
+            val secret = r.raw(Limits.INVITE_SECRET)
+            return ServerInvite(String(r.raw(r.remaining)), secret)
+        }
+    }
+}
+
+/** 잠금이 풀린 동안 메모리에만 있는 것. */
+class Access internal constructor(
+    val url: String,
+    val member: Id,
+    private val keys: DeviceKeys,
+    private val verifier: ByteArray,
+    master: ByteArray,
+) {
+    val databaseKey: ByteArray = derive(master, "database")
+    internal val vaultKey: ByteArray = derive(master, "vault")
+
+    /** 연결을 새로 맺을 때마다 기기와 비밀번호를 모두 다시 증명한다. */
+    internal suspend fun authenticate(link: Link) {
+        login(link, keys, member)
+        val res = link.request(Request.Unlock(randomId(Limits.ATTEMPT_ID), verifier))
+        if (res !is Response.Unlocked) throw AccessRefused()
+        res.share.fill(0)
+    }
+
+    /** 열쇠를 버린다. JVM이 이미 복사해 둔 것까지 지운다고 보장하지는 못하므로, 앱은 프로세스도 끝낸다. */
+    fun forget() {
+        verifier.fill(0)
+        databaseKey.fill(0)
+        vaultKey.fill(0)
+    }
+}
+
+internal fun derive(key: ByteArray, purpose: String): ByteArray =
+    HKDF.deriveSecrets(key, "mailbox-$purpose-v1".toByteArray(), 32)
+
+private suspend fun login(link: Link, keys: DeviceKeys, member: Id) {
+    if (link.request(Request.Auth(member, keys.sign(authPayload(link.challenge, member)))) != Response.Ok) throw AccessRefused()
+}
+
+sealed interface UnlockResult {
+    class Unlocked(val access: Access) : UnlockResult
+    class Wrong(val remaining: Int, val waitSeconds: Int) : UnlockResult
+    class Wait(val seconds: Int) : UnlockResult
+
+    /** 서버 조각과 보관함이 사라졌고, 이 폰의 키와 DB도 지웠다. */
+    data object Destroyed : UnlockResult
+
+    /**
+     * 서버에 이 계정이 없다. 원격 파기했을 수도, 서버가 잘못됐을 수도 있다.
+     * 폰의 데이터는 그대로 둔다. 사용자가 확인하고 [Lock.wipe]로 직접 지운다.
+     */
+    data object Missing : UnlockResult
+}
+
+/**
+ * 비밀번호, 이 폰의 보안 칩, 서버 조각이 모두 있어야 열리는 잠금.
+ *
+ * ```
+ * A = Argon2id(비밀번호, 폰의 솔트)
+ * B = HMAC(A)                       보안 칩 안에서 계산
+ * 확인용 값 = HKDF(B)               서버에는 그 해시만 남는다
+ * 마스터 키 = 해제(HKDF(B + 서버 조각))
+ * ```
+ */
+class Lock(
+    private val keys: DeviceKeys,
+    private val file: StateFile,
+    private val hash: PasswordHash,
+    /** 폰 DB 파일을 지운다. */
+    private val deleteDatabase: () -> Unit,
+    private val dial: suspend (url: String) -> Link,
+) {
+    enum class State { NEW, JOINING, READY }
+
+    private class Saved(val state: State, val url: String, val salt: ByteArray, val invite: ByteArray, val member: ByteArray, val wrapped: ByteArray) {
+        fun encode() = ByteWriter().u8(1).u8(state.ordinal).blob(url.toByteArray()).blob(salt).blob(invite).blob(member).blob(wrapped).done()
+
+        companion object {
+            fun decode(data: ByteArray): Saved {
+                val r = ByteReader(data)
+                if (r.u8() != 1) throw MalformedException("unknown lock version")
+                return Saved(State.entries[r.u8()], String(r.blob()), r.blob(), r.blob(), r.blob(), r.blob())
+            }
+        }
+    }
+
+    private fun load(): Saved? = file.read()?.let { Saved.decode(keys.unwrap(it)) }
+    private fun save(s: Saved) = file.write(keys.wrap(s.encode()))
+
+    /** JOINING이면 가입 도중에 끊긴 것이다. [resumeJoin]으로 잇는다. */
+    fun state(): State = load()?.state ?: State.NEW
+
+    /**
+     * 초대로 가입하고 비밀번호를 정한다. 끝나면 [unlock]으로 연다.
+     * @throws AccessRefused 초대가 잘못됐거나 만료됐으면
+     * @throws LinkLost 끊기면. [resumeJoin]으로 이어서 한다.
+     */
+    suspend fun join(invite: ServerInvite, password: CharArray) {
+        require(password.size >= MIN_PASSWORD) { "password too short" }
+        check(state() == State.NEW) { "already joined" }
+        // 이전에 끝까지 지우지 못한 키가 있어도 새로 시작한다.
+        keys.destroy()
+        deleteDatabase()
+        keys.create()
+        save(Saved(State.JOINING, invite.url, randomBytes(16), invite.secret, ByteArray(0), ByteArray(0)))
+        resumeJoin(password)
+    }
+
+    /** 비밀번호가 앞서 넣은 것과 달라도 된다. 아직 아무것도 잠그지 않았다. */
+    suspend fun resumeJoin(password: CharArray) {
+        require(password.size >= MIN_PASSWORD) { "password too short" }
+        val s = load()!!
+        check(s.state == State.JOINING)
+        val b = stretch(password, s.salt)
+        val verifier = derive(b, "verifier")
+        val res = using(s.url) { link ->
+            val signature = keys.sign(joinPayload(link.challenge, keys.publicKey, verifier))
+            link.request(Request.Join(s.invite, keys.publicKey, verifier, signature))
+        }
+        if (res !is Response.Joined) {
+            wipe()
+            throw AccessRefused()
+        }
+        val wrapped = Seal.seal(derive(b + res.share, "final"), res.member.bytes, randomBytes(32))
+        save(Saved(State.READY, s.url, s.salt, ByteArray(0), res.member.bytes, wrapped))
+    }
+
+    /** @throws LinkLost 서버에 닿지 못하면. 틀린 것으로 세지 않았다고 장담할 수는 없다. */
+    suspend fun unlock(password: CharArray): UnlockResult {
+        val s = load()!!
+        check(s.state == State.READY)
+        val member = Id(s.member)
+        val b = stretch(password, s.salt)
+        val verifier = derive(b, "verifier")
+        // 응답이 끊기면 같은 번호로 다시 묻는다. 서버는 한 번만 센다.
+        val attempt = randomId(Limits.ATTEMPT_ID)
+        try {
+            repeat(RETRIES - 1) {
+                try {
+                    return attempt(s, member, attempt, b, verifier)
+                } catch (_: LinkLost) {
+                    // 다시 묻는다.
+                }
+            }
+            return attempt(s, member, attempt, b, verifier)
+        } catch (_: AccessRefused) {
+            return UnlockResult.Missing
+        } finally {
+            b.fill(0)
+        }
+    }
+
+    private suspend fun attempt(s: Saved, member: Id, attempt: Id, b: ByteArray, verifier: ByteArray) = using(s.url) { link ->
+        login(link, keys, member)
+        when (val res = link.request(Request.Unlock(attempt, verifier))) {
+            is Response.Unlocked -> {
+                // 서버가 다른 조각을 주면 열리지 않는다.
+                val master = Seal.open(derive(b + res.share, "final"), member.bytes, s.wrapped) ?: throw AccessRefused()
+                res.share.fill(0)
+                UnlockResult.Unlocked(Access(s.url, member, keys, verifier, master)).also { master.fill(0) }
+            }
+            is Response.WrongPassword -> UnlockResult.Wrong(res.remaining, res.waitSeconds)
+            is Response.TooSoon -> UnlockResult.Wait(res.waitSeconds)
+            Response.Destroyed -> {
+                wipe()
+                UnlockResult.Destroyed
+            }
+            else -> throw LinkLost()
+        }
+    }
+
+    /** 이 폰의 키와 DB를 지운다. 키를 먼저 지워, 도중에 꺼져도 남은 파일을 열 수 없게 한다. */
+    fun wipe() {
+        keys.destroy()
+        deleteDatabase()
+        file.delete()
+    }
+
+    private suspend fun <T> using(url: String, body: suspend (Link) -> T): T {
+        val link = dial(url)
+        try {
+            return body(link)
+        } finally {
+            link.close()
+        }
+    }
+
+    private fun stretch(password: CharArray, salt: ByteArray): ByteArray {
+        // 키보드에 따라 한글이 자모로 풀려 들어와도 같은 비밀번호가 되게 한다.
+        val bytes = Normalizer.normalize(String(password), Normalizer.Form.NFKC).toByteArray()
+        val a = hash.argon2id(bytes, salt)
+        bytes.fill(0)
+        return keys.hmac(a).also { a.fill(0) }
+    }
+
+    companion object {
+        private const val RETRIES = 3
+        const val MIN_PASSWORD = 8
+    }
+}

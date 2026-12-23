@@ -7,6 +7,7 @@ import mailbox.protocol.Request
 import mailbox.protocol.Response
 import mailbox.protocol.SlotData
 import mailbox.protocol.authPayload
+import mailbox.protocol.joinPayload
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -38,7 +39,8 @@ class CoreTest {
     fun stop() = core.close()
 
     private inner class Client(val key: KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()) {
-        val member = core.members.add(key.public.encoded)
+        val verifier = randomBytes(Limits.VERIFIER)
+        lateinit var member: Id
         lateinit var challenge: ByteArray
         val notices = mutableListOf<Id>()
         var kicked = false
@@ -47,8 +49,20 @@ class CoreTest {
             { kicked = true },
         ).also { it.start() }
 
+        init {
+            // 가입은 인증하지 않은 연결에서 할 수 있다. 이미 가입한 키면 부른 쪽이 번호를 넣는다.
+            val res = join(core.invite())
+            if (res is Response.Joined) member = res.member
+        }
+
+        fun join(invite: ByteArray) = session.handle(
+            Request.Join(invite, key.public.encoded, verifier, sign(joinPayload(challenge, key.public.encoded, verifier))),
+        )
+
         fun sign(data: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run { initSign(key.private); update(data); sign() }
-        fun auth() = session.handle(Request.Auth(member, sign(authPayload(challenge, member))))
+        fun device() = session.handle(Request.Auth(member, sign(authPayload(challenge, member))))
+        fun unlock(v: ByteArray = verifier, attempt: Id = Id(randomBytes(16))) = session.handle(Request.Unlock(attempt, v))
+        fun auth() = device().also { if (it == Response.Ok) assertTrue(unlock() is Response.Unlocked) }
         fun ask(r: Request) = session.handle(r)
     }
 
@@ -79,8 +93,11 @@ class CoreTest {
         old.auth()
         val tag = (old.ask(Request.VaultHead) as Response.Vault).tag
         val new = Client(old.key)
-        assertEquals(old.member, new.member)
-        assertEquals(Response.Ok, new.auth())
+        assertEquals(Response.Refused, new.join(core.invite()))
+        new.member = old.member
+        assertEquals(Response.Ok, new.device())
+        new.verifier.indices.forEach { new.verifier[it] = old.verifier[it] }
+        assertTrue(new.unlock() is Response.Unlocked)
         assertTrue(old.kicked)
         val late = Request.VaultWrite(tag, Id(randomBytes(16)), listOf(SlotData(0, randomBytes(Limits.SLOT_SIZE))))
         assertEquals(Response.Refused, old.ask(late))
@@ -165,10 +182,96 @@ class CoreTest {
     }
 
     @Test
-    @DisplayName("같은 기기 공개키로 다시 가입하면 같은 번호를 준다")
-    fun addIsIdempotent() {
+    @DisplayName("초대는 한 번만 쓸 수 있고 24시간 뒤 만료된다. 응답이 끊긴 기기만 다시 요청할 수 있다")
+    fun join() {
         val c = Client()
-        assertEquals(c.member, core.members.add(c.key.public.encoded))
+        val again = c.join(ByteArray(32)) as Response.Joined
+        assertEquals(c.member, again.member)
         assertEquals(1, core.members.list().size)
+        assertEquals(Response.Ok, c.auth())
+
+        val invite = core.invite()
+        now += TimeUnit.DAYS.toMillis(1)
+        val key = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        assertEquals(null, core.members.join(invite, key.public.encoded, randomBytes(32), now))
+        val fresh = core.invite()
+        assertTrue(core.members.join(fresh, key.public.encoded, randomBytes(32), now) != null)
+        val other = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        assertEquals(null, core.members.join(fresh, other.public.encoded, randomBytes(32), now))
+    }
+
+    @Test
+    @DisplayName("기기 키만으로는 비밀번호를 시도할 수만 있다")
+    fun lockedPhoneCanOnlyTryPassword() {
+        val c = Client()
+        c.device()
+        val box = box()
+        listOf(
+            Request.Listen(listOf(box)), Request.Put(box, 7, body()), Request.Fetch(box, emptyList()),
+            Request.Delete(box, Id(randomBytes(16))), Request.VaultHead, Request.VaultRead(listOf(0)),
+            Request.VaultWrite(box, box, emptyList()),
+        ).forEach { assertEquals(Response.Refused, c.ask(it)) }
+        assertTrue(c.unlock(randomBytes(32)) is Response.WrongPassword)
+        assertEquals(Response.Refused, c.ask(Request.VaultHead))
+        assertTrue(c.unlock() is Response.Unlocked)
+        assertTrue(c.ask(Request.VaultHead) is Response.Vault)
+    }
+
+    @Test
+    @DisplayName("같은 시도를 다시 보내면 한 번만 세지만, 같은 번호에 다른 비밀번호를 실으면 센다")
+    fun attemptNumber() {
+        val c = Client()
+        c.device()
+        val id = Id(randomBytes(16))
+        val wrong = randomBytes(32)
+        repeat(5) { assertEquals(9, (c.unlock(wrong, id) as Response.WrongPassword).remaining) }
+        assertEquals(8, (c.unlock(randomBytes(32), id) as Response.WrongPassword).remaining)
+    }
+
+    @Test
+    @DisplayName("기다리는 동안은 세지 않고, 맞으면 처음부터 다시 센다. 서버를 다시 켜도 횟수는 남는다")
+    fun waiting() {
+        val c = Client()
+        c.device()
+        repeat(3) { assertEquals(0, (c.unlock(randomBytes(32)) as Response.WrongPassword).waitSeconds) }
+        assertEquals(30, (c.unlock(randomBytes(32)) as Response.WrongPassword).waitSeconds)
+        assertEquals(30, (c.unlock() as Response.TooSoon).waitSeconds)
+        now += 30_000
+        assertEquals(5, (c.unlock(randomBytes(32)) as Response.WrongPassword).remaining)
+        now += 60_000
+        stop()
+        core = Core(dir, { now })
+        assertEquals(4, (core.members.unlock(c.member, Id(randomBytes(16)), randomBytes(32), now) as Response.WrongPassword).remaining)
+        now += 3_600_000
+        assertTrue(core.members.unlock(c.member, Id(randomBytes(16)), c.verifier, now) is Response.Unlocked)
+        assertEquals(9, (core.members.unlock(c.member, Id(randomBytes(16)), randomBytes(32), now) as Response.WrongPassword).remaining)
+    }
+
+    @Test
+    @DisplayName("10번 틀리면 파기되고, 파기 도중 서버가 꺼져도 다음에 켤 때 마저 지운다")
+    fun tenFailuresDestroy() {
+        class Stop : Error()
+        for (stopAt in listOf(null) + DestroyStep.entries) {
+            stop()
+            core = Core(dir, { now }, destroyHook = { if (it == stopAt) throw Stop() })
+            val c = Client()
+            c.device()
+            val share = (c.unlock() as Response.Unlocked).share
+            core.members.vault(c.member)
+            repeat(9) {
+                assertEquals(9 - it, (core.members.unlock(c.member, Id(randomBytes(16)), randomBytes(32), now) as Response.WrongPassword).remaining)
+                now += 3_600_000
+            }
+            val last = runCatching { core.members.unlock(c.member, Id(randomBytes(16)), randomBytes(32), now) }
+            if (stopAt == null) assertEquals(Response.Destroyed, last.getOrThrow()) else assertTrue(last.exceptionOrNull() is Stop)
+            stop()
+            core = Core(dir, { now })
+            assertTrue(core.members.list().isEmpty(), "$stopAt")
+            assertFalse(core.members.verify(c.member, c.challenge, c.sign(authPayload(c.challenge, c.member))))
+            Files.walk(dir).use { it.filter(Files::isRegularFile).toList() }.forEach { f ->
+                assertFalse(f.toString().endsWith(".lock") || f.toString().endsWith(".vault"), "$stopAt $f")
+                assertFalse(Collections.indexOfSubList(Files.readAllBytes(f).toList(), share.toList()) >= 0, "$stopAt $f")
+            }
+        }
     }
 }

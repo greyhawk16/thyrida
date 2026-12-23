@@ -23,6 +23,13 @@ object Limits {
     const val FETCH_BYTES = 64 * 1024
 
     const val FRAME_MAX = 256 * 1024
+
+    const val INVITE_SECRET = 32
+    const val VERIFIER = 32
+    const val SHARE = 32
+    const val ATTEMPT_ID = 16
+    const val MAX_FAILURES = 10
+    const val MAX_MEMBERS = 100
 }
 
 class SlotData(val slot: Int, val data: ByteArray)
@@ -32,6 +39,18 @@ class Mail(val id: Id, val body: ByteArray)
 sealed interface Request {
     /** 기기 키로 서버가 준 난수에 서명해 가입자임을 증명한다. */
     class Auth(val member: Id, val signature: ByteArray) : Request
+
+    /**
+     * 초대로 가입한다. 새 기기 키를 가졌다는 서명을 함께 보낸다.
+     * 아직 한 번도 잠금을 풀지 않은 기기가 다시 보내면 초대가 없어도 같은 번호를 주고 확인용 값을 바꾼다.
+     */
+    class Join(val invite: ByteArray, val deviceKey: ByteArray, val verifier: ByteArray, val signature: ByteArray) : Request
+
+    /**
+     * 비밀번호 확인. [Auth]를 통과한 연결도 이것이 맞아야 우편함과 보관함을 쓸 수 있다.
+     * 응답이 끊겨 다시 보낼 때는 같은 [attempt]를 써서 두 번 세지 않게 한다.
+     */
+    class Unlock(val attempt: Id, val verifier: ByteArray) : Request
 
     /** 이 연결이 받을 우편함 전체. 부를 때마다 앞의 목록을 대신한다. */
     class Listen(val mailboxes: List<Id>) : Request
@@ -56,6 +75,19 @@ sealed interface Response {
     class VaultConflict(val tag: Id) : Response
     data object MailboxFull : Response
 
+    /** 가입됐다. */
+    class Joined(val member: Id, val share: ByteArray) : Response
+    class Unlocked(val share: ByteArray) : Response
+
+    /** 비밀번호가 틀렸다. */
+    class WrongPassword(val remaining: Int, val waitSeconds: Int) : Response
+
+    /** 아직 기다려야 한다. 이번 시도는 세지 않았다. */
+    class TooSoon(val waitSeconds: Int) : Response
+
+    /** 틀린 횟수를 다 써서 서버 조각과 보관함을 지웠다. */
+    data object Destroyed : Response
+
     /** 거절. 이유를 자세히 알리지 않는다. */
     data object Refused : Response
 }
@@ -71,6 +103,9 @@ sealed interface Push {
 fun authPayload(challenge: ByteArray, member: Id): ByteArray =
     "mailbox-auth-v1".toByteArray() + member.bytes + challenge
 
+fun joinPayload(challenge: ByteArray, deviceKey: ByteArray, verifier: ByteArray): ByteArray =
+    "mailbox-join-v1".toByteArray() + challenge + verifier + deviceKey
+
 /** 요청, 응답, 알림을 WebSocket 바이너리 프레임으로 바꾼다. 번호 0은 알림이다. */
 object Wire {
     fun encode(seq: Int, r: Request): ByteArray {
@@ -82,6 +117,8 @@ object Wire {
             is Request.Fetch -> { w.u8(4).raw(r.mailbox.bytes); w.ids(r.exclude) }
             is Request.Delete -> w.u8(5).raw(r.mailbox.bytes).raw(r.mail.bytes)
             Request.VaultHead -> w.u8(6)
+            is Request.Join -> w.u8(9).blob(r.invite).blob(r.deviceKey).blob(r.verifier).blob(r.signature)
+            is Request.Unlock -> w.u8(10).raw(r.attempt.bytes).blob(r.verifier)
             is Request.VaultRead -> { w.u8(7).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultWrite -> { w.u8(8).raw(r.expected.bytes).raw(r.next.bytes); w.slots(r.slots) }
         }
@@ -100,6 +137,8 @@ object Wire {
             6 -> Request.VaultHead
             7 -> Request.VaultRead(List(r.u16()) { r.u16() })
             8 -> Request.VaultWrite(Id(r.raw(Limits.TAG)), Id(r.raw(Limits.TAG)), r.slots())
+            9 -> Request.Join(r.blob(), r.blob(), r.blob(), r.blob())
+            10 -> Request.Unlock(Id(r.raw(Limits.ATTEMPT_ID)), r.blob())
             else -> throw MalformedException("unknown request")
         }
         r.end()
@@ -119,6 +158,11 @@ object Wire {
             is Response.VaultConflict -> w.u8(4).raw(r.tag.bytes)
             Response.MailboxFull -> w.u8(5)
             Response.Refused -> w.u8(6)
+            is Response.Joined -> w.u8(7).raw(r.member.bytes).blob(r.share)
+            is Response.Unlocked -> w.u8(8).blob(r.share)
+            is Response.WrongPassword -> w.u8(9).u16(r.remaining).i32(r.waitSeconds)
+            is Response.TooSoon -> w.u8(10).i32(r.waitSeconds)
+            Response.Destroyed -> w.u8(11)
         }
         return w.done()
     }
@@ -157,6 +201,11 @@ object Wire {
             4 -> Response.VaultConflict(Id(r.raw(Limits.TAG)))
             5 -> Response.MailboxFull
             6 -> Response.Refused
+            7 -> Response.Joined(Id(r.raw(Limits.MEMBER_ID)), r.blob())
+            8 -> Response.Unlocked(r.blob())
+            9 -> Response.WrongPassword(r.u16(), r.i32())
+            10 -> Response.TooSoon(r.i32())
+            11 -> Response.Destroyed
             else -> throw MalformedException("unknown response")
         }
         r.end()

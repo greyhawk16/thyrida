@@ -36,10 +36,9 @@ internal class InviteRow(
 internal class Outgoing(val id: Long, val mailbox: Id, val body: ByteArray)
 
 /** 폰 DB의 표와 읽고 쓰는 함수. 대화 내용은 어떤 표에도 넣지 않는다. */
-internal class LocalStore(val db: Db) {
+internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
     val identity: IdentityKeyPair
     val registrationId: Int
-    val vaultKey: ByteArray
 
     init {
         db.tx {
@@ -47,12 +46,10 @@ internal class LocalStore(val db: Db) {
             if (meta("identity") == null) {
                 setMeta("identity", IdentityKeyPair.generate().serialize())
                 setMeta("registration", (1 + random.nextInt(16380)).toString().toByteArray())
-                setMeta("vault_key", randomBytes(32))
             }
         }
         identity = IdentityKeyPair(meta("identity"))
         registrationId = String(meta("registration")!!).toInt()
-        vaultKey = meta("vault_key")!!
     }
 
     fun meta(key: String): ByteArray? = db.query("SELECT v FROM meta WHERE k = ?", key) { it.blob(0) }.firstOrNull()

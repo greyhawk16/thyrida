@@ -3,8 +3,8 @@ package mailbox.harness
 import kotlinx.coroutines.runBlocking
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
-import mailbox.protocol.Id
-import mailbox.protocol.hex
+import mailbox.core.ServerInvite
+import mailbox.core.UnlockResult
 import mailbox.protocol.unhex
 import mailbox.server.Core
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -17,7 +17,6 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import kotlin.random.Random
 
 /** 앱 두 개와 서버를 실제 프로세스로 띄우고 kill -9로 죽인다. 소켓과 WebSocket도 실제로 쓴다. */
@@ -46,17 +45,16 @@ class SigKillTest {
         val port = ServerSocket(0).use { it.localPort }
         val server = dir.resolve("server")
         val names = listOf("a", "b")
-        Core(server).use { core ->
+        Core(server).use { core -> runBlocking {
             for (n in names) {
-                val key = DeviceKey.generate()
-                key.save(dir.resolve("$n.key"))
-                dir.resolve("$n.member").writeText(core.members.add(key.publicKey).bytes.hex())
+                val invite = ServerInvite("ws://127.0.0.1:$port/v1", core.invite())
+                testLock(dir, n) { LoopbackLink(core, NoListener) }.join(invite, PASSWORD.toCharArray())
             }
-        }
+        } }
         val launch = listOf(
             { start("mailbox.server.MainKt", server.toString(), port.toString()) },
-            { start("mailbox.harness.BotKt", dir.toString(), "a", "b", "ws://127.0.0.1:$port/v1") },
-            { start("mailbox.harness.BotKt", dir.toString(), "b", "a", "ws://127.0.0.1:$port/v1") },
+            { start("mailbox.harness.BotKt", dir.toString(), "a", "b") },
+            { start("mailbox.harness.BotKt", dir.toString(), "b", "a") },
         )
         val running = launch.map { it() }.toMutableList()
         val kills = IntArray(3)
@@ -107,7 +105,8 @@ class SigKillTest {
                 override fun onUndecryptable(contact: Long) { undecryptable++ }
             }
             val engines = names.associateWith { n ->
-                Engine(JdbcDb(dir.resolve("$n.db")), Id(dir.resolve("$n.member").readText().unhex()), DeviceKey.load(dir.resolve("$n.key")), events)
+                val open = testLock(dir, n) { LoopbackLink(core, NoListener) }.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked
+                Engine(JdbcDb(dir.resolve("$n.db")), open.access, events)
             }
             engines.values.forEach { it.connect(LoopbackLink(core, it)) }
             repeat(3) { engines.values.forEach { it.sync() } }

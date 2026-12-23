@@ -2,38 +2,106 @@ package mailbox.server
 
 import mailbox.protocol.Id
 import mailbox.protocol.Limits
+import mailbox.protocol.Response
 import mailbox.protocol.authPayload
 import mailbox.protocol.hex
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyFactory
-import java.security.PublicKey
+import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.sql.Connection
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.name
+
+internal fun verifySignature(deviceKey: ByteArray, data: ByteArray, signature: ByteArray): Boolean = runCatching {
+    Signature.getInstance("SHA256withECDSA").run {
+        initVerify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(deviceKey)))
+        update(data)
+        verify(signature)
+    }
+}.getOrDefault(false)
 
 /**
- * 가입자의 무작위 번호와 기기 공개키, 그리고 보관함 파일.
- * 초대, 비밀번호 확인, 서버 조각은 1b에서 붙인다.
+ * 가입자. DB에는 무작위 번호와 기기 공개키, 쓰지 않은 초대만 둔다.
+ * 지웠을 때 남으면 안 되는 서버 조각과 보관함은 가입자마다 별도 파일에 있다.
  */
-class Members(private val dir: Path, private val hook: (VaultStep) -> Unit) : AutoCloseable {
+class Members(
+    dir: Path,
+    private val hook: (VaultStep) -> Unit,
+    private val destroyHook: (DestroyStep) -> Unit = {},
+) : AutoCloseable {
     private val vaultDir = Files.createDirectories(dir.resolve("vaults"))
+    private val lockDir = Files.createDirectories(dir.resolve("locks"))
     private val db: Connection = openSqlite(dir.resolve("members.db"))
     private val open = HashMap<Id, VaultFile>()
+    private val waits = Waits()
 
     init {
         db.run("CREATE TABLE IF NOT EXISTS member(id BLOB PRIMARY KEY, device_key BLOB NOT NULL UNIQUE) WITHOUT ROWID")
+        db.run("CREATE TABLE IF NOT EXISTS invite(hash BLOB PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID")
+        finishInterrupted()
     }
 
-    /** 같은 공개키로 다시 부르면 같은 번호를 준다. 응답이 끊겨 다시 요청해도 안전하다. */
+    private fun lock(id: Id) = LockFile(lockDir.resolve("${id.bytes.hex()}.lock"))
+
+    /** 파기나 가입 도중에 꺼졌으면 마저 정리한다. */
+    private fun finishInterrupted() {
+        for (id in list()) {
+            val lock = lock(id)
+            if (!lock.exists() || lock.isDestroyed()) remove(id)
+        }
+        val known = list().map { it.bytes.hex() }.toSet()
+        for (d in listOf(lockDir, vaultDir)) {
+            Files.list(d).use { it.toList() }.filter { it.name.substringBefore('.') !in known }.forEach(::destroyFile)
+        }
+    }
+
     @Synchronized
-    fun add(deviceKey: ByteArray): Id {
-        parseKey(deviceKey)
-        db.query("SELECT id FROM member WHERE device_key = ?", deviceKey) { Id(it.getBytes(1)) }.firstOrNull()?.let { return it }
+    fun invite(now: Long): ByteArray {
+        val secret = randomBytes(Limits.INVITE_SECRET)
+        db.run("INSERT INTO invite VALUES(?, ?)", sha256(secret), now + TimeUnit.DAYS.toMillis(1))
+        return secret
+    }
+
+    @Synchronized
+    fun expireInvites(now: Long) {
+        db.run("DELETE FROM invite WHERE expires <= ?", now)
+    }
+
+    /**
+     * 가입자 번호와 서버 조각을 준다. 초대가 맞지 않으면 null.
+     *
+     * 초대를 쓴 뒤 응답이 끊기면 같은 기기 키로 다시 온다. 아직 잠금을 푼 적이 없으면 잃을 것이
+     * 없으므로 확인용 값을 새로 받는다. 한 번이라도 풀었으면 이 길로는 바꿀 수 없다.
+     */
+    @Synchronized
+    fun join(invite: ByteArray, deviceKey: ByteArray, verifier: ByteArray, now: Long): Pair<Id, ByteArray>? {
+        val known = db.query("SELECT id FROM member WHERE device_key = ?", deviceKey) { Id(it.getBytes(1)) }.firstOrNull()
+        if (known != null) {
+            val lock = lock(known)
+            if (lock.counter().activated) return null
+            val share = randomBytes(Limits.SHARE)
+            lock.replace(share, sha256(verifier))
+            return known to share
+        } else {
+            val valid = db.query("SELECT 1 FROM invite WHERE hash = ? AND expires > ?", sha256(invite), now) { }.isNotEmpty()
+            if (!valid || list().size >= Limits.MAX_MEMBERS) return null
+        }
         val id = Id(randomBytes(Limits.MEMBER_ID))
-        VaultFile.create(vaultDir, id.hex())
-        db.run("INSERT INTO member VALUES(?, ?)", id.bytes, deviceKey)
-        return id
+        val share = randomBytes(Limits.SHARE)
+        VaultFile.create(vaultDir, id.bytes.hex())
+        lock(id).create(share, sha256(verifier))
+        db.autoCommit = false
+        try {
+            db.run("INSERT INTO member VALUES(?, ?)", id.bytes, deviceKey)
+            db.run("DELETE FROM invite WHERE hash = ?", sha256(invite))
+            db.commit()
+        } finally {
+            db.autoCommit = true
+        }
+        return id to share
     }
 
     @Synchronized
@@ -42,24 +110,60 @@ class Members(private val dir: Path, private val hook: (VaultStep) -> Unit) : Au
     @Synchronized
     fun verify(member: Id, challenge: ByteArray, signature: ByteArray): Boolean {
         val key = db.query("SELECT device_key FROM member WHERE id = ?", member.bytes) { it.getBytes(1) }.firstOrNull() ?: return false
-        return runCatching {
-            Signature.getInstance("SHA256withECDSA").run {
-                initVerify(parseKey(key))
-                update(authPayload(challenge, member))
-                verify(signature)
-            }
-        }.getOrDefault(false)
+        return verifySignature(key, authPayload(challenge, member), signature)
+    }
+
+    /**
+     * 비밀번호 확인. 틀린 횟수를 먼저 올려 디스크에 확정한 뒤에 비교한다.
+     * 거꾸로 하면 비교 직후 전원을 끊어 횟수를 늘리지 않고 대입할 수 있다.
+     */
+    @Synchronized
+    fun unlock(member: Id, attempt: Id, verifier: ByteArray, now: Long): Response {
+        val lock = lock(member)
+        val before = lock.counter()
+        val correct = MessageDigest.isEqual(sha256(verifier), lock.verifierHash())
+        // 번호만 비교하면 같은 번호에 다른 비밀번호를 실어 무한정 시도할 수 있다.
+        val stamp = sha256(attempt.bytes, verifier)
+        if (stamp.contentEquals(before.lastAttempt) && !correct) {
+            return Response.WrongPassword(Limits.MAX_FAILURES - before.failures, waits.left(member, now))
+        }
+        waits.left(member, now).let { if (it > 0) return Response.TooSoon(it) }
+
+        val failures = before.failures + 1
+        lock.write(LockFile.Counter(failures, before.activated, destroyed = false, stamp))
+        if (correct) {
+            lock.write(LockFile.Counter(0, activated = true, destroyed = false, stamp))
+            waits.clear(member)
+            return Response.Unlocked(lock.share())
+        }
+        if (failures >= Limits.MAX_FAILURES) {
+            remove(member)
+            return Response.Destroyed
+        }
+        return Response.WrongPassword(Limits.MAX_FAILURES - failures, waits.failed(member, failures, now))
     }
 
     @Synchronized
-    fun vault(member: Id): VaultFile = open.getOrPut(member) { VaultFile.open(vaultDir, member.hex(), hook) }
+    fun vault(member: Id): VaultFile = open.getOrPut(member) { VaultFile.open(vaultDir, member.bytes.hex(), hook) }
 
-    /** 보관함을 먼저 덮어쓴다. 도중에 끊기면 가입자가 남아 있으므로 다시 실행하면 된다. */
+    /** 영구 파기. 서버 조각을 가장 먼저 없앤다. 도중에 꺼지면 다음에 켤 때 마저 지운다. */
     @Synchronized
     fun remove(member: Id) {
+        val lock = lock(member)
+        if (lock.exists()) {
+            lock.write(LockFile.Counter(Limits.MAX_FAILURES, activated = true, destroyed = true, ByteArray(32)))
+            destroyHook(DestroyStep.MARKED)
+            lock.wipeShare()
+            destroyHook(DestroyStep.SHARE_WIPED)
+            lock.delete()
+            destroyHook(DestroyStep.SHARE_DELETED)
+        }
         open.remove(member)?.close()
-        VaultFile.destroy(vaultDir, member.hex())
+        VaultFile.destroy(vaultDir, member.bytes.hex())
+        destroyHook(DestroyStep.VAULT_DELETED)
         db.run("DELETE FROM member WHERE id = ?", member.bytes)
+        waits.clear(member)
+        destroyHook(DestroyStep.DONE)
     }
 
     @Synchronized
@@ -67,8 +171,4 @@ class Members(private val dir: Path, private val hook: (VaultStep) -> Unit) : Au
         open.values.forEach { it.close() }
         db.close()
     }
-
-    private fun Id.hex() = bytes.hex()
-
-    private fun parseKey(der: ByteArray): PublicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der))
 }

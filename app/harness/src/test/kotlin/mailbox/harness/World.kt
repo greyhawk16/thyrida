@@ -1,19 +1,24 @@
 package mailbox.harness
 
 import mailbox.core.Contact
+import mailbox.core.Access
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Message
 import mailbox.core.Probe
 import mailbox.core.Status
+import mailbox.core.ServerInvite
 import mailbox.core.Step
+import mailbox.core.UnlockResult
 import mailbox.protocol.Id
 import mailbox.protocol.hex
 import mailbox.server.Core
+import mailbox.server.DestroyStep
 import mailbox.server.VaultStep
 import org.signal.libsignal.protocol.message.CiphertextMessage
 import org.signal.libsignal.protocol.message.PreKeySignalMessage
 import org.signal.libsignal.protocol.message.SignalMessage
+import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -56,12 +61,13 @@ class KeyLedger {
 
 class World(val dir: Path) : AutoCloseable {
     var now = TimeUnit.DAYS.toMillis(20_000)
+    var onDestroyStep: (DestroyStep) -> Unit = {}
     var onServerStep: (VaultStep) -> Unit = {}
     val keys = KeyLedger()
     var core = open()
         private set
 
-    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) })
+    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) }, { onDestroyStep(it) })
 
     fun restartServer() {
         core.close()
@@ -76,14 +82,21 @@ class World(val dir: Path) : AutoCloseable {
 
 /** 폰 한 대. [restart]는 메모리를 모두 버리고 DB 파일만으로 다시 시작한다. */
 class Phone(val world: World, val name: String) : EngineEvents, Probe {
-    private val key = DeviceKey.generate()
-    val member: Id = world.core.members.add(key.publicKey)
     private val path = world.dir.resolve("$name.db")
+    var fault: () -> LoopbackLink.Fault = { LoopbackLink.Fault.NONE }
+    val lock = testLock(world.dir, name) { LoopbackLink(world.core, NoListener) { fault() } }
+
+    private val access: Access = runBlocking {
+        lock.join(ServerInvite("test", world.core.invite()), PASSWORD.toCharArray())
+        (lock.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access
+    }
+    val member: Id get() = access.member
+
+    // 가입할 때 남은 DB를 지우므로 그 뒤에 연다.
     private var db = JdbcDb(path, durable = false)
     private var link: LoopbackLink? = null
 
     var onStep: (Step) -> Unit = {}
-    var fault: () -> LoopbackLink.Fault = { LoopbackLink.Fault.NONE }
     val shownBurns = mutableListOf<Message>()
     val statuses = HashMap<Id, Status>()
     var undecryptable = 0
@@ -93,7 +106,7 @@ class Phone(val world: World, val name: String) : EngineEvents, Probe {
     var engine = build()
         private set
 
-    private fun build() = Engine(db, member, key, this, { world.now }, this)
+    private fun build() = Engine(db, access, this, { world.now }, this)
 
     suspend fun connect() {
         val l = LoopbackLink(world.core, engine) { fault() }

@@ -22,7 +22,24 @@ interface LinkListener {
     fun onClosed()
 }
 
-/** 기기 키로 서명한다. Android에서는 Keystore 안의 키를 쓴다. */
-fun interface DeviceSigner {
+/** 서버가 이 기기를 받아 주지 않는다. 내보냈거나 파기했을 때 난다. 서버 오류일 수도 있다. */
+class AccessRefused : Exception("access refused")
+
+/**
+ * 기기 안에서만 쓸 수 있는 키 세 개. Android에서는 Keystore가 보관하며 앱도 꺼낼 수 없다.
+ * 서명, 비밀번호용 HMAC, 저장용 키를 따로 두어 하나의 쓰임이 다른 것에 영향을 주지 않게 한다.
+ */
+interface DeviceKeys {
+    fun exists(): Boolean
+    fun create()
+    fun destroy()
+
+    /** 서버에 등록하는 P-256 공개키 (X.509 DER). */
+    val publicKey: ByteArray
     fun sign(data: ByteArray): ByteArray
+    fun hmac(data: ByteArray): ByteArray
+
+    /** 잠금을 풀기 전에 필요한 서버 주소 등을 감싼다. */
+    fun wrap(plain: ByteArray): ByteArray
+    fun unwrap(sealed: ByteArray): ByteArray
 }
