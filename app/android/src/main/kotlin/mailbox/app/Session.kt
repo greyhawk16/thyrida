@@ -38,7 +38,7 @@ sealed interface Page {
     data object NewInvite : Page
     data class ShowInvite(val id: Long) : Page
     data object ScanInvite : Page
-    data object TypePhrase : Page
+    data class TypePhrase(val name: String = "") : Page
     data class Verify(val contact: Long) : Page
     data object Settings : Page
 }
@@ -241,6 +241,12 @@ class Session(
     fun cancelInvite(id: Long) {
         back()
         act { engine.cancelInvite(id) }
+    }
+
+    /** 잘못 들었을 수 있는 문구를 거두고 같은 이름으로 다시 입력한다. */
+    fun retypePhrase(invite: PendingInvite) {
+        cancelInvite(invite.id)
+        go(Page.TypePhrase(invite.name))
     }
 
     fun readInvite(text: String): Invite? = try {

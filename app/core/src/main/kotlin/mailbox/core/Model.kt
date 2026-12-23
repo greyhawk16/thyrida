@@ -50,7 +50,15 @@ class Contact(
 )
 
 /** 상대가 아직 응답하지 않은 초대. 내가 만든 것이면 [invite]와 [phrase] 중 하나가 있다. */
-class PendingInvite(val id: Long, val name: String, val created: Long, val invite: Invite?, val phrase: Phrase?) {
+class PendingInvite(
+    val id: Long,
+    val name: String,
+    val created: Long,
+    val invite: Invite?,
+    val phrase: Phrase?,
+    /** 상대에게 들은 문구로 연결하는 중이다. */
+    val typed: Boolean,
+) {
     val mine: Boolean get() = invite != null || phrase != null
 }
 

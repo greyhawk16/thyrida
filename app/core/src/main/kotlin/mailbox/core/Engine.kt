@@ -598,6 +598,7 @@ class Engine(
                 it.id, it.name, it.created,
                 invite = if (mine && it.phrase == null) Invite(it.secret, it.fingerprint) else null,
                 phrase = if (mine) it.phrase?.let(Phrase::of) else null,
+                typed = !mine && it.fingerprint == null,
             )
         }
     }

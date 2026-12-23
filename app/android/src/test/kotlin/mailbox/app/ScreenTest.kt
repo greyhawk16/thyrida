@@ -246,8 +246,15 @@ class ScreenTest {
         runBlocking { friend.createInvite("나", phrase, phrase.invite(FakePlatform().hash)) }
         tap("상대 추가하기")
         tap("들은 문구 입력하기")
-        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(phrase.toString())
+        // 다른 문구를 넣으면 연결되지 않으므로 다시 입력한다.
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(Phrase.random().toString())
         field("상대 이름").performTextInput("하준")
+        tap("연결하기")
+        see("상대의 응답을 기다리는 중")
+        tap("하준")
+        see("문구를 다시 확인하세요")
+        tap("문구 다시 입력하기")
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(phrase.toString())
         picture("12-typed")
         tap("연결하기")
         see("하준")

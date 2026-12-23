@@ -117,7 +117,7 @@ fun NewInvitePage(session: Session) = PageFrame("상대 추가", session::back) 
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text("초대받았을 때", style = MaterialTheme.typography.titleMedium)
         WideButton("상대의 QR 비추기") { session.go(Page.ScanInvite) }
-        WideButton("들은 문구 입력하기") { session.go(Page.TypePhrase) }
+        WideButton("들은 문구 입력하기") { session.go(Page.TypePhrase()) }
     }
 }
 
@@ -132,7 +132,13 @@ fun ShowInvitePage(view: View, session: Session, id: Long) {
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
             when {
                 row == null -> Text("이 초대는 끝났어요. 연결됐으면 대화 목록에 보여요.", style = MaterialTheme.typography.titleMedium)
-                !row.mine -> Text("상대의 응답을 기다리고 있어요. 상대도 앱을 열어야 해요. 문구로 연결했다면 단어를 잘못 들었을 수도 있어요.")
+                !row.mine -> {
+                    Text("상대의 응답을 기다리고 있어요. 상대도 앱을 열어야 해요.")
+                    if (row.typed) {
+                        Note("상대가 앱을 열었는데도 연결되지 않으면 문구를 다시 확인하세요.")
+                        WideButton("문구 다시 입력하기") { session.retypePhrase(row) }
+                    }
+                }
                 row.phrase != null -> {
                     row.phrase!!.words.chunked(3).forEach { Text(it.joinToString("  "), style = MaterialTheme.typography.headlineSmall) }
                     Text("전화로 불러 주세요. 문자나 다른 메신저로 보내면 그 기록을 본 사람이 끼어들 수 있어요.")
@@ -171,9 +177,9 @@ fun ScanInvitePage(session: Session) = PageFrame("상대의 QR 비추기", sessi
 }
 
 @Composable
-fun TypePhrasePage(session: Session) = PageFrame("들은 문구 입력", session::back) { padding ->
+fun TypePhrasePage(session: Session, initialName: String) = PageFrame("들은 문구 입력", session::back) { padding ->
     val text = remember { TextFieldState() }
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(initialName) }
     val words = Passwords.normalize(text.text.toString()).split(" ").filter { it.isNotEmpty() }
     val phrase = remember(words) { Phrase.parse(words.joinToString(" ")) }
     Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {

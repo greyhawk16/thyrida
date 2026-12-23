@@ -52,7 +52,7 @@ private fun OpenPages(session: Session, onLock: () -> Unit) {
             Page.NewInvite -> NewInvitePage(session)
             is Page.ShowInvite -> ShowInvitePage(view, session, page.id)
             Page.ScanInvite -> ScanInvitePage(session)
-            Page.TypePhrase -> TypePhrasePage(session)
+            is Page.TypePhrase -> TypePhrasePage(session, page.name)
             is Page.Verify -> VerifyPage(view, session, page.contact)
             Page.Settings -> SettingsPage(session, onLock)
         }
