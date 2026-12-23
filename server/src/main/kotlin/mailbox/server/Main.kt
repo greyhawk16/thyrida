@@ -34,6 +34,9 @@ import mailbox.protocol.hex
 import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Path
+import java.util.logging.Level
+import java.util.logging.LogManager
+import java.util.logging.Logger
 import kotlin.io.path.Path
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
@@ -142,6 +145,9 @@ fun main(args: Array<String>) {
 }
 
 private fun run(dir: Path, port: Int) {
+    // Netty는 slf4j-nop을 쓰지 않고 이쪽으로 남긴다. TLS 연결에 실패한 상대의 IP가 로그 파일에 남지 않게 끈다.
+    LogManager.getLogManager().reset()
+    Logger.getLogger("").level = Level.OFF
     val tls = Tls.open(dir)
     val core = Core(dir, fingerprint = tls.fingerprint)
     Admin.listen(core, dir)
