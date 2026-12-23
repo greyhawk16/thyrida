@@ -1,6 +1,8 @@
 package mailbox.app
 
 import android.graphics.Bitmap
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -74,6 +76,7 @@ class ScreenTest {
     private var reachable = true
     private var exited = false
     private var scanned = ""
+    private lateinit var back: OnBackPressedDispatcher
     private lateinit var messenger: Messenger
 
     private inner class FakePlatform : Platform {
@@ -112,6 +115,7 @@ class ScreenTest {
     private fun start(offlineLimitMs: Long = 30_000) {
         messenger = Messenger(FakePlatform(), scope, offlineLimitMs = offlineLimitMs)
         compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger) }
         }
     }
@@ -145,6 +149,7 @@ class ScreenTest {
         tap("상대의 QR 비추기")
         scanned = invite.encode()
         tap("시험용 카메라")
+        see("뭐라고 부를까요")
         field("상대 이름").performTextInput("지우")
         tap("연결하기")
         see("지우")
@@ -258,6 +263,49 @@ class ScreenTest {
         field("메시지").performTextInput("이건 저장돼")
         compose.onNodeWithContentDescription("보내기").performClick()
         compose.waitUntil(5_000) { runBlocking { friend.history(id).map { it.text } == listOf("이건 저장돼") } }
+    }
+
+    private fun keys(vararg labels: String) = labels.forEach { compose.onNodeWithContentDescription(it).performClick() }
+
+    @Test
+    fun ownKeyboardTypes() {
+        joinAndOpen()
+        meetFriend()
+        tap("지우")
+        field("메시지").performClick()
+        compose.onNodeWithContentDescription("띄어쓰기").assertExists()
+        keys("ㅇ", "ㅏ", "ㄴ", "ㄴ", "ㅕ", "ㅇ", "띄어쓰기", "윗글자", "ㄲ", "ㅗ", "ㅏ", "ㄱ", "지우기", "한/영", "윗글자", "A", "b", "기호와 숫자", "7", "줄바꿈", ".")
+        picture("18-keyboard")
+        keys("보내기")
+        see("안녕 꽈Ab7\n.")
+        // 뒤로 가면 키보드부터 닫힌다.
+        compose.runOnIdle { back.onBackPressed() }
+        compose.onNodeWithContentDescription("띄어쓰기").assertDoesNotExist()
+        see("안녕 꽈Ab7")
+
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.onNodeWithContentDescription("설정").performClick()
+        compose.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        compose.waitUntil(5_000) { (messenger.stage.value as Stage.Open).session.view.value.systemKeyboard }
+        picture("19-settings")
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        tap("지우")
+        field("메시지").performClick()
+        compose.onNodeWithContentDescription("띄어쓰기").assertDoesNotExist()
+    }
+
+    @Test
+    fun passwordUsesOwnKeyboard() {
+        start()
+        scanned = ServerInvite("test", core.invite()).encode()
+        see("서버 초대 QR")
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        field("비밀번호").performScrollTo().performClick()
+        keys("ㄱ", "ㅏ")
+        compose.waitForIdle()
+        see("가격")
+        picture("20-password-keyboard")
     }
 
     @Test

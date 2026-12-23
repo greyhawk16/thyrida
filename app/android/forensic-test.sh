@@ -28,6 +28,7 @@ phone install -r -t test.apk
 phone reverse "tcp:$PORT" "tcp:$PORT"
 
 rm -rf "$out/robot" "$out/needles" "$out/invites" "$out/result"
+: >"$out/needles"
 java -cp "server/*" mailbox.harness.ForensicRobotKt "$out/robot" "$PORT" "$out/invites" "$out/needles" >"$out/robot.log" 2>&1 &
 robot=$!
 trap 'kill "$robot" 2>/dev/null || true' EXIT

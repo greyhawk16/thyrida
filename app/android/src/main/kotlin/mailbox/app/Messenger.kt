@@ -139,10 +139,9 @@ class Messenger(
         current.value = Stage.Join()
     }
 
-    /** 다시 비밀번호를 넣어야 하는 상태로 만든다. 열려 있지 않으면 아무것도 하지 않는다. */
+    /** 메모리를 지우고 끝낸다. 열려 있지 않아도 치던 비밀번호가 메모리에 있을 수 있다. */
     fun lock() {
-        val open = current.value as? Stage.Open ?: return
-        open.session.forget()
+        (current.value as? Stage.Open)?.session?.forget()
         platform.exit()
     }
 

@@ -26,7 +26,7 @@ import mailbox.app.Stage
 
 @Composable
 fun App(messenger: Messenger) = AppTheme {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { KeyboardArea {
         val stage by messenger.stage.collectAsState()
         when (val s = stage) {
             Stage.Loading -> Unit
@@ -37,7 +37,7 @@ fun App(messenger: Messenger) = AppTheme {
             Stage.Destroyed -> DestroyedPage(messenger::startOver)
             is Stage.Unusable -> UnusablePage(s.reason, messenger::wipe)
         }
-    }
+    } }
 }
 
 @Composable
@@ -54,7 +54,7 @@ private fun OpenPages(session: Session, onLock: () -> Unit) {
             Page.ScanInvite -> ScanInvitePage(session)
             is Page.TypePhrase -> TypePhrasePage(session, page.name)
             is Page.Verify -> VerifyPage(view, session, page.contact)
-            Page.Settings -> SettingsPage(session, onLock)
+            Page.Settings -> SettingsPage(view, session, onLock)
         }
         view.notice?.let { text ->
             LaunchedEffect(text) {

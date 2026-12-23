@@ -566,6 +566,13 @@ class Engine(
         events.onContactChanged(contact)
     }
 
+    /** 앱 설정. 폰 DB에 함께 둔다. */
+    suspend fun option(name: String): Boolean = lock.withLock { store.meta("option-$name") != null }
+
+    suspend fun setOption(name: String, on: Boolean) = lock.withLock {
+        db.tx { store.setMeta("option-$name", if (on) ByteArray(1) else null) }
+    }
+
     // 첫 연결
 
     /**

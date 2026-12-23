@@ -14,6 +14,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +60,7 @@ fun ChatPage(view: View, session: Session, id: Long) {
                     )
                 }
                 if (c.burnStopped) BurnStoppedBar(session, id)
-                if (c.connected) Composer(session, id, blocked = c.burnStopped) else Note("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요.")
+                if (c.connected) Composer(session, id, blocked = c.burnStopped, view.systemKeyboard) else Note("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요.")
             }
         },
     ) { padding ->
@@ -130,21 +133,25 @@ private fun BurnStoppedBar(session: Session, contact: Long) = Column(
 }
 
 @Composable
-private fun Composer(session: Session, contact: Long, blocked: Boolean) = Row(
+private fun Composer(session: Session, contact: Long, blocked: Boolean, systemKeyboard: Boolean) = Row(
     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom,
 ) {
-    var text by remember { mutableStateOf("") }
+    val typed = remember { TextFieldState() }
+    val text = typed.text.toString()
     var sending by remember { mutableStateOf(false) }
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
-    OutlinedTextField(
-        text, { text = it }, Modifier.weight(1f), placeholder = { Text("메시지") }, maxLines = 5, shape = RoundedCornerShape(24.dp),
-        isError = tooLong, supportingText = if (tooLong) ({ Text("너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요.") }) else null,
-    )
+    PrivateTyping(typed, multiline = true, system = systemKeyboard) {
+        OutlinedTextField(
+            typed, it.weight(1f), placeholder = { Text("메시지") }, shape = RoundedCornerShape(24.dp),
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
+            isError = tooLong, supportingText = if (tooLong) ({ Text("너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요.") }) else null,
+        )
+    }
     FilledIconButton({
         sending = true
         session.send(contact, text) { stored ->
             sending = false
-            if (stored) text = ""
+            if (stored) typed.clearText()
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), "보내기") }
 }

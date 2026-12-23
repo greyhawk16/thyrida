@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -109,12 +109,13 @@ private fun InviteRow(i: PendingInvite, onClick: () -> Unit) =
 
 @Composable
 fun NewInvitePage(session: Session) = PageFrame("상대 추가", session::back) { padding ->
-    var name by remember { mutableStateOf("") }
+    val typedName = remember { TextFieldState() }
+    val name = typedName.text.toString()
     var busy by remember { mutableStateOf(false) }
     Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
         Text("내가 초대하기", style = MaterialTheme.typography.titleMedium)
         Note("만나서 연결할 때는 QR을, 멀리 있을 때는 전화로 부를 문구를 쓰세요. 이름은 내 폰에서만 보여요.")
-        NameField(name) { name = it }
+        NameField(typedName)
         WideButton("QR 만들기", !busy && name.isNotBlank()) { busy = true; session.createInvite(name.trim()) }
         WideButton("문구 만들기", !busy && name.isNotBlank()) { busy = true; session.createPhrase(name.trim()) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -125,8 +126,9 @@ fun NewInvitePage(session: Session) = PageFrame("상대 추가", session::back) 
 }
 
 @Composable
-private fun NameField(name: String, onChange: (String) -> Unit) =
-    OutlinedTextField(name, { onChange(it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("상대 이름") }, singleLine = true)
+private fun NameField(state: TextFieldState) = PrivateTyping(state, limit = 40) {
+    OutlinedTextField(state, it.fillMaxWidth(), label = { Text("상대 이름") }, lineLimits = TextFieldLineLimits.SingleLine)
+}
 
 @Composable
 fun ShowInvitePage(view: View, session: Session, id: Long) {
@@ -164,7 +166,8 @@ fun ScanInvitePage(session: Session) = PageFrame("상대의 QR 비추기", sessi
     var invite by remember { mutableStateOf<Invite?>(null) }
     var check by remember { mutableStateOf<InviteCheck?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var name by remember { mutableStateOf("") }
+    val typedName = remember { TextFieldState() }
+    val name = typedName.text.toString()
     Column(Modifier.padding(padding).padding(24.dp), Arrangement.spacedBy(16.dp)) {
         val found = invite
         if (found == null) {
@@ -178,13 +181,13 @@ fun ScanInvitePage(session: Session) = PageFrame("상대의 QR 비추기", sessi
             null -> Text("QR을 확인하는 중")
             InviteCheck.New -> {
                 Text("QR을 읽었어요. 이 상대를 뭐라고 부를까요?")
-                NameField(name) { name = it }
+                NameField(typedName)
                 WideButton("연결하기", name.isNotBlank()) { session.acceptInvite(found, name.trim()) }
             }
             is InviteCheck.Known -> {
                 Text("이미 연결한 ${c.name}님의 QR이에요.", style = MaterialTheme.typography.titleMedium)
                 Note("그냥 대화하려면 다시 연결하지 않아도 돼요. 상대가 나를 지웠을 때만 다시 연결하고, 연결한 뒤에는 예전 ${c.name}님을 지우세요. 다시 연결하면 목록에 하나 더 생겨요.")
-                NameField(name) { name = it }
+                NameField(typedName)
                 WideButton("그래도 연결하기", name.isNotBlank()) { session.acceptInvite(found, name.trim()) }
             }
             InviteCheck.Mine, InviteCheck.Pending, InviteCheck.Used -> {
@@ -204,17 +207,20 @@ fun ScanInvitePage(session: Session) = PageFrame("상대의 QR 비추기", sessi
 @Composable
 fun TypePhrasePage(session: Session, initialName: String) = PageFrame("들은 문구 입력", session::back) { padding ->
     val text = remember { TextFieldState() }
-    var name by remember { mutableStateOf(initialName) }
+    val typedName = remember { TextFieldState(initialName) }
+    val name = typedName.text.toString()
     val words = Passwords.normalize(text.text.toString()).split(" ").filter { it.isNotEmpty() }
     val phrase = remember(words) { Phrase.parse(words.joinToString(" ")) }
     Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
         Text("상대가 불러 준 단어 ${Phrase.WORDS}개를 순서대로 넣으세요.")
         Column {
-            OutlinedTextField(text, Modifier.fillMaxWidth(), label = { Text("문구 (${words.size}/${Phrase.WORDS})") }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+            PrivateTyping(text) {
+                OutlinedTextField(text, it.fillMaxWidth(), label = { Text("문구 (${words.size}/${Phrase.WORDS})") })
+            }
             WordChips(text)
         }
         if (words.size >= Phrase.WORDS && phrase == null) ErrorNote("맞지 않는 단어가 있어요. 상대에게 다시 확인해 주세요.")
-        NameField(name) { name = it }
+        NameField(typedName)
         WideButton("연결하기", phrase != null && name.isNotBlank()) { session.acceptPhrase(phrase!!, name.trim()) }
     }
 }
@@ -299,11 +305,19 @@ private fun TurnOnBurn(onDismiss: () -> Unit, onChoose: (deleteFirst: Boolean) -
 )
 
 @Composable
-fun SettingsPage(session: Session, onLock: () -> Unit) = PageFrame("설정", session::back) { padding ->
-    Column(Modifier.padding(padding).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+fun SettingsPage(view: View, session: Session, onLock: () -> Unit) = PageFrame("설정", session::back) { padding ->
+    Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
         Text("내 가입자 번호", style = MaterialTheme.typography.titleMedium)
         Text(session.memberNumber.chunked(4).chunked(4).joinToString("\n") { it.joinToString(" ") }, fontFamily = FontFamily.Monospace)
         Note("종이에 적어 다른 곳에 두세요. 폰을 잃어버렸을 때 서버를 운영하는 사람에게 이 번호를 알려 주면, 서버에서 내 열쇠와 대화를 지울 수 있어요.")
+        HorizontalDivider()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("대화에서 폰 키보드 쓰기", style = MaterialTheme.typography.titleMedium)
+                Note("폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요.")
+            }
+            Switch(view.systemKeyboard, session::setSystemKeyboard)
+        }
         HorizontalDivider()
         Text("자동 잠금", style = MaterialTheme.typography.titleMedium)
         Note("화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요.")

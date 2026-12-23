@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +37,13 @@ class MainActivity : ComponentActivity() {
         // 캡처, 화면 녹화, 최근 앱 미리보기를 막는다.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
+        window.decorView.apply {
+            // 자동 완성 앱과 화면 내용을 모으는 시스템 서비스에 글을 넘기지 않는다.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            // 장애를 돕는 용도로 등록되지 않은 접근성 앱은 화면의 글을 읽지 못한다.
+            if (Build.VERSION.SDK_INT >= 34) setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        }
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         enableEdgeToEdge()
         setContent { App(messenger) }
@@ -69,7 +77,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun lock() {
-        if (messenger.stage.value is Stage.Open) finishAndRemoveTask()
+        finishAndRemoveTask()
         messenger.lock()
     }
 

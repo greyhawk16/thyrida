@@ -61,6 +61,8 @@ data class View(
     /** 상대가 비추면 안전 번호를 비교해 주는 QR. */
     val verificationCode: String? = null,
     val notice: String? = null,
+    /** 대화에서 앱 안의 키보드 대신 폰의 키보드를 쓴다. */
+    val systemKeyboard: Boolean = false,
 ) {
     val page: Page get() = pages.last()
     fun person(id: Long): Person? = people.find { it.contact.id == id }
@@ -163,11 +165,12 @@ class Session(
             .map { c -> Person(c, times[c.id]?.lastTime, times[c.id]?.unread ?: 0) }
             .sortedByDescending { it.lastTime ?: Long.MAX_VALUE }
         val invites = engine.pendingInvites()
+        val systemKeyboard = engine.option(SYSTEM_KEYBOARD)
         val chat = state.value.chat
         val messages = if (chat == null) emptyList() else (engine.history(chat) + engine.burnMessages(chat)).sortedBy { it.time }
         state.update {
             it.copy(
-                loaded = it.loaded || it.online, people = people, invites = invites,
+                loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard,
                 messages = if (it.chat == chat) messages else it.messages,
             )
         }
@@ -241,6 +244,8 @@ class Session(
             }
         }
     }
+
+    fun setSystemKeyboard(on: Boolean) = act { engine.setOption(SYSTEM_KEYBOARD, on) }
 
     fun loadOlder() = act { engine.loadOlder() }
 
@@ -321,5 +326,9 @@ class Session(
             }
             mark()
         }
+    }
+
+    private companion object {
+        const val SYSTEM_KEYBOARD = "system-keyboard"
     }
 }

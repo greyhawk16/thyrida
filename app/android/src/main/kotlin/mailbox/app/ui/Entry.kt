@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -20,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -27,8 +28,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import mailbox.app.Stage
@@ -38,14 +40,13 @@ import mailbox.core.Passwords
 fun JoinPage(error: String?, onInvite: (String) -> Unit) = FocusPage("서버 초대 QR을 비춰 주세요") {
     ErrorNote(error)
     Scanner(onInvite)
-    var code by remember { mutableStateOf("") }
+    val code = remember { TextFieldState() }
     var typing by remember { mutableStateOf(false) }
     if (typing) {
-        OutlinedTextField(
-            code, { code = it }, Modifier.fillMaxWidth(), label = { Text("초대 코드") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
-        )
-        WideButton("이 코드로 가입하기", code.isNotBlank()) { onInvite(code) }
+        PrivateTyping(code, latin = true) {
+            OutlinedTextField(code, it.fillMaxWidth(), label = { Text("초대 코드") }, lineLimits = TextFieldLineLimits.SingleLine)
+        }
+        WideButton("이 코드로 가입하기", code.text.isNotBlank()) { onInvite(code.text.toString()) }
     } else {
         InlineButton("코드를 직접 넣기") { typing = true }
     }
@@ -57,6 +58,12 @@ fun JoinPage(error: String?, onInvite: (String) -> Unit) = FocusPage("서버 초
 
 @Composable
 fun NewPasswordPage(stage: Stage.NewPassword, onDone: (String) -> Unit) = FocusPage("비밀번호를 정해 주세요") {
+    // 단어를 종이에 적는 동안 화면이 꺼지면 앱이 끝나고 단어가 바뀐다.
+    val screen = LocalView.current
+    DisposableEffect(screen) {
+        screen.keepScreenOn = true
+        onDispose { screen.keepScreenOn = false }
+    }
     if (stage.invite == null) Note("가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요.")
     var suggestion by remember { mutableStateOf(Passwords.suggest()) }
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
@@ -72,9 +79,10 @@ fun NewPasswordPage(stage: Stage.NewPassword, onDone: (String) -> Unit) = FocusP
     val second = remember { TextFieldState() }
     val typed = first.text.toString()
     val problem = if (typed.isEmpty()) null else Passwords.check(typed)
-    PasswordField(first, "비밀번호", !stage.busy)
+    val focus = LocalFocusManager.current
+    PasswordField(first, "비밀번호", !stage.busy) { focus.moveFocus(FocusDirection.Down) }
     ErrorNote(problem?.let(::explain))
-    PasswordField(second, "한 번 더", !stage.busy)
+    PasswordField(second, "한 번 더", !stage.busy) { focus.clearFocus() }
     val same = Passwords.normalize(typed) == Passwords.normalize(second.text.toString())
     if (problem == null && typed.isNotEmpty() && second.text.length >= typed.length && !same) ErrorNote("두 비밀번호가 달라요.")
     ErrorNote(stage.error)
@@ -127,23 +135,18 @@ fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage("열 수 없어
     }
 }
 
-/**
- * 보안용 키보드를 쓰면 한글을 넣을 수 없는 폰이 있어 일반 키보드를 쓰고, 추천과 자동 수정만 끈다.
- * 단어 후보는 키보드가 아니라 앱이 보여 준다.
- */
 @Composable
-private fun PasswordField(state: TextFieldState, label: String, enabled: Boolean, onDone: (() -> Unit)? = null) {
+private fun PasswordField(state: TextFieldState, label: String, enabled: Boolean, onDone: () -> Unit) {
     var visible by remember { mutableStateOf(false) }
     Column {
-        OutlinedSecureTextField(
-            state, Modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) },
-            textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-            trailingIcon = { TextButton({ visible = !visible }) { Text(if (visible) "숨기기" else "보기") } },
-            keyboardOptions = KeyboardOptions(
-                autoCorrectEnabled = false, keyboardType = KeyboardType.Text, imeAction = if (onDone == null) ImeAction.Next else ImeAction.Go,
-            ),
-            onKeyboardAction = { default -> if (onDone == null) default() else onDone() },
-        )
+        PrivateTyping(state, onDone = onDone) {
+            OutlinedSecureTextField(
+                state, it.fillMaxWidth(), enabled = enabled, label = { Text(label) },
+                textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+                trailingIcon = { TextButton({ visible = !visible }) { Text(if (visible) "숨기기" else "보기") } },
+                onKeyboardAction = { onDone() },
+            )
+        }
         if (enabled) WordChips(state)
     }
 }

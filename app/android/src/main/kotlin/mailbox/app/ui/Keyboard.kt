@@ -1,0 +1,245 @@
+package mailbox.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import mailbox.core.Hangul
+
+/**
+ * 앱 안의 키보드. 폰의 키보드 앱으로 친 글은 이 앱이 끝난 뒤에도 그 앱의 메모리에 남고, 이 앱이 지울 수 없다.
+ * 글자를 추천하거나 배우지 않고, 누른 글자를 따로 크게 보여 주지도 않는다.
+ */
+class KeyboardHost {
+    /** 지금 글을 받는 칸. 없으면 키보드를 감춘다. */
+    internal var target by mutableStateOf<Target?>(null)
+    internal var layer by mutableStateOf(Layer.HANGUL)
+    internal var shift by mutableStateOf(false)
+
+    /** 마지막에 낱자를 친 자리. 커서를 옮겼으면 앞 글자와 이어 붙이지 않는다. */
+    private var composing: Pair<TextFieldState, Int>? = null
+
+    internal class Target(val state: TextFieldState, val limit: Int, val multiline: Boolean, val onDone: () -> Unit)
+
+    internal fun type(c: Char) {
+        val state = target?.state ?: return
+        val limit = target!!.limit
+        state.edit {
+            val from = selection.min
+            val joins = selection.collapsed && from > 0 && composing == state to from && Hangul.isJamo(c)
+            val start = if (joins) from - 1 else from
+            val text = if (joins) Hangul.add(charAt(start), c) else c.toString()
+            if (length - (selection.max - start) + text.length > limit) return@edit
+            replace(start, selection.max, text)
+            selection = TextRange(start + text.length)
+            composing = if (Hangul.isJamo(c)) state to start + text.length else null
+        }
+        shift = false
+    }
+
+    internal fun erase() {
+        val state = target?.state ?: return
+        state.edit {
+            val to = selection.max
+            if (!selection.collapsed) {
+                replace(selection.min, to, "")
+                composing = null
+            } else if (to > 0) {
+                val left = if (composing == state to to) Hangul.remove(charAt(to - 1)) else ""
+                // 이모지처럼 두 칸을 쓰는 글자는 한 번에 지운다.
+                val from = if (to > 1 && charAt(to - 1).isLowSurrogate()) to - 2 else to - 1
+                replace(from, to, left)
+                selection = TextRange(from + left.length)
+                composing = if (left.isEmpty()) null else state to from + left.length
+            }
+        }
+    }
+}
+
+internal enum class Layer(val rows: List<String>, val shifted: List<String>) {
+    HANGUL(listOf("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ"), listOf("ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ")),
+    LATIN(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"), listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")),
+    SYMBOLS(listOf("1234567890", "@#%&*-+=/\"", "!~':;()"), listOf("1234567890", "₩$€^<>[]{}", "_\\|`·…♡")),
+}
+
+private val LocalKeyboard = staticCompositionLocalOf { KeyboardHost() }
+
+/** 글을 치는 칸이 있는 화면을 감싼다. 칸을 누르면 아래에 키보드가 나온다. */
+@Composable
+fun KeyboardArea(content: @Composable () -> Unit) {
+    val host = remember { KeyboardHost() }
+    val focus = LocalFocusManager.current
+    CompositionLocalProvider(LocalKeyboard provides host) {
+        Column {
+            val open = host.target != null
+            Box(Modifier.weight(1f).then(if (open) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+                content()
+                // 열 때 등록해야 화면의 뒤로 가기보다 먼저 불린다.
+                if (open) BackHandler { focus.clearFocus() }
+            }
+            host.target?.let { Keyboard(host, it) }
+        }
+    }
+}
+
+/**
+ * [field]에 치는 글을 앱 안의 키보드로 받고, 폰의 키보드 앱은 부르지 않는다.
+ * [field]는 받은 Modifier를 글 칸에 붙여야 한다. [system]이면 폰의 키보드를 쓴다.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun PrivateTyping(
+    state: TextFieldState,
+    limit: Int = Int.MAX_VALUE,
+    multiline: Boolean = false,
+    latin: Boolean = false,
+    system: Boolean = false,
+    onDone: (() -> Unit)? = null,
+    field: @Composable (Modifier) -> Unit,
+) {
+    if (system) return field(Modifier)
+    val host = LocalKeyboard.current
+    val focus = LocalFocusManager.current
+    val done by rememberUpdatedState(onDone ?: { focus.clearFocus() })
+    val mine = remember(state, limit, multiline) { KeyboardHost.Target(state, limit, multiline) { done() } }
+    DisposableEffect(mine) { onDispose { if (host.target === mine) host.target = null } }
+    InterceptPlatformTextInput({ _, _ -> awaitCancellation() }) {
+        field(
+            Modifier.onFocusChanged {
+                if (it.isFocused) {
+                    host.layer = if (latin) Layer.LATIN else Layer.HANGUL
+                    host.shift = false
+                    host.target = mine
+                } else if (host.target === mine) {
+                    host.target = null
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
+    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).navigationBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
+    Arrangement.spacedBy(6.dp),
+) {
+    val rows = if (host.shift) host.layer.shifted else host.layer.rows
+    KeyRow {
+        for (c in rows[0]) Key("$c") { host.type(c) }
+    }
+    KeyRow(inset = rows[1].length < 10) {
+        for (c in rows[1]) Key("$c") { host.type(c) }
+    }
+    KeyRow {
+        Key(if (host.layer == Layer.SYMBOLS) (if (host.shift) "2/2" else "1/2") else "⇧", 1.5f, "윗글자", strong = host.shift) { host.shift = !host.shift }
+        for (c in rows[2]) Key("$c") { host.type(c) }
+        Key("⌫", 1.5f, "지우기", repeats = true) { host.erase() }
+    }
+    KeyRow {
+        Key(if (host.layer == Layer.SYMBOLS) "가" else "!12", 1.5f, "기호와 숫자") {
+            host.layer = if (host.layer == Layer.SYMBOLS) Layer.HANGUL else Layer.SYMBOLS
+            host.shift = false
+        }
+        Key("한/영", 1.5f) {
+            host.layer = if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL
+            host.shift = false
+        }
+        Key(",") { host.type(',') }
+        Key("띄어쓰기", 3f) { host.type(' ') }
+        Key(".") { host.type('.') }
+        Key("?") { host.type('?') }
+        if (target.multiline) Key("줄바꿈", 1.5f) { host.type('\n') } else Key("완료", 1.5f) { target.onDone() }
+    }
+}
+
+@Composable
+private fun KeyRow(inset: Boolean = false, keys: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(horizontal = if (inset) 16.dp else 0.dp), Arrangement.spacedBy(4.dp), content = keys)
+
+@Composable
+private fun RowScope.Key(
+    label: String,
+    weight: Float = 1f,
+    description: String = label,
+    strong: Boolean = false,
+    repeats: Boolean = false,
+    onPress: () -> Unit,
+) {
+    val press by rememberUpdatedState(onPress)
+    val scope = rememberCoroutineScope()
+    var down by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.weight(weight).height(46.dp).clip(RoundedCornerShape(8.dp))
+            .background(if (down || strong) colors.primaryContainer else colors.surface)
+            .semantics {
+                role = Role.Button
+                contentDescription = description
+                onClick { press(); true }
+            }
+            // 빨리 치면 앞 손가락을 떼기 전에 다음 글자를 누르므로, 누르는 순간에 넣는다.
+            .pointerInput(repeats) {
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    down = true
+                    press()
+                    val holding = if (!repeats) null else scope.launch {
+                        delay(400)
+                        while (true) {
+                            press()
+                            delay(50)
+                        }
+                    }
+                    waitForUpOrCancellation()
+                    holding?.cancel()
+                    down = false
+                }
+            },
+        Alignment.Center,
+    ) { Text(label, color = colors.onSurface, style = if (label.length > 1) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium, maxLines = 1) }
+}
