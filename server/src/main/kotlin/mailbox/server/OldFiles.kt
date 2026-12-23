@@ -18,13 +18,17 @@ internal fun moveOldFiles(dir: Path, db: Connection, seats: Seats) {
     val locks = dir.resolve("locks")
     val vaults = dir.resolve("vaults")
     if (db.query("SELECT 1 FROM sqlite_master WHERE name = 'member'") { }.isNotEmpty()) {
-        val free = (0 until seats.count).shuffled(random).iterator()
-        val moved = db.query("SELECT id, device_key FROM member") { Id(it.getBytes(1)) to it.getBytes(2) }.mapNotNull { (id, key) ->
+        val members = db.query("SELECT id, device_key FROM member") { Id(it.getBytes(1)) to it.getBytes(2) }
+        // 옮긴 뒤에 옛 버전으로 돌아가 가입을 받았으면 이미 쓰는 자리가 있다.
+        val used = db.query("SELECT seat FROM account") { it.getInt(1) }.toSet()
+        val free = ((0 until seats.count) - used).shuffled(random)
+        check(members.size <= free.size) { "not enough seats" }
+        val moved = members.zip(free).mapNotNull { (member, seat) ->
+            val (id, key) = member
             val name = id.bytes.hex()
             val lock = locks.resolve("$name.lock")
             // 파기하거나 가입하던 도중에 꺼졌으면 옮기지 않는다.
             if (!lock.exists()) return@mapNotNull null
-            val seat = free.next()
             seats.lock(seat).copyFrom(lock.readBytes())
             if (seats.lock(seat).isDestroyed()) return@mapNotNull null
             seats.vault(seat).writeAt(0, vaults.resolve("$name.vault").readBytes())

@@ -17,6 +17,9 @@ class Mailboxes(private val path: Path, private val capacity: Int = Limits.MAILB
     private val db: Connection = openSqlite(path)
     private var total: Long
 
+    /** 저널을 덮은 뒤에 쓴 적이 있는지. 이 DB에는 이 프로세스만 쓴다. */
+    private var written = true
+
     init {
         db.run(
             """CREATE TABLE IF NOT EXISTS mail(
@@ -39,6 +42,7 @@ class Mailboxes(private val path: Path, private val capacity: Int = Limits.MAILB
             "INSERT INTO mail VALUES(?, ?, ?, ?, ?)",
             mailbox.bytes, last + 1, randomBytes(Limits.MAIL_ID), expiresDay, body,
         )
+        written = true
         total += body.size
         return true
     }
@@ -68,12 +72,25 @@ class Mailboxes(private val path: Path, private val capacity: Int = Limits.MAILB
     fun delete(mailbox: Id, mail: Id) {
         val size = db.query("SELECT length(body) FROM mail WHERE mailbox = ? AND id = ?", mailbox.bytes, mail.bytes) { it.getInt(1) }
         db.run("DELETE FROM mail WHERE mailbox = ? AND id = ?", mailbox.bytes, mail.bytes)
+        written = true
         total -= size.sum()
     }
 
-    @Synchronized
     fun expire(today: Long) {
-        if (db.run("DELETE FROM mail WHERE expires_day < ?", today) > 0) total = sumBodies()
+        do { val more = expireSome(today) } while (more)
+    }
+
+    /** 한 번에 지우면 그만큼 커진 저널이 줄지 않고 남으므로 나눠 지운다. 그 사이에 다른 요청도 처리한다. */
+    @Synchronized
+    private fun expireSome(today: Long): Boolean {
+        val old = db.query("SELECT mailbox, n, length(body) FROM mail WHERE expires_day < ? LIMIT $EXPIRE_BATCH", today) {
+            Triple(it.getBytes(1), it.getLong(2), it.getInt(3))
+        }
+        if (old.isEmpty()) return false
+        written = true
+        db.transaction { old.forEach { (mailbox, n, _) -> db.run("DELETE FROM mail WHERE mailbox = ? AND n = ?", mailbox, n) } }
+        total -= old.sumOf { it.third }
+        return true
     }
 
     @Synchronized
@@ -81,8 +98,16 @@ class Mailboxes(private val path: Path, private val capacity: Int = Limits.MAILB
 
     /** 지운 번호와 봉투가 저널에 남지 않게 한다. */
     @Synchronized
-    fun scrub() = db.scrubJournal(path)
+    fun scrub() {
+        if (!written) return
+        db.scrubJournal(path)
+        written = false
+    }
 
     @Synchronized
     override fun close() = db.close()
+
+    private companion object {
+        const val EXPIRE_BATCH = 64
+    }
 }

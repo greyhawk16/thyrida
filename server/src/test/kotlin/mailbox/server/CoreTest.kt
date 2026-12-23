@@ -383,6 +383,53 @@ class CoreTest {
         assertTrue(a.kicked)
     }
 
+    @Test
+    @DisplayName("0.1.2로 돌아가 가입을 받은 뒤 다시 올려도 먼저 옮긴 가입자의 자리를 덮지 않는다")
+    fun upgradeAfterRollback() {
+        stop()
+        Files.walk(dir).use { s -> s.filter(Files::isRegularFile).toList() }.forEach(Files::delete)
+        core = Core(dir, { now }, capacity = 8)
+        val tags = List(6) { Client().member }.associateWith { core.members.vault(it).tag }
+        fun rollback(count: Int) {
+            stop()
+            val (locks, vaults) = listOf("locks", "vaults").map { Files.createDirectories(dir.resolve(it)) }
+            openShared(dir.resolve("members.db")).use { db ->
+                db.run("CREATE TABLE member(id BLOB PRIMARY KEY, device_key BLOB NOT NULL UNIQUE) WITHOUT ROWID")
+                val draft = dir.resolve("draft")
+                Seats(draft, 1).use { s -> s.lock(0).create(randomBytes(Limits.SHARE), randomBytes(32)) }
+                repeat(count) {
+                    val id = Id(randomBytes(Limits.MEMBER_ID))
+                    db.run("INSERT INTO member VALUES(?, ?)", id.bytes, randomBytes(91))
+                    Files.write(locks.resolve("${id.bytes.hex()}.lock"), lockBytes(draft, 0))
+                    Files.write(vaults.resolve("${id.bytes.hex()}.vault"), randomBytes(VaultFile.VAULT_SIZE))
+                    Files.write(vaults.resolve("${id.bytes.hex()}.journal"), randomBytes(VaultFile.JOURNAL_SIZE))
+                }
+                Files.delete(draft)
+            }
+        }
+        // 자리가 모자라면 아무것도 쓰지 않고 멈춘다.
+        rollback(3)
+        val before = Files.readAllBytes(dir.resolve("seats.bin"))
+        assertThrows<IllegalStateException> { Core(dir, { now }) }
+        assertTrue(before.contentEquals(Files.readAllBytes(dir.resolve("seats.bin"))))
+        openShared(dir.resolve("members.db")).use { it.run("DROP TABLE member") }
+
+        rollback(2)
+        core = Core(dir, { now })
+        assertEquals(8, core.members.list().size)
+        for ((id, tag) in tags) assertEquals(tag, core.members.vault(id).tag)
+    }
+
+    @Test
+    @DisplayName("한꺼번에 많이 만료돼도 저널이 커지지 않는다")
+    fun expiryKeepsJournalSmall() {
+        repeat(2_000) { assertTrue(core.mailboxes.put(box(), ByteArray(16 * 1024), 20_001)) }
+        core.mailboxes.expire(20_002)
+        assertEquals(0, core.mailboxes.count())
+        assertTrue(Files.size(dir.resolve("mail.db-journal")) < 4 shl 20, "${Files.size(dir.resolve("mail.db-journal"))}")
+        assertTrue(core.mailboxes.put(box(), body(), 20_010))
+    }
+
     private fun lockBytes(file: Path, seat: Int) =
         FileChannel.open(file, StandardOpenOption.READ).use { it.readAt(seat * Seats.SEAT, LockFile.SIZE) }
 
