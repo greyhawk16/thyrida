@@ -10,11 +10,14 @@
 //    GC가 돌려주는 것은 guard.c가 먼저 지운다. 커널이 페이지를 옮기고 남긴 옛 자리는 여기서만 지울 수 있다.
 // 4. SIGKILL로 끝낸다. 도중에 멈추면 알람이 끝낸다.
 //
+// 3은 줄이는 것이지 없애는 것이 아니다. 커널이 어느 페이지를 내줄지는 앱이 고를 수 없다.
+//
 // 스레드를 세운 뒤에는 malloc을 부르지 않는다. 선 스레드가 malloc의 잠금을 쥐고 있으면 영영 기다린다.
 // 덮어쓰기 시작한 뒤에는 libc의 전역 변수도 0이 되므로 시스템 호출을 직접 부른다.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <jni.h>
+#include <linux/futex.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -29,14 +32,14 @@
 #define PARK_SIGNAL (SIGRTMAX - 3)
 #define LIMIT_SECONDS 5
 #define FLUSH_SECONDS 2
-#define FLUSH_CHUNK (8L << 20)
+#define FLUSH_CHUNK (1L << 20)
 // 처음에 비어 있던 것보다 이만큼 더 받는다. 그동안 커널이 캐시를 비워 새로 내놓는 페이지가 섞이기 때문이다.
 #define FLUSH_EXTRA_KB (64L << 10)
 // 커널이 앱에 내주지 않고 비워 두는 양보다 커야 한다.
 #define SWAP_KB (128L << 10)
-#define SWAPS 2
-#define FLUSH_STUCK 3
-#define MAX_CHUNKS 4096
+#define SWAPS 4
+#define MAX_HELPERS 16
+#define MAX_CHUNKS 32768
 
 static long call6(long n, long a, long b, long c, long d, long e, long f) {
 #if defined(__aarch64__)
@@ -78,11 +81,22 @@ static char maps[4 << 20];
 static uint64_t pages[4096];
 static volatile int parked;
 static volatile int started;
-static int cpus;
-static long chunks[MAX_CHUNKS];
-static int chunk_count;
-static long tables;
-static size_t tables_size;
+
+struct helper { pid_t tid; uintptr_t stack; };
+
+// 빈 메모리를 받는 동안 쓰는 값.
+static struct {
+    size_t page;
+    long end;
+    long budget;
+    long chunks[MAX_CHUNKS];
+    int taken, dropped;
+    long tables;
+    size_t next_table;
+    struct helper helpers[MAX_HELPERS];
+    void (*share)(void);
+    int ready, round, busy;
+} state;
 
 static void park(int signal) {
     (void)signal;
@@ -116,6 +130,7 @@ static void park_others(void) {
             for (long at = 0; at < n; at += *(const uint16_t *)(entries + at + 16)) {
                 const pid_t tid = atoi(entries + at + 19);
                 int seen = tid == 0 || tid == me;
+                for (int i = 0; i < MAX_HELPERS; i++) seen |= state.helpers[i].tid == tid;
                 for (int i = 0; i < count; i++) seen |= done[i] == tid;
                 if (seen || count == 4096) continue;
                 done[count++] = tid;
@@ -177,7 +192,7 @@ static void wipe_area(uintptr_t from, uintptr_t to, int pagemap, size_t page, in
 }
 
 static long free_kb(void) {
-    static char text[512];
+    char text[256];
     const long fd = call(SYS_openat, AT_FDCWD, (long)"/proc/meminfo", O_RDONLY | O_CLOEXEC, 0);
     if (fd < 0) return 0;
     const long n = call(SYS_read, fd, (long)text, sizeof(text) - 1, 0);
@@ -199,81 +214,117 @@ static long now_ms(void) {
     return t.tv_sec * 1000L + t.tv_nsec / 1000000;
 }
 
+static void sleep_ms(long ms) {
+    const struct timespec t = {0, ms * 1000000};
+    call(SYS_nanosleep, (long)&t, 0, 0, 0);
+}
+
 static long map_new(size_t size, int protection, int flags) {
     const long at = call6(SYS_mmap, 0, (long)size, protection, MAP_PRIVATE | MAP_ANONYMOUS | flags, -1, 0);
     return at < 0 && at > -4096 ? 0 : at;
 }
 
-// CPU마다 막 돌아온 페이지를 따로 쥐고 있으므로 CPU를 옮겨 가며 받는다.
-static void next_cpu(void) {
-    static int cpu;
-    const uint64_t mask = 1ULL << cpu;
-    call(SYS_sched_setaffinity, 0, sizeof(mask), (long)&mask, 0);
-    cpu = (cpu + 1) % cpus;
+static size_t table_span(void) {
+    return state.page * (state.page / 8);
 }
 
 // 보통 페이지로 받는다. 받은 덩어리는 chunks에 쌓는다.
-// 받아도 빈 메모리가 줄지 않으면 바닥이다. 더 받으면 커널이 다른 앱의 것을 비우거나 이 프로세스를 먼저 끝낸다.
-static void take_pages(long kb, long end) {
-    int stuck = 0;
-    for (long before = free_kb(); kb > 0 && chunk_count < MAX_CHUNKS && stuck < FLUSH_STUCK && now_ms() < end; kb -= FLUSH_CHUNK >> 10) {
-        next_cpu();
+static void take_page_share(void) {
+    while (now_ms() < state.end && __atomic_fetch_sub(&state.budget, FLUSH_CHUNK >> 10, __ATOMIC_RELAXED) > 0) {
         const long at = map_new(FLUSH_CHUNK, PROT_READ | PROT_WRITE, MAP_POPULATE);
         if (at == 0) return;
-        chunks[chunk_count++] = at;
-        const long after = free_kb();
-        // 다른 앱이 끝나면서 돌려주는 동안에도 줄지 않는다. 넉넉히 남았으면 바닥이 아니다.
-        stuck = after < SWAP_KB && before - after < FLUSH_CHUNK >> 11 ? stuck + 1 : 0;
-        before = after;
+        const int i = __atomic_fetch_add(&state.taken, 1, __ATOMIC_RELAXED);
+        if (i >= MAX_CHUNKS) return;
+        state.chunks[i] = at;
     }
-}
-
-static void drop_pages(long kb) {
-    for (; kb > 0 && chunk_count > 0; kb -= FLUSH_CHUNK >> 10) call(SYS_munmap, chunks[--chunk_count], FLUSH_CHUNK, 0, 0);
 }
 
 // 페이지 표로 받는다. 아무것도 쓰지 않은 구역을 읽으면 커널은 0인 페이지 하나를 함께 쓰고 표만 새로 만든다.
 // 표 하나가 맡는 넓이마다 한 번씩 읽는다.
-static void take_tables(size_t page, long end) {
-    const size_t span = page * (page / 8);
-    const size_t count = (SWAP_KB << 10) / page;
-    tables_size = span * count;
-    tables = map_new(tables_size, PROT_READ, MAP_NORESERVE);
-    if (tables == 0) return;
-    call(SYS_madvise, tables, (long)tables_size, MADV_NOHUGEPAGE, 0);
-    for (size_t i = 0; i < count; i++) {
-        if (i % 512 == 0) {
-            if (now_ms() >= end) return;
-            next_cpu();
-        }
-        (void)*(volatile const char *)(tables + i * span);
+static void take_table_share(void) {
+    const size_t span = table_span(), count = (SWAP_KB << 10) / state.page;
+    while (now_ms() < state.end) {
+        const size_t i = __atomic_fetch_add(&state.next_table, 64, __ATOMIC_RELAXED);
+        if (i >= count) return;
+        for (size_t k = i; k < i + 64 && k < count; k++) (void)*(volatile const char *)(state.tables + k * span);
     }
+}
+
+// CPU마다 하나씩 붙어서 함께 받는다. CPU가 따로 쥐고 있는 페이지는 그 CPU에서만 나오고,
+// 혼자 받으면 커널이 캐시를 비워 채우는 속도를 넘지 못해 남겨 둔 페이지까지 가지 못한다.
+static void *help(void *number) {
+    const uint64_t mask = 1ULL << (long)number;
+    call(SYS_sched_setaffinity, 0, sizeof(mask), (long)&mask, 0);
+    state.helpers[(long)number] = (struct helper){(pid_t)syscall(SYS_gettid), (uintptr_t)&mask};
+    __atomic_add_fetch(&state.ready, 1, __ATOMIC_RELEASE);
+    for (int seen = 0;; seen++) {
+        while (__atomic_load_n(&state.round, __ATOMIC_ACQUIRE) == seen) call(SYS_futex, (long)&state.round, FUTEX_WAIT_PRIVATE, seen, 0);
+        state.share();
+        __atomic_sub_fetch(&state.busy, 1, __ATOMIC_RELEASE);
+    }
+}
+
+static void start_helpers(long count) {
+    int started = 0;
+    for (long i = 0; i < count; i++) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, help, (void *)i) == 0) started++;
+    }
+    while (__atomic_load_n(&state.ready, __ATOMIC_ACQUIRE) < started) sleep_ms(1);
+}
+
+static void together(void (*share)(void)) {
+    state.share = share;
+    state.busy = state.ready;
+    __atomic_add_fetch(&state.round, 1, __ATOMIC_RELEASE);
+    call(SYS_futex, (long)&state.round, FUTEX_WAKE_PRIVATE, MAX_HELPERS, 0);
+    if (state.ready == 0) share();
+    while (__atomic_load_n(&state.busy, __ATOMIC_ACQUIRE) > 0) sleep_ms(1);
+}
+
+static void take_pages(long kb) {
+    state.budget = kb;
+    together(take_page_share);
+}
+
+// 먼저 받은 것부터 돌려준다. 커널이 먼저 내주는 구역의 페이지라, 그 구역에 다시 받을 여유가 생긴다.
+static void drop_pages(long kb) {
+    const int taken = state.taken < MAX_CHUNKS ? state.taken : MAX_CHUNKS;
+    for (; kb > 0 && state.dropped < taken; kb -= FLUSH_CHUNK >> 10) call(SYS_munmap, state.chunks[state.dropped++], FLUSH_CHUNK, 0, 0);
+}
+
+static void take_tables(void) {
+    const size_t size = table_span() * ((SWAP_KB << 10) / state.page);
+    state.tables = map_new(size, PROT_READ, MAP_NORESERVE);
+    if (state.tables == 0) return;
+    call(SYS_madvise, state.tables, (long)size, MADV_NOHUGEPAGE, 0);
+    state.next_table = 0;
+    together(take_table_share);
 }
 
 // 표는 조금 늦게 돌아온다.
 static void drop_tables(void) {
-    if (tables == 0) return;
+    if (state.tables == 0) return;
     const long before = free_kb();
-    call(SYS_munmap, tables, (long)tables_size, 0, 0);
-    tables = 0;
-    const struct timespec tick = {0, 1000000};
-    for (int i = 0; i < 30 && free_kb() < before + SWAP_KB / 2; i++) call(SYS_nanosleep, (long)&tick, 0, 0, 0);
+    call(SYS_munmap, state.tables, (long)(table_span() * ((SWAP_KB << 10) / state.page)), 0, 0);
+    state.tables = 0;
+    for (int i = 0; i < 30 && free_kb() < before + SWAP_KB / 2; i++) sleep_ms(1);
 }
 
 // 비어 있는 메모리를 받는다. 받은 것은 끝날 때 0인 채로 돌아간다. 시간 안에 못 받은 것은 남는다.
 //
-// 커널은 늘 얼마쯤을 비워 두고 앱에는 내주지 않는다. 막 돌아온 페이지부터 다시 내주므로, 받고 돌려주기를
+// 커널은 구역마다 얼마쯤을 비워 두고 앱에는 내주지 않는다. 막 돌아온 페이지부터 다시 내주므로, 받고 돌려주기를
 // 되풀이해도 오래전에 버려진 같은 페이지가 끝까지 남는다. 그래서 두 가지로 받는다. 커널은 보통 페이지와 페이지 표를
 // 다른 목록에서 꺼낸다. 한쪽을 돌려주고 다른 쪽을 그만큼 받으면, 남아 있던 페이지가 나오고 0인 페이지가 그 자리를 채운다.
-static void flush_free(size_t page) {
-    const long end = now_ms() + FLUSH_SECONDS * 1000L;
-    take_tables(page, end);
-    take_pages(free_kb() + FLUSH_EXTRA_KB, end);
-    for (int i = 0; i < SWAPS && now_ms() < end; i++) {
+static void flush_free(void) {
+    state.end = now_ms() + FLUSH_SECONDS * 1000L;
+    take_tables();
+    take_pages(free_kb() + FLUSH_EXTRA_KB);
+    for (int i = 0; i < SWAPS && now_ms() < state.end; i++) {
         drop_tables();
-        take_pages(SWAP_KB, end);
+        take_pages(SWAP_KB + FLUSH_EXTRA_KB);
         drop_pages(SWAP_KB);
-        take_tables(page, end);
+        take_tables();
     }
 }
 
@@ -298,14 +349,17 @@ static void wipe_maps(int pagemap, size_t page, int closed, const char *here) {
         if (writable == closed) continue;
         if (closed && (mode[2] == 'x' || mode[3] != 'p' || starts(name, "[v"))) continue;
         // 이 함수가 쓰고 있는 스택과 전역 변수. 대화나 열쇠가 들어온 적이 없다.
-        const uintptr_t mine[] = {(uintptr_t)here, (uintptr_t)maps, (uintptr_t)pages, (uintptr_t)&parked};
+        const uintptr_t mine[] = {(uintptr_t)here, (uintptr_t)maps, (uintptr_t)pages, (uintptr_t)&parked, (uintptr_t)&state, (uintptr_t)(&state + 1) - 1};
         int keep = 0;
+        for (int i = 0; i < MAX_HELPERS; i++) keep |= state.helpers[i].stack >= from && state.helpers[i].stack < to;
         for (size_t i = 0; i < sizeof(mine) / sizeof(mine[0]); i++) keep |= mine[i] >= from && mine[i] < to;
         // 장치나 다른 프로세스와 함께 쓰는 메모리는 건드리지 않는다. ART의 힙은 공유로 잡혀 있어도 이 앱만 쓴다.
         if (starts(name, "/dev/") && !starts(name, "/dev/ashmem")) keep = 1;
         if (mode[3] == 's' && (!contains(name, "dalvik") || contains(name, "zygote") || contains(name, "jit"))) keep = 1;
         if (keep) continue;
         wipe_area(from, to, pagemap, page, closed);
+        // 지운 것을 돌려준다. 이 앱의 페이지가 있던 구역에 여유가 생겨야, 커널이 거기 버려 둔 옛 자리도 받을 수 있다.
+        if (!closed && mode[3] == 'p' && *name != '/') call(SYS_madvise, (long)from, (long)(to - from), MADV_DONTNEED, 0);
     }
 }
 
@@ -314,12 +368,14 @@ static void *wipe(void *unused) {
     const size_t page = (size_t)sysconf(_SC_PAGESIZE);
     const pid_t pid = getpid();
     const long configured = sysconf(_SC_NPROCESSORS_CONF);
-    cpus = configured < 1 ? 1 : configured > 64 ? 64 : (int)configured;
+    const long cpus = configured < 1 ? 1 : configured > MAX_HELPERS ? MAX_HELPERS : configured;
 
     on_signal(SIGALRM, SIG_DFL);
     alarm(LIMIT_SECONDS);
     const int crashes[] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT, SIGSYS, PARK_SIGNAL};
     for (size_t i = 0; i < sizeof(crashes) / sizeof(crashes[0]); i++) on_signal(crashes[i], park);
+    state.page = page;
+    start_helpers(cpus);
     park_others();
 
     // 배포용 앱은 자기 pagemap도 열지 못한다. 곧 끝낼 프로세스이므로 되돌리지 않는다.
@@ -334,7 +390,7 @@ static void *wipe(void *unused) {
     wipe_maps(pagemap, page, 0, &here);
     wipe_maps(pagemap, page, 1, &here);
 
-    flush_free(page);
+    flush_free();
 #ifdef WIPE_HOLD
     for (;;) call(SYS_ppoll, 0, 0, 0, 0);
 #endif
