@@ -49,6 +49,10 @@ class AlertService : Service() {
         }
     }
 
+    private val platform by lazy { AndroidPlatform(this) }
+
+    /** 연결 표시에 적을 글. 언어가 바뀌면 다시 부른다. */
+    private var text = { tr("서버에 연결하는 중") }
     private var link: Link? = null
     private var known = false
     private var closed = CompletableDeferred<Unit>()
@@ -61,18 +65,26 @@ class AlertService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val platform = AndroidPlatform(this)
-        Language.current = Language.of(platform.language)
-        notifications.createNotificationChannel(NotificationChannel(STATUS, tr("연결 표시"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
-        notifications.createNotificationChannel(NotificationChannel(MESSAGE, tr("새 메시지"), NotificationManager.IMPORTANCE_HIGH))
-        startForeground(STATUS_ID, status(tr("서버에 연결하는 중")))
+        followLanguage()
+        startForeground(STATUS_ID, status())
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         val lock = Lock(platform.keys, platform.state, platform.hash, platform::deleteDatabase) { KtorLink.dial(it, Listener(closed), WATCH_PING) }
         scope.launch { listen(lock) }
     }
 
-    /** 앱을 열었을 때와 [CHECK_MS]마다 불린다. */
+    /** 언어는 앱의 프로세스에서 바꾸므로 여기서는 파일을 다시 읽어야 안다. 이미 있는 알림 종류는 이름만 바뀐다. */
+    private fun followLanguage() {
+        Language.current = Language.of(platform.language)
+        notifications.createNotificationChannel(NotificationChannel(STATUS, tr("연결 표시"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        notifications.createNotificationChannel(NotificationChannel(MESSAGE, tr("새 메시지"), NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    /** 앱을 열거나 언어를 바꿨을 때와 [CHECK_MS]마다 불린다. */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val before = Language.current
+        followLanguage()
+        // 바뀌지 않았는데 다시 띄우면 밀어서 지운 연결 표시가 되살아난다.
+        if (Language.current != before) say(text)
         // 폰이 잠들면 앱 안의 시계도 멈춰 끊긴 것을 모를 수 있으므로 알람으로 깨어나 확인한다.
         getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
             AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + CHECK_MS, alarm(this),
@@ -114,11 +126,11 @@ class AlertService : Service() {
                 link = watching.link
                 known = watching.known
                 wait = FIRST_WAIT
-                val reopen = tr("앱을 한 번 열면 새 메시지를 알려 드려요")
-                say(if (known) tr("새 메시지를 기다리고 있어요") else reopen)
+                val reopen = { tr("앱을 한 번 열면 새 메시지를 알려 드려요") }
+                say(if (known) ({ tr("새 메시지를 기다리고 있어요") }) else reopen)
                 // 연결 표시를 숨겼으면 알림이 멈춘 것을 달리 알 수 없다.
                 val hidden = notifications.getNotificationChannel(STATUS).importance == NotificationManager.IMPORTANCE_NONE
-                if (!known && hidden) notifications.notify(MESSAGE_ID, build(MESSAGE, reopen).setAutoCancel(true).build())
+                if (!known && hidden) notifications.notify(MESSAGE_ID, build(MESSAGE, reopen()).setAutoCancel(true).build())
                 closed.await()
             } catch (_: AccessRefused) {
                 // 가입하지 않았거나 서버가 내보냈다. 자세한 것은 앱을 열면 보여 준다.
@@ -131,7 +143,7 @@ class AlertService : Service() {
                 link?.close()
                 link = null
             }
-            say(tr("서버에 다시 연결하는 중"))
+            say { tr("서버에 다시 연결하는 중") }
             withTimeoutOrNull(wait) { wake.receive() }
             wait = (wait * 2).coerceAtMost(LONGEST_WAIT)
         }
@@ -153,9 +165,12 @@ class AlertService : Service() {
         }
     }
 
-    private fun say(text: String) = notifications.notify(STATUS_ID, status(text))
+    private fun say(text: () -> String) {
+        this.text = text
+        notifications.notify(STATUS_ID, status())
+    }
 
-    private fun status(text: String) = build(STATUS, text).setOngoing(true).build()
+    private fun status() = build(STATUS, text()).setOngoing(true).build()
 
     private fun build(channel: String, text: String): Notification.Builder = Notification.Builder(this, channel)
         .setGroup(channel) // Android가 둘을 묶으면 지운 뒤에도 빈 묶음이 남는다.

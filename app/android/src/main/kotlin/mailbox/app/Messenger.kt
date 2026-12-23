@@ -52,6 +52,8 @@ class Messenger(
     fun setLanguage(language: Language) {
         platform.language = language.tag
         Language.current = language
+        // 알림은 다른 프로세스에서 띄우므로 바뀐 것을 알려야 한다.
+        platform.updateAlert()
     }
 
     private object Quiet : LinkListener {

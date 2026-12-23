@@ -340,8 +340,11 @@ class ScreenTest {
         joinAndOpen()
         meetFriend()
         compose.onNodeWithContentDescription("설정").performClick()
+        val updates = alertUpdates.size
         tap("English")
         see("Auto-lock")
+        // 알림은 다른 프로세스에서 띄우므로 언어를 바꾼 것을 알린다.
+        assertEquals(updates + 1, alertUpdates.size)
         picture("20-settings-en")
         compose.onNodeWithContentDescription("Back").performClick()
         see("Not verified")
