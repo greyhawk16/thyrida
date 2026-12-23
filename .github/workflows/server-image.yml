@@ -23,7 +23,8 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           version=$(cat infra/VERSION)
-          image=ghcr.io/$GITHUB_REPOSITORY:$version
+          # 이미 만든 서버가 이 이름에서 받으므로 저장소 이름이 바뀌어도 그대로 둔다.
+          image=ghcr.io/greyhawk16/mailbox-messenger:$version
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "$version 버전이 이미 있다"; exit; fi
           # 러너의 Docker로 올리면 러너에 미리 있던 남의 이미지 층을 끌어다 써서 ghcr.io가 거절한다.
