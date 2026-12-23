@@ -19,6 +19,8 @@ nav a{display:inline-block;padding:10px 0;text-decoration:none}
 nav a:hover{text-decoration:underline}
 .hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:48px;align-items:center;padding-top:clamp(28px,4vw,56px)}
 .hero p{margin-top:20px;font-size:19px;max-width:28em}
+.hero .poem{font-size:clamp(18px,2vw,22px);line-height:1.75}
+.poem b{color:#f3c969;font-size:1.3em}
 .hero .stop{background:#fff;color:var(--ink);border-radius:12px;padding:16px 20px;font-size:17px}
 .stop b{color:var(--red)}
 .phones{display:flex;justify-content:center;align-items:flex-start;height:clamp(380px,42vw,520px)}
