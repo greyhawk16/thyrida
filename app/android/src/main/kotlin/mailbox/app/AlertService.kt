@@ -153,6 +153,7 @@ class AlertService : Service() {
     private fun status(text: String) = build(STATUS, text).setOngoing(true).build()
 
     private fun build(channel: String, text: String): Notification.Builder = Notification.Builder(this, channel)
+        .setGroup(channel) // Android가 둘을 묶으면 지운 뒤에도 빈 묶음이 남는다.
         .setSmallIcon(R.drawable.ic_alert)
         .setContentTitle(text)
         .setShowWhen(channel == MESSAGE)
