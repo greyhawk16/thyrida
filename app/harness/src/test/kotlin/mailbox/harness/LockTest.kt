@@ -2,10 +2,14 @@ package mailbox.harness
 
 import kotlinx.coroutines.runBlocking
 import mailbox.core.AccessRefused
+import mailbox.core.DeviceKeys
 import mailbox.core.Link
 import mailbox.core.LinkLost
 import mailbox.core.Lock
 import mailbox.core.Secret
+import mailbox.protocol.ByteReader
+import mailbox.protocol.ByteWriter
+import mailbox.protocol.Request
 import mailbox.protocol.ServerInvite
 import mailbox.core.UnlockResult
 import mailbox.harness.LoopbackLink.Fault
@@ -17,8 +21,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.signal.libsignal.protocol.kdf.HKDF
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.text.Normalizer
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
+import kotlin.text.Charsets.ISO_8859_1
 
 class LockTest {
     private val world = World(tempDir())
@@ -62,6 +71,58 @@ class LockTest {
         secret.wipe()
         secret.use { assertFalse(key.contentEquals(it)) }
     }
+
+    @Test
+    @DisplayName("열쇠 저장소에는 비밀번호에서 나온 값도 서버에 내는 증명도 그대로 주지 않는다")
+    fun keyStoreSeesNoSecrets() = runBlocking {
+        val seen = mutableListOf<ByteArray>()
+        val real = SoftKeys(world.dir.resolve("q.keys"))
+        val keys = object : DeviceKeys by real {
+            override fun sign(data: ByteArray) = real.sign(data).also { seen += data.copyOf() }
+            override fun hmac(data: ByteArray) = real.hmac(data).also { seen += data.copyOf(); seen += it.copyOf() }
+            override fun wrap(plain: ByteArray) = real.wrap(plain).also { seen += plain.copyOf() }
+        }
+        val sent = mutableListOf<Request>()
+        val lock = testLock(world.dir, "q", keys) {
+            val link = dial()
+            object : Link by link {
+                override suspend fun request(req: Request) = link.request(req).also { sent += req }
+            }
+        }
+        lock.join()
+        assertTrue(lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+        val stretched = stretched(Files.readAllBytes(world.dir.resolve("q.lock")).let(real::unwrap).let(::saltOf))
+        val verifier = sent.filterIsInstance<Request.Unlock>().single().verifier
+        assertTrue(seen.size >= 8)
+        for (secret in listOf(stretched, verifier, hkdf(real.hmac(stretched), "verifier"))) {
+            assertFalse(seen.any { String(secret, ISO_8859_1) in String(it, ISO_8859_1) })
+        }
+        // 저장소가 돌려준 값만으로는 증명을 만들 수 없다.
+        assertFalse(seen.any { it.size == 32 && hkdf(it, "verifier").contentEquals(verifier) })
+    }
+
+    @Test
+    @DisplayName("예전 방법으로 만든 잠금 파일도 열린다")
+    fun opensOldLockFile() = runBlocking {
+        val keys = SoftKeys(world.dir.resolve("p.keys")).apply { create() }
+        val salt = ByteArray(16) { it.toByte() }
+        val b = keys.hmac(stretched(salt))
+        val (member, share) = world.core.members.join(world.core.invite(), keys.publicKey, hkdf(b, "verifier"), world.now)!!
+        val wrapped = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(hkdf(b + share, "final"), "AES"))
+            updateAAD(member.bytes)
+            iv + doFinal(ByteArray(32) { 7 })
+        }
+        val file = ByteWriter().u8(1).u8(Lock.State.READY.ordinal)
+        for (part in listOf("test".toByteArray(), salt, ByteArray(0), member.bytes, wrapped)) file.blob(part)
+        Files.write(world.dir.resolve("p.lock"), keys.wrap(file.done()))
+        assertTrue(unlock() is UnlockResult.Unlocked)
+        assertTrue(unlock("틀린 비밀번호") is UnlockResult.Wrong)
+    }
+
+    private fun stretched(salt: ByteArray) = MessageDigest.getInstance("SHA-256").digest(salt + PASSWORD.toByteArray())
+    private fun hkdf(key: ByteArray, purpose: String) = HKDF.deriveSecrets(key, "mailbox-$purpose-v1".toByteArray(), 32)
+    private fun saltOf(saved: ByteArray) = ByteReader(saved).run { u8(); u8(); blob(); blob() }
 
     @Test
     @DisplayName("자모가 풀린 한글도 같은 비밀번호다")

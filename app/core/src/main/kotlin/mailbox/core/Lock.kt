@@ -86,7 +86,8 @@ sealed interface UnlockResult {
  *
  * ```
  * A = Argon2id(비밀번호, 폰의 솔트)
- * B = HMAC(A)                       보안 칩 안에서 계산
+ * M = HMAC(HKDF(A))                 보안 칩 안에서 계산
+ * B = HKDF(A + M)
  * 확인용 값 = HKDF(B)               서버에는 그 해시만 남는다
  * 마스터 키 = 해제(HKDF(B + 서버 조각))
  * ```
@@ -101,14 +102,16 @@ class Lock(
 ) {
     enum class State { NEW, JOINING, READY }
 
-    private class Saved(val state: State, val url: String, val salt: ByteArray, val invite: ByteArray, val member: ByteArray, val wrapped: ByteArray) {
-        fun encode() = ByteWriter().u8(1).u8(state.ordinal).blob(url.toByteArray()).blob(salt).blob(invite).blob(member).blob(wrapped).done()
+    /** [version]은 비밀번호에서 열쇠를 만드는 방법이다. [stretch]를 본다. */
+    private class Saved(val version: Int, val state: State, val url: String, val salt: ByteArray, val invite: ByteArray, val member: ByteArray, val wrapped: ByteArray) {
+        fun encode() = ByteWriter().u8(version).u8(state.ordinal).blob(url.toByteArray()).blob(salt).blob(invite).blob(member).blob(wrapped).done()
 
         companion object {
             fun decode(data: ByteArray): Saved {
                 val r = ByteReader(data)
-                if (r.u8() != 1) throw MalformedException("unknown lock version")
-                return Saved(State.entries[r.u8()], String(r.blob()), r.blob(), r.blob(), r.blob(), r.blob())
+                val version = r.u8()
+                if (version !in 1..VERSION) throw MalformedException("unknown lock version")
+                return Saved(version, State.entries[r.u8()], String(r.blob()), r.blob(), r.blob(), r.blob(), r.blob())
             }
         }
     }
@@ -131,7 +134,7 @@ class Lock(
         keys.destroy()
         deleteDatabase()
         keys.create()
-        save(Saved(State.JOINING, invite.url, randomBytes(16), invite.secret, ByteArray(0), ByteArray(0)))
+        save(Saved(VERSION, State.JOINING, invite.url, randomBytes(16), invite.secret, ByteArray(0), ByteArray(0)))
         resumeJoin(password)
     }
 
@@ -140,7 +143,7 @@ class Lock(
         require(Passwords.check(String(password)) == null) { "weak password" }
         val s = load()!!
         check(s.state == State.JOINING)
-        val b = stretch(password, s.salt)
+        val b = stretch(password, s)
         val verifier = derive(b, "verifier")
         try {
             val res = using(s.url) { link ->
@@ -152,7 +155,7 @@ class Lock(
                 throw AccessRefused()
             }
             val wrapped = withLastKey(b, res.share) { Seal.seal(it, res.member.bytes, randomBytes(32)) }
-            save(Saved(State.READY, s.url, s.salt, ByteArray(0), res.member.bytes, wrapped))
+            save(Saved(s.version, State.READY, s.url, s.salt, ByteArray(0), res.member.bytes, wrapped))
         } finally {
             b.fill(0)
             verifier.fill(0)
@@ -164,7 +167,7 @@ class Lock(
         val s = load()!!
         check(s.state == State.READY)
         val member = Id(s.member)
-        val b = stretch(password, s.salt)
+        val b = stretch(password, s)
         val verifier = derive(b, "verifier")
         // 응답이 끊기면 같은 번호로 다시 묻는다. 서버는 한 번만 센다.
         val attempt = randomId(Limits.ATTEMPT_ID)
@@ -254,14 +257,30 @@ class Lock(
         }
     }
 
-    private fun stretch(password: CharArray, salt: ByteArray): ByteArray {
+    /**
+     * 비밀번호와 이 폰의 키를 모두 알아야 나오는 값.
+     *
+     * HMAC은 폰의 키 저장소 프로세스를 거치고, 넣은 값과 나온 값이 그 메모리에 남을 수 있다. 앱은 그것을 지우지 못한다.
+     * 그래서 Argon2id의 결과 a는 해시만 보내고, 돌아온 값에 a를 다시 섞는다. 거기 남은 것만으로는 이 값을 만들 수 없다.
+     * 버전 1은 그대로 주고받았다.
+     */
+    private fun stretch(password: CharArray, s: Saved): ByteArray {
         val bytes = Passwords.normalize(String(password)).toByteArray()
-        val a = hash.argon2id(bytes, salt)
+        val a = hash.argon2id(bytes, s.salt)
         bytes.fill(0)
-        return keys.hmac(a).also { a.fill(0) }
+        try {
+            if (s.version == 1) return keys.hmac(a)
+            val mac = keys.hmac(derive(a, "keystore"))
+            val both = a + mac
+            mac.fill(0)
+            return derive(both, "device").also { both.fill(0) }
+        } finally {
+            a.fill(0)
+        }
     }
 
     companion object {
         private const val RETRIES = 3
+        private const val VERSION = 2
     }
 }

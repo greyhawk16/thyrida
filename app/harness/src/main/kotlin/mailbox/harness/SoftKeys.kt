@@ -75,8 +75,8 @@ object NoListener : LinkListener {
 }
 
 /** 시험을 빨리 돌리려고 Argon2id 대신 SHA-256을 쓴 잠금. */
-fun testLock(dir: Path, name: String, dial: suspend (String) -> Link) = Lock(
-    keys = SoftKeys(dir.resolve("$name.keys")),
+fun testLock(dir: Path, name: String, keys: DeviceKeys = SoftKeys(dir.resolve("$name.keys")), dial: suspend (String) -> Link) = Lock(
+    keys = keys,
     file = AtomicStateFile(dir.resolve("$name.lock").toFile()),
     hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) },
     deleteDatabase = { listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("$name.db$it")) } },

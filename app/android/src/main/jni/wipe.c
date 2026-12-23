@@ -32,6 +32,11 @@
 #define FLUSH_CHUNK (8L << 20)
 // 처음에 비어 있던 것보다 이만큼 더 받는다. 그동안 커널이 캐시를 비워 새로 내놓는 페이지가 섞이기 때문이다.
 #define FLUSH_EXTRA_KB (64L << 10)
+// 커널이 앱에 내주지 않고 비워 두는 양보다 커야 한다.
+#define SWAP_KB (128L << 10)
+#define SWAPS 2
+#define FLUSH_STUCK 3
+#define MAX_CHUNKS 4096
 
 static long call6(long n, long a, long b, long c, long d, long e, long f) {
 #if defined(__aarch64__)
@@ -73,6 +78,11 @@ static char maps[4 << 20];
 static uint64_t pages[4096];
 static volatile int parked;
 static volatile int started;
+static int cpus;
+static long chunks[MAX_CHUNKS];
+static int chunk_count;
+static long tables;
+static size_t tables_size;
 
 static void park(int signal) {
     (void)signal;
@@ -189,19 +199,80 @@ static long now_ms(void) {
     return t.tv_sec * 1000L + t.tv_nsec / 1000000;
 }
 
-// 비어 있는 메모리를 모두 받는다. 조금 남겨 두면 GC가 막 돌려준 페이지가 거기에 남을 수 있다.
-// 받은 것은 끝날 때 0인 채로 돌아간다. 시간 안에 못 받은 것은 남는다.
+static long map_new(size_t size, int protection, int flags) {
+    const long at = call6(SYS_mmap, 0, (long)size, protection, MAP_PRIVATE | MAP_ANONYMOUS | flags, -1, 0);
+    return at < 0 && at > -4096 ? 0 : at;
+}
+
 // CPU마다 막 돌아온 페이지를 따로 쥐고 있으므로 CPU를 옮겨 가며 받는다.
-static void flush_free(int cpus) {
+static void next_cpu(void) {
+    static int cpu;
+    const uint64_t mask = 1ULL << cpu;
+    call(SYS_sched_setaffinity, 0, sizeof(mask), (long)&mask, 0);
+    cpu = (cpu + 1) % cpus;
+}
+
+// 보통 페이지로 받는다. 받은 덩어리는 chunks에 쌓는다.
+// 받아도 빈 메모리가 줄지 않으면 바닥이다. 더 받으면 커널이 다른 앱의 것을 비우거나 이 프로세스를 먼저 끝낸다.
+static void take_pages(long kb, long end) {
+    int stuck = 0;
+    for (long before = free_kb(); kb > 0 && chunk_count < MAX_CHUNKS && stuck < FLUSH_STUCK && now_ms() < end; kb -= FLUSH_CHUNK >> 10) {
+        next_cpu();
+        const long at = map_new(FLUSH_CHUNK, PROT_READ | PROT_WRITE, MAP_POPULATE);
+        if (at == 0) return;
+        chunks[chunk_count++] = at;
+        const long after = free_kb();
+        stuck = before - after < FLUSH_CHUNK >> 11 ? stuck + 1 : 0;
+        before = after;
+    }
+}
+
+static void drop_pages(long kb) {
+    for (; kb > 0 && chunk_count > 0; kb -= FLUSH_CHUNK >> 10) call(SYS_munmap, chunks[--chunk_count], FLUSH_CHUNK, 0, 0);
+}
+
+// 페이지 표로 받는다. 아무것도 쓰지 않은 구역을 읽으면 커널은 0인 페이지 하나를 함께 쓰고 표만 새로 만든다.
+// 표 하나가 맡는 넓이마다 한 번씩 읽는다.
+static void take_tables(size_t page, long end) {
+    const size_t span = page * (page / 8);
+    const size_t count = (SWAP_KB << 10) / page;
+    tables_size = span * count;
+    tables = map_new(tables_size, PROT_READ, MAP_NORESERVE);
+    if (tables == 0) return;
+    call(SYS_madvise, tables, (long)tables_size, MADV_NOHUGEPAGE, 0);
+    for (size_t i = 0; i < count; i++) {
+        if (i % 512 == 0) {
+            if (now_ms() >= end) return;
+            next_cpu();
+        }
+        (void)*(volatile const char *)(tables + i * span);
+    }
+}
+
+// 표는 조금 늦게 돌아온다.
+static void drop_tables(void) {
+    if (tables == 0) return;
+    const long before = free_kb();
+    call(SYS_munmap, tables, (long)tables_size, 0, 0);
+    tables = 0;
+    const struct timespec tick = {0, 1000000};
+    for (int i = 0; i < 30 && free_kb() < before + SWAP_KB / 2; i++) call(SYS_nanosleep, (long)&tick, 0, 0, 0);
+}
+
+// 비어 있는 메모리를 받는다. 받은 것은 끝날 때 0인 채로 돌아간다. 시간 안에 못 받은 것은 남는다.
+//
+// 커널은 늘 얼마쯤을 비워 두고 앱에는 내주지 않는다. 막 돌아온 페이지부터 다시 내주므로, 받고 돌려주기를
+// 되풀이해도 오래전에 버려진 같은 페이지가 끝까지 남는다. 그래서 두 가지로 받는다. 커널은 보통 페이지와 페이지 표를
+// 다른 목록에서 꺼낸다. 한쪽을 돌려주고 다른 쪽을 그만큼 받으면, 남아 있던 페이지가 나오고 0인 페이지가 그 자리를 채운다.
+static void flush_free(size_t page) {
     const long end = now_ms() + FLUSH_SECONDS * 1000L;
-    int cpu = 0;
-    for (long left = free_kb() + FLUSH_EXTRA_KB; left > 0 && now_ms() < end; left -= FLUSH_CHUNK >> 10) {
-        const uint64_t mask = 1ULL << cpu;
-        call(SYS_sched_setaffinity, 0, sizeof(mask), (long)&mask, 0);
-        cpu = (cpu + 1) % cpus;
-        const long at = call6(SYS_mmap, 0, FLUSH_CHUNK, PROT_READ | PROT_WRITE,
-                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
-        if (at < 0 && at > -4096) return;
+    take_tables(page, end);
+    take_pages(free_kb() + FLUSH_EXTRA_KB, end);
+    for (int i = 0; i < SWAPS && now_ms() < end; i++) {
+        drop_tables();
+        take_pages(SWAP_KB, end);
+        drop_pages(SWAP_KB);
+        take_tables(page, end);
     }
 }
 
@@ -242,7 +313,7 @@ static void *wipe(void *unused) {
     const size_t page = (size_t)sysconf(_SC_PAGESIZE);
     const pid_t pid = getpid();
     const long configured = sysconf(_SC_NPROCESSORS_CONF);
-    const int cpus = configured < 1 ? 1 : configured > 64 ? 64 : (int)configured;
+    cpus = configured < 1 ? 1 : configured > 64 ? 64 : (int)configured;
 
     on_signal(SIGALRM, SIG_DFL);
     alarm(LIMIT_SECONDS);
@@ -262,7 +333,7 @@ static void *wipe(void *unused) {
     wipe_maps(pagemap, page, 0, &here);
     wipe_maps(pagemap, page, 1, &here);
 
-    flush_free(cpus);
+    flush_free(page);
 #ifdef WIPE_HOLD
     for (;;) call(SYS_ppoll, 0, 0, 0, 0);
 #endif

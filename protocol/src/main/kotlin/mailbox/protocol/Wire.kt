@@ -1,5 +1,6 @@
 package mailbox.protocol
 
+import java.security.MessageDigest
 import kotlin.time.Duration.Companion.minutes
 
 /** 앱과 서버가 함께 지키는 크기와 상한. */
@@ -140,8 +141,9 @@ fun authPayload(challenge: ByteArray, member: Id): ByteArray =
 fun watchPayload(challenge: ByteArray, member: Id): ByteArray =
     "mailbox-watch-v1".toByteArray() + member.bytes + challenge
 
+/** 서명은 폰의 키 저장소 프로세스가 한다. 거기 원문이 남을 수 있어 [verifier]를 그대로 넣지 않는다. */
 fun joinPayload(challenge: ByteArray, deviceKey: ByteArray, verifier: ByteArray): ByteArray =
-    "mailbox-join-v1".toByteArray() + challenge + verifier + deviceKey
+    "mailbox-join-v2".toByteArray() + challenge + MessageDigest.getInstance("SHA-256").digest(verifier) + deviceKey
 
 /** 요청, 응답, 알림을 WebSocket 바이너리 프레임으로 바꾼다. 번호 0은 알림이다. */
 object Wire {
