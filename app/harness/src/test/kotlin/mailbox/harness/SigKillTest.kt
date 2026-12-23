@@ -3,10 +3,12 @@ package mailbox.harness
 import kotlinx.coroutines.runBlocking
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
+import mailbox.protocol.ServerAddress
 import mailbox.protocol.ServerInvite
 import mailbox.core.UnlockResult
 import mailbox.protocol.unhex
 import mailbox.server.Core
+import mailbox.server.Tls
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -47,7 +49,7 @@ class SigKillTest {
         val names = listOf("a", "b")
         Core(server).use { core -> runBlocking {
             for (n in names) {
-                val invite = ServerInvite("ws://127.0.0.1:$port/v1", core.invite())
+                val invite = ServerInvite(ServerAddress("wss://127.0.0.1:$port/v1", Tls.open(server).fingerprint).toString(), core.invite())
                 testLock(dir, n) { LoopbackLink(core, NoListener) }.join(invite, PASSWORD.toCharArray())
             }
         } }

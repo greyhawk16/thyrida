@@ -6,6 +6,6 @@ dependencies {
     api(libs.coroutines)
     api(libs.libsignal)
     implementation(libs.ktor.client.core)
-    implementation(libs.ktor.client.cio)
+    implementation(libs.ktor.client.okhttp)
     implementation(libs.ktor.client.websockets)
 }

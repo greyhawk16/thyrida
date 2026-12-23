@@ -1,9 +1,11 @@
 package mailbox.server
 
 import io.ktor.server.application.install
-import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.engine.sslConnector
+import io.ktor.server.netty.Netty
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
@@ -22,6 +24,7 @@ import kotlinx.coroutines.withContext
 import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
 import mailbox.protocol.Request
+import mailbox.protocol.ServerAddress
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.WATCH_PING
 import mailbox.protocol.Wire
@@ -43,8 +46,21 @@ private class Throttle(private val perSecond: Double, private val burst: Double)
     }
 }
 
-/** TLS는 3단계 배포에서 붙인다. 그 전에는 이 컴퓨터 안에서만 접속할 수 있다. */
-fun startServer(core: Core, port: Int): EmbeddedServer<*, *> = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+/** [tls]가 없으면 이 컴퓨터 안에서만 접속할 수 있다. 시험에서만 쓴다. */
+fun startServer(core: Core, port: Int, tls: Tls? = null): EmbeddedServer<*, *> = embeddedServer(Netty, configure = {
+    if (tls == null) {
+        connector {
+            host = "127.0.0.1"
+            this.port = port
+        }
+    } else {
+        sslConnector(tls.store, Tls.ALIAS, { Tls.PASSWORD }, { Tls.PASSWORD }) {
+            host = "0.0.0.0"
+            this.port = port
+            enabledProtocols = listOf("TLSv1.3")
+        }
+    }
+}) {
     install(WebSockets) {
         pingPeriod = 20.seconds
         timeout = 20.seconds
@@ -93,14 +109,14 @@ fun startServer(core: Core, port: Int): EmbeddedServer<*, *> = embeddedServer(CI
 
 private const val USAGE = """사용법:
   server run <데이터 폴더> <포트>
-  server invite <데이터 폴더> <앱이 접속할 주소>    24시간 동안 한 번 쓸 수 있는 초대를 만든다"""
+  server invite <데이터 폴더> <IP[:포트]>    24시간 동안 한 번 쓸 수 있는 초대를 만든다"""
 
 fun main(args: Array<String>) {
     val (command, dir, target) = if (args.size == 3) args else usage()
     when (command) {
-        "run" -> startServer(Core(Path(dir)), target.toIntOrNull() ?: usage()).start(wait = true)
+        "run" -> startServer(Core(Path(dir)), target.toIntOrNull() ?: usage(), Tls.open(Path(dir))).start(wait = true)
         "invite" -> {
-            val code = ServerInvite(target, createInvite(Path(dir), System.currentTimeMillis())).encode()
+            val code = ServerInvite(ServerAddress("wss://$target/v1", Tls.open(Path(dir)).fingerprint).toString(), createInvite(Path(dir), System.currentTimeMillis())).encode()
             // 언어 설정이 없는 터미널에서도 QR이 깨지지 않게 한다.
             PrintStream(System.out, true, Charsets.UTF_8).println(terminalQr(code) + "\n" + code)
         }

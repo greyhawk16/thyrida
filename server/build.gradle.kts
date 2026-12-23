@@ -9,7 +9,7 @@ dependencies {
     api(project(":protocol"))
     implementation(libs.coroutines)
     api(libs.ktor.server.core)
-    implementation(libs.ktor.server.cio)
+    implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.websockets)
     implementation(libs.sqlite)
     implementation(libs.zxing)

@@ -1,7 +1,7 @@
 package mailbox.core
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocketSession
@@ -17,13 +17,23 @@ import mailbox.protocol.Limits
 import mailbox.protocol.Push
 import mailbox.protocol.Request
 import mailbox.protocol.Response
+import mailbox.protocol.ServerAddress
 import mailbox.protocol.Wire
+import okhttp3.ConnectionSpec
+import okhttp3.OkHttpClient
+import okhttp3.TlsVersion
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 
-/** WebSocket 연결. 인증서 지문 확인은 서버에 TLS를 붙일 때 함께 넣는다. */
+/** WebSocket 연결. 서버의 인증서는 초대로 받은 지문과 같은지만 본다. */
 class KtorLink private constructor(
     private val client: HttpClient,
     private val session: DefaultClientWebSocketSession,
@@ -102,16 +112,37 @@ class KtorLink private constructor(
     companion object {
         private val TIMEOUT = 20.seconds
 
+        /** 스스로 만든 인증서라 발급자와 이름은 뜻이 없다. 지문이 다르면 끊는다. */
+        private fun OkHttpClient.Builder.pin(address: ServerAddress) {
+            val expected = address.fingerprint ?: return
+            val trust = object : X509TrustManager {
+                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                    val got = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
+                    if (!MessageDigest.isEqual(got, expected)) throw CertificateException("fingerprint mismatch")
+                }
+                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = throw CertificateException()
+                override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+            }
+            val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+            sslSocketFactory(tls.socketFactory, trust)
+            hostnameVerifier { _, _ -> true }
+            connectionSpecs(listOf(ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS).tlsVersions(TlsVersion.TLS_1_3).build()))
+        }
+
         /** @throws LinkLost 접속하지 못하면 */
         suspend fun dial(url: String, listener: LinkListener, ping: Duration = 20.seconds): Link {
-            val client = HttpClient(CIO) {
-                install(WebSockets) {
-                    pingIntervalMillis = ping.inWholeMilliseconds
-                    maxFrameSize = Limits.FRAME_MAX.toLong()
+            val address = ServerAddress.parse(url)
+            val client = HttpClient(OkHttp) {
+                engine {
+                    config {
+                        pin(address)
+                        pingInterval(ping.toJavaDuration())
+                    }
                 }
+                install(WebSockets)
             }
             try {
-                val link = withTimeout(TIMEOUT) { KtorLink(client, client.webSocketSession(url), listener) }
+                val link = withTimeout(TIMEOUT) { KtorLink(client, client.webSocketSession(address.url), listener) }
                 link.start()
                 val hello = withTimeout(TIMEOUT) { link.hello.await() }
                 if (hello.minClientVersion > Limits.PROTOCOL_VERSION) throw LinkLost()
