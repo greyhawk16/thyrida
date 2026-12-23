@@ -97,6 +97,23 @@ sudo dnf upgrade --releasever=latest -y && sudo reboot
 
 일이 끝나면 내 컴퓨터에서 `aws logout --profile mailbox`을 한다.
 
+## AWS에 남는 기록
+
+대화 내용과 접속한 폰의 IP는 남지 않는다. 아래 기록은 AWS가 기본으로 남기며 끌 수 없다. 보려면 루트나 관리자로 로그인한다. `mailbox-deploy`에는 볼 권한이 없다.
+
+| 콘솔에서 볼 곳 | 남는 것 | 기간 |
+| --- | --- | --- |
+| CloudTrail → 이벤트 기록 | AWS를 조작한 사람, 시각, IP. 서버 만들기와 Session Manager 접속도 들어간다 | 90일 |
+| CloudWatch → 지표 → EC2 | 서버의 CPU 사용량과 주고받은 데이터의 양 | 5분 단위 63일, 1시간 단위 15개월 |
+
+**데이터 양의 그래프로 대화한 시간대를 짐작할 수 있다.** 쓰는 사람이 적을수록 잘 드러난다. 누구와 무엇을 이야기했는지는 알 수 없다.
+
+아래는 꺼져 있어야 한다.
+
+- **VPC 플로우 로그:** 접속한 IP를 남긴다
+- **Session Manager의 CloudWatch, S3 로깅:** 켜면 `msgctl invite`가 보여 준 초대까지 남는다
+- **CloudTrail 추적(Trails):** 조작 기록을 90일 넘게 남긴다
+
 ## 서버 없애기
 
 모든 가입자의 대화가 사라지고 되돌릴 수 없다. 실수로 지우지 않도록 고정 IP와 디스크를 잠가 두었으므로 먼저 푼다.
