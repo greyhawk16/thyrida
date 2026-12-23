@@ -142,18 +142,21 @@ class Lock(
         check(s.state == State.JOINING)
         val b = stretch(password, s.salt)
         val verifier = derive(b, "verifier")
-        val res = using(s.url) { link ->
-            val signature = keys.sign(joinPayload(link.challenge, keys.publicKey, verifier))
-            link.request(Request.Join(s.invite, keys.publicKey, verifier, signature))
+        try {
+            val res = using(s.url) { link ->
+                val signature = keys.sign(joinPayload(link.challenge, keys.publicKey, verifier))
+                link.request(Request.Join(s.invite, keys.publicKey, verifier, signature))
+            }
+            if (res !is Response.Joined) {
+                wipe()
+                throw AccessRefused()
+            }
+            val wrapped = withLastKey(b, res.share) { Seal.seal(it, res.member.bytes, randomBytes(32)) }
+            save(Saved(State.READY, s.url, s.salt, ByteArray(0), res.member.bytes, wrapped))
+        } finally {
+            b.fill(0)
+            verifier.fill(0)
         }
-        if (res !is Response.Joined) {
-            wipe()
-            throw AccessRefused()
-        }
-        val wrapped = lastKey(b, res.share).use { Seal.seal(it, res.member.bytes, randomBytes(32)) }
-        b.fill(0)
-        verifier.fill(0)
-        save(Saved(State.READY, s.url, s.salt, ByteArray(0), res.member.bytes, wrapped))
     }
 
     /** @throws LinkLost 서버에 닿지 못하면. 틀린 것으로 세지 않았다고 장담할 수는 없다. */
@@ -182,12 +185,16 @@ class Lock(
         }
     }
 
-    /** 비밀번호와 폰에서 나온 [b]와 서버의 [share]를 합친 열쇠. [share]는 지운다. [b]는 다시 물을 때도 쓰므로 부른 쪽이 지운다. */
-    private fun lastKey(b: ByteArray, share: ByteArray): Secret {
+    /** 비밀번호와 폰에서 나온 [b]와 서버의 [share]를 합친 열쇠를 [body]에만 준다. 열쇠와 [share]는 지운다. [b]는 다시 물을 때도 쓰므로 부른 쪽이 지운다. */
+    private fun <T> withLastKey(b: ByteArray, share: ByteArray, body: (ByteArray) -> T): T {
         val both = b + share
-        return Secret(derive(both, "final")).also {
-            both.fill(0)
-            share.fill(0)
+        val key = derive(both, "final")
+        both.fill(0)
+        share.fill(0)
+        try {
+            return body(key)
+        } finally {
+            key.fill(0)
         }
     }
 
@@ -196,7 +203,7 @@ class Lock(
         when (val res = link.request(Request.Unlock(attempt, verifier))) {
             is Response.Unlocked -> {
                 // 서버가 다른 조각을 주면 열리지 않는다.
-                val master = lastKey(b, res.share).use { Seal.open(it, member.bytes, s.wrapped) } ?: throw AccessRefused()
+                val master = withLastKey(b, res.share) { Seal.open(it, member.bytes, s.wrapped) } ?: throw AccessRefused()
                 UnlockResult.Unlocked(Access(s.url, member, keys, Secret(verifier.copyOf()), master)).also { master.fill(0) }
             }
             is Response.WrongPassword -> UnlockResult.Wrong(res.remaining, res.waitSeconds)

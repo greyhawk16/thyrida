@@ -57,6 +57,9 @@ class AlertService : Service() {
     private var known = false
     private var closed = CompletableDeferred<Unit>()
 
+    /** 앱을 한 번 열어 달라고 알렸다. [CHECK_MS]마다 다시 연결하므로, 열 때까지 한 번만 알린다. */
+    private var asked = false
+
     /** 마지막으로 띄운 새 메시지의 표시. 다시 연결할 때 서버가 같은 것을 또 알려도 띄우지 않는다. */
     @Volatile
     private var shown: Id? = null
@@ -130,7 +133,8 @@ class AlertService : Service() {
                 say(if (known) ({ tr("새 메시지를 기다리고 있어요") }) else reopen)
                 // 연결 표시를 숨겼으면 알림이 멈춘 것을 달리 알 수 없다.
                 val hidden = notifications.getNotificationChannel(STATUS).importance == NotificationManager.IMPORTANCE_NONE
-                if (!known && hidden) notifications.notify(MESSAGE_ID, build(MESSAGE, reopen()).setAutoCancel(true).build())
+                if (!known && hidden && !asked) notifications.notify(MESSAGE_ID, build(MESSAGE, reopen()).setAutoCancel(true).build())
+                asked = !known && (asked || hidden)
                 closed.await()
             } catch (_: AccessRefused) {
                 // 가입하지 않았거나 서버가 내보냈다. 자세한 것은 앱을 열면 보여 준다.
