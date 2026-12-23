@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
@@ -346,7 +347,8 @@ class ScreenTest {
         field("비밀번호").performScrollTo().performClick()
         keys("ㄱ", "ㅏ")
         compose.waitForIdle()
-        see("가격")
+        // 단어 후보로 비밀번호가 드러나지 않는다.
+        compose.onAllNodesWithText("가격").assertCountEquals(0)
         picture("20-password-keyboard")
         // 치던 글을 자동 완성에 알리지 않고, 접근성 정보에는 가려서 낸다.
         val first = compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onFirst().fetchSemanticsNode().config

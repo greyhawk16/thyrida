@@ -141,20 +141,17 @@ fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage(tr("열 수 없
 @Composable
 private fun PasswordField(state: TextFieldState, label: String, enabled: Boolean, onDone: () -> Unit) {
     var visible by remember { mutableStateOf(false) }
-    Column {
-        PrivateTyping(state, secret = true, onDone = onDone) {
-            OutlinedSecureTextField(
-                state, it.fillMaxWidth(), enabled = enabled, label = { Text(label) },
-                textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-                trailingIcon = { TextButton({ visible = !visible }) { Text(if (visible) tr("숨기기") else tr("보기")) } },
-                onKeyboardAction = { onDone() },
-            )
-        }
-        if (enabled) WordChips(state)
+    PrivateTyping(state, secret = true, onDone = onDone) {
+        OutlinedSecureTextField(
+            state, it.fillMaxWidth(), enabled = enabled, label = { Text(label) },
+            textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+            trailingIcon = { TextButton({ visible = !visible }) { Text(if (visible) tr("숨기기") else tr("보기")) } },
+            onKeyboardAction = { onDone() },
+        )
     }
 }
 
-/** 입력하던 단어를 이어 줄 후보. */
+/** 입력하던 단어를 이어 줄 후보. 치던 글이 그대로 보이므로 비밀번호에는 쓰지 않는다. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WordChips(state: TextFieldState) {
