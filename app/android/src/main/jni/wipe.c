@@ -319,7 +319,9 @@ static void drop_tables(void) {
 static void flush_free(void) {
     state.end = now_ms() + FLUSH_SECONDS * 1000L;
     take_tables();
+    // CPU가 따로 쥔 페이지는 빈 메모리로 세지 않으므로(수백 MB일 때도 있다) 한 번에 다 받지 못한다. 충분히 줄 때까지 다시 받는다.
     take_pages(free_kb() + FLUSH_EXTRA_KB);
+    for (int i = 0; i < SWAPS && free_kb() > SWAP_KB && now_ms() < state.end; i++) take_pages(free_kb());
     for (int i = 0; i < SWAPS && now_ms() < state.end; i++) {
         drop_tables();
         take_pages(SWAP_KB + FLUSH_EXTRA_KB);
