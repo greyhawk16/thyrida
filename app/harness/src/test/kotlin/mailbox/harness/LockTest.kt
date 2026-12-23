@@ -5,6 +5,7 @@ import mailbox.core.AccessRefused
 import mailbox.core.Link
 import mailbox.core.LinkLost
 import mailbox.core.Lock
+import mailbox.core.Secret
 import mailbox.protocol.ServerInvite
 import mailbox.core.UnlockResult
 import mailbox.harness.LoopbackLink.Fault
@@ -42,6 +43,24 @@ class LockTest {
         world.restartServer()
         val b = testLock(world.dir, "p") { dial() }.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked
         assertArrayEquals(a.access.databaseKey.use { it.copyOf() }, b.access.databaseKey.use { it.copyOf() })
+    }
+
+    @Test
+    @DisplayName("들고 있는 열쇠는 쓸 때만 나타나고 받은 배열과 사본은 지워진다")
+    fun secretStaysMasked() {
+        val key = ByteArray(32) { (it + 1).toByte() }
+        val given = key.copyOf()
+        val secret = Secret(given)
+        assertArrayEquals(ByteArray(32), given)
+        lateinit var copy: ByteArray
+        secret.use {
+            copy = it
+            assertArrayEquals(key, it)
+        }
+        assertArrayEquals(ByteArray(32), copy)
+        secret.use { assertArrayEquals(key, it) }
+        secret.wipe()
+        secret.use { assertFalse(key.contentEquals(it)) }
     }
 
     @Test

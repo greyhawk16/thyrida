@@ -7,10 +7,12 @@ import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
 import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.experimental.xor
 
 internal val random = SecureRandom()
 
@@ -18,20 +20,30 @@ internal fun randomBytes(n: Int) = ByteArray(n).also(random::nextBytes)
 internal fun randomId(n: Int) = Id(randomBytes(n))
 
 /**
- * 잠금이 풀린 동안 들고 있는 열쇠. GC는 객체를 옮기면서 예전 자리에 사본을 남길 수 있으므로 옮기지 않는 직접 버퍼에 둔다.
- * [bytes]는 받은 뒤 지운다.
+ * 잠금이 풀린 동안 들고 있는 32바이트 열쇠. [bytes]는 받은 뒤 지운다.
+ *
+ * 커널이나 GC가 메모리를 옮기면 예전 페이지가 어딘가에 남고, 그 페이지는 잠글 때 찾아 지울 수 없다.
+ * 그래서 열쇠를 그대로 두지 않고, 여러 페이지에 걸친 무작위 값의 해시로 가려 둔다. 그 값 가운데 한 페이지만 지워져도 열쇠를 되돌릴 수 없다.
+ * GC가 옮기지 않는 직접 버퍼에 두고, 열쇠는 [use]하는 동안에만 나타난다.
  */
 class Secret(bytes: ByteArray) {
-    private val held = ByteBuffer.allocateDirect(bytes.size)
+    /** 앞 [PAD]바이트는 무작위 값, 뒤 [SIZE]바이트는 가린 열쇠다. */
+    private val held = ByteBuffer.allocateDirect(PAD + SIZE)
 
     init {
-        for (i in bytes.indices) held.put(i, bytes[i])
+        require(bytes.size == SIZE)
+        val pad = randomBytes(PAD)
+        held.put(pad)
+        pad.fill(0)
+        val mask = mask()
+        for (i in 0 until SIZE) held.put(PAD + i, bytes[i] xor mask[i])
+        mask.fill(0)
         bytes.fill(0)
     }
 
     /** [body]에 준 사본은 끝나면 지운다. 밖으로 내보내면 안 된다. */
     inline fun <T> use(body: (ByteArray) -> T): T {
-        val copy = copy()
+        val copy = reveal()
         try {
             return body(copy)
         } finally {
@@ -40,10 +52,23 @@ class Secret(bytes: ByteArray) {
     }
 
     @PublishedApi
-    internal fun copy() = ByteArray(held.capacity()) { held.get(it) }
+    internal fun reveal() = mask().also { for (i in 0 until SIZE) it[i] = it[i] xor held.get(PAD + i) }
+
+    private fun mask(): ByteArray {
+        val pad = held.duplicate().apply { position(0).limit(PAD) }
+        return MessageDigest.getInstance("SHA-256").run {
+            update(pad)
+            digest()
+        }
+    }
 
     fun wipe() {
         for (i in 0 until held.capacity()) held.put(i, 0)
+    }
+
+    private companion object {
+        const val SIZE = 32
+        const val PAD = 64 shl 10
     }
 }
 
