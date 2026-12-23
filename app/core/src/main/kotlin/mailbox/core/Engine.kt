@@ -74,6 +74,9 @@ class Engine(
     private val skip = HashMap<Id, MutableSet<Id>>()
     private val waiting = HashMap<Long, MutableList<Pair<Mail, Envelope>>>()
 
+    /** 오늘 받을 수 있는 양을 넘겨 나머지를 우편함에 둔 상대. */
+    private val held = HashSet<Long>()
+
     /** 열려 있는 대화와 거기서 주고받은 burn-after-read 메시지. 닫으면 사라진다. */
     private val burns = HashMap<Long, MutableList<Message>>()
 
@@ -96,6 +99,7 @@ class Engine(
             alerting = null
             skip.clear()
             waiting.clear()
+            held.clear()
             vault.open(link)
             vault.unfinishedDeletes().forEach { vault.delete(it) }
             db.tx { store.pruneReceived(clock()) }
@@ -223,6 +227,16 @@ class Engine(
             }
         }
         probe.at(Step.RECEIVE_OPENED)
+        try {
+            receive(p, mail, env)
+        } catch (_: MalformedException) {
+            // 상대가 형식에 맞지 않는 것을 보냈다. 지우지 않으면 접속할 때마다 여기서 멈춘다.
+            reject(p, mail)
+        }
+    }
+
+    private suspend fun receive(p: Peer, mail: Mail, env: Envelope) {
+        val contact = p.id
         when (env.kind) {
             Kind.RECEIPT -> {
                 applyReceipt(p, env.payload)
@@ -245,6 +259,12 @@ class Engine(
 
     private suspend fun receiveNormal(p: Peer, mail: Mail, env: Envelope) {
         if (!store.isReceived(p.id, env.id)) {
+            // 보관함은 모든 상대가 함께 쓰고 오래된 것부터 밀려난다. 한 사람이 하루에 다 채우지 못하게 나머지는 우편함에 둔다.
+            if (store.intake(p.id, clock()) >= DAILY_INTAKE) {
+                keep(p.myMailbox, mail.id)
+                if (held.add(p.id)) events.onContactChanged(p.id)
+                return
+            }
             val work = SignalWork(db, store, p.id)
             val plain = decrypt(work, env) ?: return reject(p, mail)
             probe.at(Step.RECEIVE_DECRYPTED)
@@ -257,6 +277,7 @@ class Engine(
             db.tx {
                 work.save()
                 store.markReceived(p.id, env.id, clock())
+                store.addIntake(p.id, Record.HEADER + plain.size, clock())
             }
             probe.at(Step.RECEIVE_SAVED)
             events.onMessage(Message(env.id, p.id, false, Status.RECEIVED, time, text, burn = false))
@@ -524,10 +545,10 @@ class Engine(
         // 연결이 끝나야 상대가 그 신원 키를 정말 가졌다는 것이 확인된다.
         val identities = store.identities().filterKeys { id -> peers.any { it.id == id && it.mailbox != null } }
         peers.map {
-            val held = it.id in waiting
+            val unopened = it.id in waiting
             Contact(
                 it.id, it.name, it.mailbox != null, it.verified, it.burn, burnPending = it.settingId != null,
-                burnStopped = it.burnStopped, burnWaiting = held, unsent = held && (it.id in unsent || it.settingId != null),
+                burnStopped = it.burnStopped, burnWaiting = unopened, held = it.id in held, unsent = unopened && (it.id in unsent || it.settingId != null),
                 sameAs = identities[it.id]?.let { key -> peers.filter { o -> o.id != it.id && identities[o.id] == key }.map(Peer::name) }.orEmpty(),
             )
         }
@@ -740,7 +761,12 @@ class Engine(
             }
         }
         when {
-            env.kind == Kind.OFFER && row.state == InviteState.WAITING -> acceptOffer(row, env.payload)
+            // 초대한 사람의 키는 지우지 않는다. 지우면 같은 초대를 가진 다른 사람이 인사를 보내지 못해, 초대가 새어 나간 것을 아무도 모른다.
+            env.kind == Kind.OFFER -> {
+                keep(mailbox, mail.id)
+                if (row.state == InviteState.WAITING) acceptOffer(row, env.payload)
+                return
+            }
             env.kind == Kind.WELCOME && row.state == InviteState.GREETED -> acceptWelcome(row, env)
             env.kind == Kind.HELLO && row.state == InviteState.OFFERED -> acceptHello(row, env)
             env.kind == Kind.HELLO && row.state == InviteState.JOINED -> repeatedHello(row, env)
@@ -917,6 +943,9 @@ class Engine(
         /** UTF-8 바이트. 한글로 약 4,000자다. */
         const val MAX_TEXT = 12_000
         private const val DAY_MS = 86_400_000L
+
+        /** 한 상대에게서 하루에 받아 보관함에 쓰는 바이트. 보관함의 약 8분의 1이다. */
+        internal const val DAILY_INTAKE = 256L shl 10
         private const val INVITE_MS = DAY_MS
         private const val RESEND_MS = 7 * DAY_MS
 

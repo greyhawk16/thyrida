@@ -22,6 +22,7 @@ class Core(
     destroyHook: (DestroyStep) -> Unit = {},
     /** 이 서버의 인증서 지문. TLS 없이 시험할 때는 비어 있다. */
     private val fingerprint: ByteArray = ByteArray(0),
+    private val dailyPut: Long = Limits.DAILY_PUT,
 ) : AutoCloseable {
     val members: Members
     val mailboxes: Mailboxes
@@ -52,12 +53,31 @@ class Core(
     fun connect(push: (Push) -> Unit, kick: () -> Unit): Session = Session(push, kick)
 
     fun remove(member: Id) {
+        disconnect(member)
+        members.remove(member)
+        // 지우는 사이에 다시 접속했을 수 있다.
+        disconnect(member)
+    }
+
+    private fun disconnect(member: Id) {
         synchronized(online) { online[member] }?.revoke()
         synchronized(listeners) {
             alerts.remove(member)
             watchers.remove(member)
         }?.revoke()
-        members.remove(member)
+    }
+
+    /** 가입자마다 오늘 우편함에 넣은 바이트. 한 사람이 서버 전체의 우편함을 채우지 못하게 한다. */
+    private val sent = HashMap<Id, Long>()
+    private var sentDay = 0L
+
+    private fun allowed(member: Id, bytes: Int): Boolean = synchronized(sent) {
+        val today = today()
+        if (today != sentDay) sent.clear()
+        sentDay = today
+        val total = (sent[member] ?: 0) + bytes
+        if (total <= dailyPut) sent[member] = total
+        total <= dailyPut
     }
 
     /** 가입 초대. 비밀은 한 번만 보여 주고 서버에는 해시만 둔다. */
@@ -68,6 +88,7 @@ class Core(
         mailboxes.expire(today())
         mailboxes.truncateWal()
         members.expireInvites(clock())
+        members.truncateWal()
     }
 
     override fun close() {
@@ -110,7 +131,7 @@ class Core(
             return when (req) {
                 is Request.Auth, is Request.Join, is Request.Unlock, is Request.Watch, is Request.Meet -> Response.Refused
                 is Request.Listen -> listen(me, req)
-                is Request.Put -> put(req)
+                is Request.Put -> put(me, req)
                 is Request.Fetch -> {
                     if (req.mailbox !in listening) return Response.Refused
                     synchronized(listeners) { alerts[me]?.pending?.remove(req.mailbox) }
@@ -144,6 +165,11 @@ class Core(
             // 앞선 연결을 먼저 끊는다. 늦게 도착한 옛 요청이 새 연결의 보관함을 바꾸지 못하게 한다.
             synchronized(online) { online.put(req.member, this) }?.revoke()
             member = req.member
+            // 서명을 확인하는 사이에 내보냈으면 끊을 연결이 없었으므로 여기서 끊는다.
+            if (!members.contains(req.member)) {
+                close()
+                return Response.Refused
+            }
             return Response.Ok
         }
 
@@ -187,6 +213,10 @@ class Core(
                 known = req.member in alerts
             }
             old?.revoke()
+            if (!members.contains(req.member)) {
+                close()
+                return Response.Refused
+            }
             alert(req.member)
             return if (known) Response.Ok else Response.NotWatched
         }
@@ -206,8 +236,9 @@ class Core(
             return Response.Ok
         }
 
-        private fun put(req: Request.Put): Response {
+        private fun put(me: Id, req: Request.Put): Response {
             if (req.body.size !in Limits.ENVELOPE_SIZES || req.ttlDays !in 1..Limits.MAIL_TTL_DAYS) return Response.Refused
+            if (!allowed(me, req.body.size)) return Response.MailboxFull
             if (!mailboxes.put(req.mailbox, req.body, today() + req.ttlDays)) return Response.MailboxFull
             val (listener, watched) = synchronized(listeners) {
                 val watched = if (req.notice) alerts.entries.find { req.mailbox in it.value.mailboxes } else null

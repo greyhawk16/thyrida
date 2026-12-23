@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
 import mailbox.protocol.Request
+import mailbox.protocol.Response
 import mailbox.protocol.ServerAddress
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.WATCH_PING
@@ -55,7 +56,8 @@ private class Throttle(private val perSecond: Double, private val burst: Double)
 }
 
 /** [tls]가 없으면 이 컴퓨터 안에서만 접속할 수 있다. 시험에서만 쓴다. */
-fun startServer(core: Core, port: Int, tls: Tls? = null): EmbeddedServer<*, *> = embeddedServer(Netty, configure = {
+fun startServer(core: Core, port: Int, tls: Tls? = null, gate: Gate = Gate()): EmbeddedServer<*, *> = embeddedServer(Netty, configure = {
+    configureBootstrap = { handler(gate) }
     if (tls == null) {
         connector {
             host = "127.0.0.1"
@@ -72,7 +74,7 @@ fun startServer(core: Core, port: Int, tls: Tls? = null): EmbeddedServer<*, *> =
     install(WebSockets) {
         pingPeriod = 20.seconds
         timeout = 20.seconds
-        maxFrameSize = Limits.FRAME_MAX.toLong()
+        maxFrameSize = Limits.FRAME_LOCKED.toLong()
     }
     launch(Dispatchers.IO) {
         while (isActive) {
@@ -101,6 +103,10 @@ fun startServer(core: Core, port: Int, tls: Tls? = null): EmbeddedServer<*, *> =
                     if (seq == 0) break
                     throttle.take()
                     val res = withContext(Dispatchers.IO) { session.handle(req) }
+                    if (res is Response.Unlocked) maxFrameSize = Limits.FRAME_MAX.toLong()
+                    if (res is Response.Unlocked || (req is Request.Watch && res != Response.Refused)) {
+                        gate.trust(call.request.local.remoteAddress, call.request.local.remotePort)
+                    }
                     // 잠긴 폰은 내내 연결해 두므로, 확인을 뜸하게 해 배터리를 아낀다.
                     if (req is Request.Watch) pingIntervalMillis = WATCH_PING.inWholeMilliseconds
                     out.trySend(Wire.encode(seq, res)).onFailure { break }

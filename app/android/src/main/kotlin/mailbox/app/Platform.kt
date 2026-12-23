@@ -31,8 +31,8 @@ interface Platform {
     /** [unverified]의 뜻은 [KtorLink.dial]에 있다. */
     suspend fun dial(url: String, listener: LinkListener, unverified: Boolean = false): Link
 
-    /** 메모리에 남은 열쇠와 대화를 덮어쓰고 앱을 끝낸다. */
-    fun exit()
+    /** 메모리에 남은 열쇠와 대화를 덮어쓰고 앱을 끝낸다. [reason]이 있으면 까닭을 알리는 화면을 남긴다. */
+    fun exit(reason: String? = null)
 }
 
 class AndroidPlatform(private val context: Context) : Platform {
@@ -56,11 +56,21 @@ class AndroidPlatform(private val context: Context) : Platform {
 
     override fun updateAlert() = AlertService.update(context, alert)
 
+    /** 이 폰의 키와 데이터를 지운다. 순서는 [mailbox.core.Lock.wipe]와 같다. */
+    fun wipe() {
+        keys.destroy()
+        deleteDatabase()
+        state.delete()
+        alert = false
+        updateAlert()
+    }
+
     override fun openDatabase(key: ByteArray) = CipherDb(database, key)
     override fun deleteDatabase() = CipherDb.delete(database)
     override suspend fun dial(url: String, listener: LinkListener, unverified: Boolean) =
         KtorLink.dial(url, listener, unverified = unverified)
-    override fun exit() = try {
+    override fun exit(reason: String?) = try {
+        if (reason != null) context.startActivity(NoticeActivity.intent(context, reason))
         Wipe.wipeAndExit()
     } finally {
         Process.killProcess(Process.myPid())

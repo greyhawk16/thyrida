@@ -79,7 +79,6 @@ class Session(
     parent: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val offlineLimitMs: Long,
-    private val unusable: (String) -> Unit,
 ) : EngineEvents {
     private val scope = parent + SupervisorJob(parent.coroutineContext[Job])
     val memberNumber: String = access.member.bytes.hex()
@@ -117,8 +116,7 @@ class Session(
 
     private fun end(reason: String) {
         forget()
-        unusable(reason)
-        scope.cancel()
+        platform.exit(reason)
     }
 
     // 엔진이 알리는 일. 엔진 잠금 안에서 불리므로 다시 읽을 것이 있다는 표시만 남긴다.

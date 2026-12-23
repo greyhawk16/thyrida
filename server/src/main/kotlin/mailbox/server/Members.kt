@@ -129,6 +129,15 @@ class Members(
     }
 
     @Synchronized
+    fun contains(member: Id): Boolean = db.query("SELECT 1 FROM member WHERE id = ?", member.bytes) { }.isNotEmpty()
+
+    /** 내보낸 가입자의 번호가 WAL 파일에 남지 않도록 비운다. */
+    @Synchronized
+    fun truncateWal() {
+        db.query("PRAGMA wal_checkpoint(TRUNCATE)") { }
+    }
+
+    @Synchronized
     fun list(): List<Id> = db.query("SELECT id FROM member") { Id(it.getBytes(1)) }
 
     @Synchronized

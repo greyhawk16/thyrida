@@ -35,6 +35,13 @@
             </intent-filter>
         </activity>
 
+        <!-- 열린 앱의 메모리를 지우고 끝낸 뒤에도 까닭을 볼 수 있게 다른 프로세스에서 띄운다. -->
+        <activity
+            android:name=".NoticeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":notice" />
+
         <!-- 잠글 때 앱의 프로세스를 끝내므로 따로 둔다. 이쪽에는 비밀번호와 대화 열쇠가 들어오지 않는다. -->
         <service
             android:name=".AlertService"

@@ -60,6 +60,7 @@ fun ChatPage(view: View, session: Session, id: Long) {
                         style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
                     )
                 }
+                if (c.held) Note(tr("이 상대가 오늘 보낸 메시지가 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요."))
                 if (c.burnStopped) BurnStoppedBar(session, id)
                 if (c.connected) Composer(session, id, blocked = c.burnStopped, view.systemKeyboard) else Note(tr("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요."))
             }
@@ -76,7 +77,8 @@ fun ChatPage(view: View, session: Session, id: Long) {
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
         ) {
             val shown = view.messages.asReversed()
-            itemsIndexed(shown, { _, m -> m.id.toString() }) { i, m ->
+            // 번호는 보낸 쪽이 정하므로, 상대가 이미 있는 번호를 또 써도 겹치지 않게 한다.
+            itemsIndexed(shown, { _, m -> "${m.id} ${m.outgoing} ${m.burn}" }) { i, m ->
                 Column {
                     if (i == shown.lastIndex || day(shown[i + 1].time) != day(m.time)) {
                         Text(

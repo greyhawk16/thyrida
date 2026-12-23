@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -249,6 +250,8 @@ static void *wipe(void *unused) {
     for (size_t i = 0; i < sizeof(crashes) / sizeof(crashes[0]); i++) on_signal(crashes[i], park);
     park_others();
 
+    // 배포용 앱은 자기 pagemap도 열지 못한다. 곧 끝낼 프로세스이므로 되돌리지 않는다.
+    prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
     const int pagemap = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
     const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
     size_t size = 0;

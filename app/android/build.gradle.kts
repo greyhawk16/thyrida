@@ -13,8 +13,8 @@ android {
         applicationId = "mailbox.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 21
+        versionName = "0.21"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -25,7 +25,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
-    buildFeatures { compose = true }
+    buildTypes {
+        // 디버그 빌드는 USB로 이은 컴퓨터가 루트 없이 앱의 파일과 메모리를 읽을 수 있으므로 폰에 설치하지 않는다.
+        release { signingConfig = signingConfigs.getByName("debug") }
+        // 배포용과 같고, TLS가 없는 시험용 서버에 접속하는 것만 더한다.
+        create("trial") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+        }
+    }
+    testBuildType = "trial"
+    lint { checkReleaseBuilds = false }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     testOptions { unitTests.isIncludeAndroidResources = true }
 
@@ -54,7 +69,7 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
-    debugImplementation(libs.compose.test.manifest)
+    "trialImplementation"(libs.compose.test.manifest)
     testImplementation(project(":app:harness"))
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.test.junit)
@@ -70,10 +85,11 @@ dependencies { serverForTrial(project(":app:harness")) }
 
 tasks.register<Sync>("phoneTestKit") {
     description = "Gradle과 Android SDK가 없는 컴퓨터에서도 폰 시험을 돌릴 수 있게 필요한 파일을 모은다."
-    dependsOn("assembleDebug", "assembleDebugAndroidTest")
+    dependsOn("assembleRelease", "assembleTrial", "assembleTrialAndroidTest")
     from("phone-test.sh", "try-app.sh", "trio-test.sh", "forensic-test.sh")
-    from(layout.buildDirectory.file("outputs/apk/debug/android-debug.apk")) { rename { "app.apk" } }
-    from(layout.buildDirectory.file("outputs/apk/androidTest/debug/android-debug-androidTest.apk")) { rename { "test.apk" } }
+    from(layout.buildDirectory.file("outputs/apk/release/android-release.apk")) { rename { "mailbox.apk" } }
+    from(layout.buildDirectory.file("outputs/apk/trial/android-trial.apk")) { rename { "app.apk" } }
+    from(layout.buildDirectory.file("outputs/apk/androidTest/trial/android-trial-androidTest.apk")) { rename { "test.apk" } }
     from(serverForTrial) {
         into("server")
     }

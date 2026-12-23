@@ -1,5 +1,7 @@
 package mailbox.core
 
+import mailbox.protocol.ByteReader
+import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.IdentityKeyPair
@@ -124,7 +126,15 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("DELETE FROM session WHERE contact = ?", id)
         db.run("DELETE FROM received WHERE contact = ?", id)
         db.run("DELETE FROM vaulted WHERE contact = ?", id)
+        setMeta("intake-$id", null)
     }
+
+    /** 오늘 이 상대에게서 받아 보관함에 쓴 바이트. */
+    fun intake(contact: Long, now: Long): Long =
+        meta("intake-$contact")?.let(::ByteReader)?.let { r -> if (r.i64() == day(now)) r.i64() else 0 } ?: 0
+
+    fun addIntake(contact: Long, bytes: Int, now: Long) =
+        setMeta("intake-$contact", ByteWriter().i64(day(now)).i64(intake(contact, now) + bytes).done())
 
     // 받은 번호
 

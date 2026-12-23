@@ -30,6 +30,8 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +59,7 @@ import mailbox.harness.NoListener
 import mailbox.harness.PASSWORD
 import mailbox.harness.SoftKeys
 import mailbox.harness.testLock
+import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.ServerPhrase
@@ -90,7 +93,8 @@ class ScreenTest {
     private val core = Core(dir.resolve("server"), { now })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var reachable = true
-    private var exited = false
+    @Volatile private var exited = false
+    @Volatile private var exitReason: String? = null
     private val links = CopyOnWriteArrayList<LoopbackLink>()
     private val alertUpdates = CopyOnWriteArrayList<Boolean>()
     private var scanned = ""
@@ -110,8 +114,9 @@ class ScreenTest {
         override fun deleteDatabase() = listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("me.db$it")) }
         override suspend fun dial(url: String, listener: LinkListener, unverified: Boolean) =
             if (reachable) LoopbackLink(core, listener) { if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE }.also(links::add) else throw LinkLost()
-        override fun exit() {
+        override fun exit(reason: String?) {
             exited = true
+            exitReason = reason
         }
     }
 
@@ -620,5 +625,55 @@ class ScreenTest {
         again.tryPassword("틀린 비밀번호")
         compose.waitUntil(5_000) { again.stage.value == Stage.Destroyed }
         assertTrue(dir.toFile().list()!!.none { it.startsWith("me.") })
+    }
+
+    @Test
+    fun debuggingBlocksEverything() {
+        messenger = Messenger(FakePlatform(), scope)
+        compose.setContent { App(messenger, debugging = true) }
+        see("USB 디버깅을 꺼 주세요")
+        compose.onAllNodesWithText("서버 초대 QR", substring = true).assertCountEquals(0)
+        picture("30-debugging")
+    }
+
+    @Test
+    fun removedAccountEndsTheProcess() {
+        joinAndOpen()
+        core.remove(core.members.list().single())
+        compose.waitUntil(5_000) { exited }
+        assertTrue(exitReason!!.contains("더는 받아 주지 않아요"))
+    }
+
+    /** 상대가 내 메시지의 번호를 그대로 붙여 보내도 화면이 죽지 않는다. */
+    @Test
+    fun repeatedMessageNumber() {
+        joinAndOpen()
+        meetFriend()
+        tap("지우")
+        field("메시지").performTextInput("내가 보낸 것")
+        compose.onNodeWithContentDescription("보내기").performClick()
+        see("받음")
+        runBlocking {
+            val contact = friend.contacts().single().id
+            val id = friend.history(contact).last().id
+            val transmit = Engine::class.java.declaredMethods.single { it.name == "transmit" }.apply { isAccessible = true }
+            val kind = transmit.parameterTypes[1].enumConstants!!.single { it.toString() == "NORMAL" }
+            val plain = ByteWriter().i64(System.currentTimeMillis()).raw("같은 번호".toByteArray()).done()
+            suspendCoroutineUninterceptedOrReturn { c: Continuation<Any?> -> transmit.invoke(friend, contact, kind, id, plain, c) }
+        }
+        see("같은 번호")
+        see("내가 보낸 것")
+    }
+
+    @Test
+    fun readsBootState() {
+        fun record(locked: Int, state: Int) = ByteArray(7) + byteArrayOf(0xBF.toByte(), 0x85.toByte(), 0x40, 76, 0x30, 74, 4, 32) + ByteArray(32) { 9 } +
+            byteArrayOf(1, 1, locked.toByte(), 10, 1, state.toByte(), 4, 32) + ByteArray(32)
+        assertFalse(DeviceCheck.isOpen(record(0xFF, 0)))
+        assertFalse(DeviceCheck.isOpen(record(0xFF, 1)))
+        assertTrue(DeviceCheck.isOpen(record(0, 0)))
+        assertTrue(DeviceCheck.isOpen(record(0xFF, 2)))
+        assertFalse(DeviceCheck.isOpen(ByteArray(80)))
+        assertFalse(DeviceCheck.isOpen(null))
     }
 }

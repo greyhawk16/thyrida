@@ -41,8 +41,9 @@ import mailbox.core.Passwords
 import mailbox.protocol.ServerPhrase
 
 @Composable
-fun JoinPage(stage: Stage.Join, onLanguage: (Language) -> Unit, onInvite: (String) -> Unit, onPhrase: (ServerPhrase) -> Unit) = FocusPage(tr("서버 초대 QR을 비춰 주세요")) {
+fun JoinPage(stage: Stage.Join, rooted: Boolean, onLanguage: (Language) -> Unit, onInvite: (String) -> Unit, onPhrase: (ServerPhrase) -> Unit) = FocusPage(tr("서버 초대 QR을 비춰 주세요")) {
     LanguageChoice(onLanguage)
+    RootedNote(rooted)
     ErrorNote(stage.error)
     Scanner(onInvite)
     val code = remember { TextFieldState() }
@@ -120,7 +121,7 @@ private fun explain(problem: Passwords.Problem) = when (problem) {
 }
 
 @Composable
-fun LockedPage(stage: Stage.Locked, onPassword: (String) -> Unit) = FocusPage(tr("잠겨 있어요")) {
+fun LockedPage(stage: Stage.Locked, rooted: Boolean, onPassword: (String) -> Unit) = FocusPage(tr("잠겨 있어요")) {
     val password = remember { TextFieldState() }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(stage.waitUntil) {
@@ -131,10 +132,24 @@ fun LockedPage(stage: Stage.Locked, onPassword: (String) -> Unit) = FocusPage(tr
     }
     val left = (stage.waitUntil - now + 999) / 1000
     val ready = !stage.busy && left <= 0 && password.text.isNotBlank()
+    RootedNote(rooted)
     PasswordField(password, tr("비밀번호"), !stage.busy) { if (ready) onPassword(password.text.toString()) }
     ErrorNote(stage.error)
     if (left > 0) Note(tr("{0} 뒤에 다시 시도할 수 있어요.", duration(left)))
     WideButton(if (stage.busy) tr("여는 중") else tr("열기"), ready) { onPassword(password.text.toString()) }
+}
+
+/** 루팅은 확실히 알 수 없으므로 막지 않고 알린다. */
+@Composable
+private fun RootedNote(rooted: Boolean) {
+    if (rooted) ErrorNote(tr("이 폰은 루팅됐거나 부트로더가 풀린 것 같아요. 다른 프로그램이 이 앱의 대화와 열쇠를 읽을 수 있어요."))
+}
+
+@Composable
+fun DebuggingPage(onSettings: () -> Unit) = FocusPage(tr("USB 디버깅을 꺼 주세요")) {
+    Text(tr("USB 디버깅이 켜져 있으면 연결된 컴퓨터가 화면의 대화를 읽거나 폰을 대신 누를 수 있어요. 그래서 꺼야 앱을 열 수 있어요."))
+    Note(tr("무선 디버깅도 꺼 주세요. 새 메시지 알림은 그대로 와요."))
+    WideButton(tr("개발자 옵션 열기"), onClick = onSettings)
 }
 
 private fun duration(seconds: Long) = if (seconds >= 60) tr("{0}분 {1}초", seconds / 60, seconds % 60) else tr("{0}초", seconds)

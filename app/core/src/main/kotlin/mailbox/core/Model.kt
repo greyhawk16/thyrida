@@ -47,6 +47,8 @@ class Contact(
     val burnStopped: Boolean,
     /** 열지 않은 burn-after-read 메시지가 있다. */
     val burnWaiting: Boolean,
+    /** 오늘 받을 수 있는 양을 넘겨 나머지를 우편함에 두었다. 다음 날 접속하면 받는다. */
+    val held: Boolean,
     /** [burnWaiting] 때문에 미뤄 둔 메시지가 있다. 대화를 열면 이어서 보낸다. */
     val unsent: Boolean,
     /** 신원 키가 같은 다른 연락처의 이름. 같은 사람과 두 번 연결했다. */

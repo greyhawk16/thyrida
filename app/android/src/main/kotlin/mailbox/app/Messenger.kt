@@ -137,7 +137,7 @@ class Messenger(
             return
         }
         current.value = when (result) {
-            is UnlockResult.Unlocked -> Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs, ::unusable) })
+            is UnlockResult.Unlocked -> Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs) })
             is UnlockResult.Wrong -> Stage.Locked(
                 error = tr("비밀번호가 달라요. {0}번 더 틀리면 모든 대화와 계정이 영구히 지워져요.", result.remaining),
                 waitUntil = after(result.waitSeconds),
@@ -154,10 +154,6 @@ class Messenger(
     }
 
     private fun after(seconds: Int) = if (seconds == 0) 0 else SystemClock.elapsedRealtime() + seconds * 1000L
-
-    private fun unusable(reason: String) {
-        current.value = Stage.Unusable(reason)
-    }
 
     /** 이 폰의 키와 DB를 지우고 처음으로 돌아간다. */
     fun wipe() {

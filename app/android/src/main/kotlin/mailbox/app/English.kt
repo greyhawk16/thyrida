@@ -370,6 +370,18 @@ internal val ENGLISH_TEXTS = mapOf(
         "Message",
     "너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요." to
         "Too long. You can send up to about 12,000 English letters.",
+    "이 상대가 오늘 보낸 메시지가 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요." to
+        "This contact has sent too many messages today. The rest will arrive tomorrow, so your other chats are not pushed out of the vault.",
+    "이 폰은 루팅됐거나 부트로더가 풀린 것 같아요. 다른 프로그램이 이 앱의 대화와 열쇠를 읽을 수 있어요." to
+        "This phone may be rooted, or its bootloader may be unlocked. Other software could read this app's messages and keys.",
+    "USB 디버깅을 꺼 주세요" to
+        "Turn off USB debugging",
+    "USB 디버깅이 켜져 있으면 연결된 컴퓨터가 화면의 대화를 읽거나 폰을 대신 누를 수 있어요. 그래서 꺼야 앱을 열 수 있어요." to
+        "While USB debugging is on, a connected computer can read chats on the screen or tap the phone for you. Turn it off to open the app.",
+    "무선 디버깅도 꺼 주세요. 새 메시지 알림은 그대로 와요." to
+        "Turn off wireless debugging too. New message alerts still arrive.",
+    "개발자 옵션 열기" to
+        "Open developer options",
     "보내기" to
         "Send",
     "닫기" to

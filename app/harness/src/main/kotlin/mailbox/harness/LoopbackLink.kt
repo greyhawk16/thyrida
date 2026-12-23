@@ -42,7 +42,10 @@ class LoopbackLink(core: Core, listener: LinkListener, private val fault: () -> 
                 }
             }) { _, _ -> error("not a push") }
         },
-        kick = { isOpen = false },
+        kick = {
+            isOpen = false
+            listener.onClosed()
+        },
     )
 
     init {

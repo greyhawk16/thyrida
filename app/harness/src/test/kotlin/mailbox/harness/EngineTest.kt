@@ -2,12 +2,14 @@ package mailbox.harness
 
 import kotlinx.coroutines.runBlocking
 import mailbox.core.BurnStopped
+import mailbox.core.Engine
 import mailbox.core.InviteCheck
 import mailbox.core.LinkLost
 import mailbox.core.Status
 import mailbox.core.Step
 import mailbox.core.Verification
 import mailbox.core.VaultRolledBack
+import mailbox.protocol.Id
 import mailbox.protocol.Limits
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -20,6 +22,8 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
 class EngineTest {
     private val world = World(tempDir())
@@ -197,6 +201,8 @@ class EngineTest {
         a.open("b")
         val total = 180
         repeat(total) { i ->
+            // 한 상대에게서 하루에 받는 양을 넘기지 않게 날마다 나눠 보낸다.
+            if (i % 15 == 14) world.now += 86_400_000L
             a.engine.send(a.id("b"), "$i:" + "x".repeat(11_900))
             b.engine.sync()
             a.engine.sync()
@@ -446,5 +452,66 @@ class EngineTest {
         assertEquals(Verification.MISMATCH, a.engine.verify(a.id("c"), b.engine.verificationCode(b.id("a"))!!))
         assertFalse(a.contact("c")!!.verified)
         assertEquals(Verification.NOT_A_CODE, a.engine.verify(a.id("c"), "https://example.com"))
+    }
+
+    /** 고친 앱을 쓰는 상대. 엔진이 만들지 않는 메시지를 보낸다. */
+    private suspend fun forge(from: Phone, to: String, kind: String, id: Id, plain: ByteArray) {
+        val transmit = Engine::class.java.declaredMethods.single { it.name == "transmit" }.apply { isAccessible = true }
+        val type = transmit.parameterTypes[1].enumConstants!!.single { it.toString() == kind }
+        val contact = from.id(to)
+        suspendCoroutineUninterceptedOrReturn { c: Continuation<Any?> -> transmit.invoke(from.engine, contact, type, id, plain, c) }
+    }
+
+    @Test
+    @DisplayName("형식에 맞지 않는 설정 메시지는 버리고 다음 것을 받는다")
+    fun malformedSettingIsDropped() = runBlocking {
+        a.connect(); b.connect(); link(a, b)
+        forge(b, "a", "SETTING", Id(ByteArray(16) { 7 }), ByteArray(1))
+        b.open("a")
+        b.engine.send(b.id("a"), "다음")
+        a.engine.sync()
+        assertEquals(listOf("다음"), a.engine.history(a.id("b")).map { it.text })
+        a.restart()
+        a.connect()
+    }
+
+    @Test
+    @DisplayName("한 상대가 하루에 보관함을 다 채우지 못하고, 나머지는 다음 날 받는다")
+    fun oneContactCannotPushOutOthers() = connected {
+        val c = Phone(world, "c")
+        c.connect()
+        link(a, c)
+        a.open("c")
+        a.engine.send(a.id("c"), "지키고 싶은 대화")
+        b.open("a")
+        repeat(30) { b.engine.send(b.id("a"), "x".repeat(12_000)) }
+        repeat(3) { a.engine.sync() }
+        assertTrue(a.contact("b")!!.held)
+        assertFalse(a.contact("c")!!.held)
+        assertEquals(1, a.fullHistory("c").size)
+        val today = a.fullHistory("b").size
+        assertTrue(today in 20..23, "$today")
+
+        world.now += 86_400_000L
+        a.restart()
+        a.connect()
+        a.engine.sync()
+        assertFalse(a.contact("b")!!.held)
+        assertEquals(30, a.fullHistory("b").size)
+    }
+
+    @Test
+    @DisplayName("훔쳐본 사람이 초대를 먼저 써도, 진짜 상대가 쓰는 순간 드러난다")
+    fun stolenInviteIsNoticedLater() = runBlocking {
+        val thief = Phone(world, "m")
+        a.connect(); b.connect(); thief.connect()
+        val invite = a.engine.createInvite("b")
+        thief.engine.acceptInvite(invite, "a")
+        a.engine.sync(); thief.engine.sync()
+        assertEquals(true, a.contact("b")?.connected)
+        b.engine.acceptInvite(invite, "a")
+        repeat(3) { a.engine.sync(); b.engine.sync() }
+        assertEquals(1, a.conflicts)
+        assertEquals(null, a.contact("b"))
     }
 }

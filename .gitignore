@@ -6,3 +6,5 @@ local.properties
 *.db
 *.db-*
 /data/
+*.keystore
+*.jks

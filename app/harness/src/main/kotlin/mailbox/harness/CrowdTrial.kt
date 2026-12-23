@@ -9,6 +9,8 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.KtorLink
@@ -40,7 +42,9 @@ fun main(args: Array<String>): Unit = runBlocking(Dispatchers.Default) {
     val sent = AtomicInteger()
     val began = System.nanoTime()
     val scope = this
-    val people = List(CROWD) { n -> async { scope.arrive(dir, "p$n", Path(server), url, times) } }.awaitAll()
+    // 서버는 한 주소에서 아직 증명하지 않은 연결을 20개까지만 받는다. 여기서는 100명이 모두 같은 주소다.
+    val gate = Semaphore(10)
+    val people = List(CROWD) { n -> async { gate.withPermit { scope.arrive(dir, "p$n", Path(server), url, times) } } }.awaitAll()
     println("가입과 첫 잠금 해제: %d명, %.1f초".format(CROWD, since(began) / 1000))
 
     val pairs = people.chunked(2)

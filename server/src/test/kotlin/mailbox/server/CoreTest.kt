@@ -347,4 +347,34 @@ class CoreTest {
             }
         }
     }
+
+    @Test
+    @DisplayName("한 가입자가 하루에 우편함에 넣을 수 있는 양이 정해져 있다")
+    fun dailyPutLimit() {
+        core.close()
+        core = Core(dir, { now }, dailyPut = 3 * 1024)
+        val a = Client().also { it.auth() }
+        val b = Client().also { it.auth() }
+        fun put(c: Client) = c.ask(Request.Put(box(), 1, ByteArray(1024)))
+        repeat(3) { assertEquals(Response.Ok, put(a)) }
+        assertEquals(Response.MailboxFull, put(a))
+        assertEquals(Response.Ok, put(b))
+        now += TimeUnit.DAYS.toMillis(1)
+        assertEquals(Response.Ok, put(a))
+    }
+
+    @Test
+    @DisplayName("내보낸 가입자의 번호는 서버의 어느 파일에도 남지 않는다")
+    fun removedMemberLeavesNoNumber() {
+        val a = Client().also { it.auth() }
+        fun left() = Files.walk(dir).use { s -> s.toList() }.filter {
+            it.fileName.toString().contains(a.member.toString()) ||
+                Files.isRegularFile(it) && Files.readAllBytes(it).toString(Charsets.ISO_8859_1).contains(a.member.bytes.toString(Charsets.ISO_8859_1))
+        }
+        assertTrue(left().isNotEmpty())
+        core.remove(a.member)
+        core.housekeeping()
+        assertEquals(emptyList<Path>(), left())
+        assertTrue(a.kicked)
+    }
 }

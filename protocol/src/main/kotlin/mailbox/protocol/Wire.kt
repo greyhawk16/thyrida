@@ -26,6 +26,12 @@ object Limits {
 
     const val FRAME_MAX = 256 * 1024
 
+    /** 잠금을 풀기 전에 받는 가장 큰 요청. */
+    const val FRAME_LOCKED = 4096
+
+    /** 한 가입자가 하루에 우편함에 넣을 수 있는 바이트. 우편함 전체의 상한보다 훨씬 작아야 한다. */
+    const val DAILY_PUT = 50L shl 20
+
     const val INVITE_SECRET = 32
     const val VERIFIER = 32
     const val SHARE = 32

@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
@@ -128,8 +129,12 @@ JNIEXPORT jint JNICALL Java_mailbox_app_Wipe_guard(JNIEnv *env, jobject self) {
     (void)env;
     (void)self;
     page = (size_t)sysconf(_SC_PAGESIZE);
+    // 디버깅할 수 없는 앱에서는 이 두 파일의 주인이 root라 열 수 없다. 비밀이 생기기 전에 잠깐 풀고 열어 둔다.
+    const int before = prctl(PR_GET_DUMPABLE, 0, 0, 0, 0);
+    prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
     pagemap = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
     memory = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
+    prctl(PR_SET_DUMPABLE, before == 1, 0, 0, 0);
 #ifdef M_DECAY_TIME
     // malloc이 돌려주는 것은 가로챌 수 없으므로 돌려주지 않게 한다. Android 15부터 된다.
     mallopt(M_DECAY_TIME, -1);

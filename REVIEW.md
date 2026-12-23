@@ -27,7 +27,7 @@ Review rules for this repository. PR Review Lite's Codex review reads this file 
 PR마다 저절로 도는 검사는 없다. `.github/workflows/server-image.yml`은 `infra/VERSION`이 바뀔 때만 서버를 시험한다. 그래서 리뷰하는 쪽이 직접 돌리고, 돌리지 않은 것은 "확인하지 않음"이라고 적는다.
 
 - 모든 변경: `./gradlew test` (JDK 21. Android SDK가 없으면 앱의 화면 시험은 빠진다)
-- 앱 화면: `./gradlew :app:android:testDebugUnitTest` (Android SDK 필요)
+- 앱 화면: `./gradlew :app:android:testTrialUnitTest` (Android SDK 필요)
 - R-09에 닿으면: `./gradlew :app:harness:test --tests '*KillFuzz*' -Dfuzz.runs=3000`과 `./gradlew :app:harness:test --tests '*SigKill*' -Dsigkill.seconds=300`
 - 서버의 저장과 파기: `sudo app/harness/volume-check.sh` (Linux root 필요)
 - R-02~R-05와 R-07에 닿으면: `./gradlew :app:android:phoneTestKit`으로 만든 폴더의 `forensic-test.sh`를 지원하는 Android 버전마다 되풀이 (에뮬레이터 필요)

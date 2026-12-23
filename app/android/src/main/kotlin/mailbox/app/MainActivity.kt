@@ -5,18 +5,27 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mailbox.app.ui.App
 import androidx.compose.ui.contentcapture.ContentCaptureManager as ComposeContentCapture
 
@@ -41,6 +50,18 @@ class MainActivity : ComponentActivity() {
     private val leave = Runnable { lock() }
     private val idle = Runnable { lock() }
 
+    private var debugging by mutableStateOf(false)
+    private var rooted by mutableStateOf(false)
+    private val settings = object : ContentObserver(timer) {
+        override fun onChange(selfChange: Boolean) = checkDebugging()
+    }
+
+    /** 열어 둔 사이에 켜졌으면 잠근다. */
+    private fun checkDebugging() {
+        debugging = DeviceCheck.debugging(this)
+        if (debugging && messenger.stage.value is Stage.Open) lock()
+    }
+
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = lock()
     }
@@ -62,12 +83,17 @@ class MainActivity : ComponentActivity() {
         @OptIn(ExperimentalComposeUiApi::class)
         ComposeContentCapture.isEnabled = false
         enableEdgeToEdge()
-        setContent { App(messenger) }
+        for (name in DeviceCheck.DEBUGGING) contentResolver.registerContentObserver(Settings.Global.getUriFor(name), false, settings)
+        lifecycleScope.launch { rooted = withContext(Dispatchers.IO) { DeviceCheck.rooted() } }
+        setContent {
+            App(messenger, debugging, rooted) { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
     }
 
     override fun onStart() {
         super.onStart()
         timer.removeCallbacks(leave)
+        checkDebugging()
         onUserInteraction()
     }
 
@@ -88,6 +114,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         unregisterReceiver(screenOff)
+        contentResolver.unregisterContentObserver(settings)
         timer.removeCallbacks(idle)
         super.onDestroy()
     }
