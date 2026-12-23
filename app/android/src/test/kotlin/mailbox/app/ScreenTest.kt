@@ -321,6 +321,20 @@ class ScreenTest {
         compose.onNodeWithContentDescription("띄어쓰기").assertDoesNotExist()
     }
 
+    /** 화면을 다시 그리기 전에 다음 글쇠를 눌러도 그 글쇠의 글자가 들어가야 한다. */
+    @Test
+    fun ownKeyboardKeepsUpWithFastTyping() {
+        start()
+        tap("불러 준 문구로 가입하기")
+        val box = compose.onNode(hasSetTextAction())
+        box.performClick()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        keys("윗글자", "ㄱ", "ㅏ", "ㅊ", "ㅣ", "띄어쓰기", "ㅇ", "ㅡ", "ㅣ", "ㅈ", "ㅏ", "띄어쓰기", "윗글자", "ㅅ", "ㅏ", "ㄹ")
+        compose.mainClock.autoAdvance = true
+        assertEquals("까치 의자 쌀", box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
     @Test
     fun englishFromSettings() {
         joinAndOpen()

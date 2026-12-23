@@ -78,10 +78,18 @@ class KeyboardHost {
 
     internal class Target(val state: TextFieldState, val limit: Int, val multiline: Boolean, val onDone: () -> Unit)
 
+    /** 지금 글자판의 글쇠. */
+    internal val rows get() = if (shift) layer.shifted else layer.rows
+
     internal fun show(next: Layer) {
         layer = next
         if (next != Layer.SYMBOLS) letters = next
         shift = false
+    }
+
+    /** 빨리 치면 윗글자나 글자판이 바뀐 화면을 그리기 전에 다음 글쇠를 누르므로, 그려진 글자가 아니라 자리로 넣는다. */
+    internal fun type(row: Int, at: Int) {
+        rows[row].getOrNull(at)?.let(::type)
     }
 
     internal fun type(c: Char) {
@@ -199,25 +207,25 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).navigationBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
     Arrangement.spacedBy(6.dp),
 ) {
-    val rows = if (host.shift) host.layer.shifted else host.layer.rows
+    val rows = host.rows
     KeyRow {
-        for (c in rows[0]) Key("$c") { host.type(c) }
+        rows[0].forEachIndexed { at, c -> Key("$c") { host.type(0, at) } }
     }
     KeyRow(inset = rows[1].length < 10) {
-        for (c in rows[1]) Key("$c") { host.type(c) }
+        rows[1].forEachIndexed { at, c -> Key("$c") { host.type(1, at) } }
     }
     KeyRow {
         Key(if (host.layer == Layer.SYMBOLS) (if (host.shift) "2/2" else "1/2") else "⇧", 1.5f, tr("윗글자"), strong = host.shift) { host.shift = !host.shift }
-        for (c in rows[2]) Key("$c") { host.type(c) }
+        rows[2].forEachIndexed { at, c -> Key("$c") { host.type(2, at) } }
         Key("⌫", 1.5f, tr("지우기"), repeats = true) { host.erase() }
     }
     KeyRow {
         val symbols = host.layer == Layer.SYMBOLS
         Key(if (!symbols) "!12" else if (host.letters == Layer.LATIN) "ABC" else "가", 1.5f, tr("기호와 숫자")) {
-            host.show(if (symbols) host.letters else Layer.SYMBOLS)
+            host.show(if (host.layer == Layer.SYMBOLS) host.letters else Layer.SYMBOLS)
         }
         Key("한/영", 1.5f) {
-            host.show(if (symbols) host.letters else if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL)
+            host.show(if (host.layer == Layer.SYMBOLS) host.letters else if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL)
         }
         Key(",") { host.type(',') }
         Key(tr("띄어쓰기"), 3f) { host.type(' ') }
