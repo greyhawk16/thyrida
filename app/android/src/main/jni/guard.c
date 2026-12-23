@@ -38,7 +38,7 @@ static void zero_run(uintptr_t at, size_t size) {
     }
 }
 
-// 메모리에 있고(63번) 파일의 것이 아닌(61번) 페이지만 덮어쓴다.
+// 메모리에 있거나(63번) 스왑에 있거나 커널이 옮기는 중이고(62번), 파일의 것이 아닌(61번) 페이지만 덮어쓴다.
 static void zero_present(uintptr_t at, size_t size) {
     const int error = errno;
     uint64_t entries[BATCH];
@@ -47,7 +47,7 @@ static void zero_present(uintptr_t at, size_t size) {
         if (pread(pagemap, entries, n * 8, (off_t)(at / page * 8)) != (ssize_t)(n * 8)) break;
         for (size_t i = 0; i < n;) {
             size_t end = i;
-            while (end < n && (entries[end] >> 63 & 1) && !(entries[end] >> 61 & 1)) end++;
+            while (end < n && entries[end] >> 62 != 0 && !(entries[end] >> 61 & 1)) end++;
             if (end > i) zero_run(at + i * page, (end - i) * page);
             i = end + 1;
         }

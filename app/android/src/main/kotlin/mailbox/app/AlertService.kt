@@ -133,11 +133,12 @@ class AlertService : Service() {
         var wait = FIRST_WAIT
         while (true) {
             closed = CompletableDeferred()
+            var since = Long.MAX_VALUE
             try {
                 val watching = withContext(Dispatchers.IO) { lock.watch() }
                 link = watching.link
                 known = watching.known
-                wait = FIRST_WAIT
+                since = SystemClock.elapsedRealtime()
                 val reopen = { tr("앱을 한 번 열면 새 메시지를 알려 드려요") }
                 say(if (known) ({ tr("새 메시지를 기다리고 있어요") }) else reopen)
                 // 연결 표시를 숨겼으면 알림이 멈춘 것을 달리 알 수 없다.
@@ -158,6 +159,8 @@ class AlertService : Service() {
                 link = null
             }
             say { tr("서버에 다시 연결하는 중") }
+            // 붙자마자 끊는 서버나 망에 계속 매달려 폰을 깨워 두지 않게, 한동안 이어졌을 때만 처음부터 센다.
+            if (SystemClock.elapsedRealtime() - since >= 60_000) wait = FIRST_WAIT
             // 서버나 네트워크가 오래 죽어 있으면 깨어 기다리지 않는다.
             if (wait >= 1.minutes) awake.release()
             withTimeoutOrNull(wait) { wake.receive() }

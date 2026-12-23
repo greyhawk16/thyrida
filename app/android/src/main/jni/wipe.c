@@ -222,7 +222,8 @@ static void take_pages(long kb, long end) {
         if (at == 0) return;
         chunks[chunk_count++] = at;
         const long after = free_kb();
-        stuck = before - after < FLUSH_CHUNK >> 11 ? stuck + 1 : 0;
+        // 다른 앱이 끝나면서 돌려주는 동안에도 줄지 않는다. 넉넉히 남았으면 바닥이 아니다.
+        stuck = after < SWAP_KB && before - after < FLUSH_CHUNK >> 11 ? stuck + 1 : 0;
         before = after;
     }
 }
