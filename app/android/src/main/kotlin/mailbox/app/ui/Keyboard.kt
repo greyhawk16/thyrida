@@ -59,12 +59,23 @@ class KeyboardHost {
     /** 지금 글을 받는 칸. 없으면 키보드를 감춘다. */
     internal var target by mutableStateOf<Target?>(null)
     internal var layer by mutableStateOf(Layer.HANGUL)
+        private set
     internal var shift by mutableStateOf(false)
+
+    /** 기호에서 돌아갈 글자판. */
+    internal var letters by mutableStateOf(Layer.HANGUL)
+        private set
 
     /** 마지막에 낱자를 친 자리. 커서를 옮겼으면 앞 글자와 이어 붙이지 않는다. */
     private var composing: Pair<TextFieldState, Int>? = null
 
     internal class Target(val state: TextFieldState, val limit: Int, val multiline: Boolean, val onDone: () -> Unit)
+
+    internal fun show(next: Layer) {
+        layer = next
+        if (next != Layer.SYMBOLS) letters = next
+        shift = false
+    }
 
     internal fun type(c: Char) {
         val state = target?.state ?: return
@@ -152,8 +163,7 @@ fun PrivateTyping(
         field(
             Modifier.onFocusChanged {
                 if (it.isFocused) {
-                    host.layer = if (latin) Layer.LATIN else Layer.HANGUL
-                    host.shift = false
+                    host.show(if (latin) Layer.LATIN else Layer.HANGUL)
                     host.target = mine
                 } else if (host.target === mine) {
                     host.target = null
@@ -181,13 +191,12 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         Key("⌫", 1.5f, "지우기", repeats = true) { host.erase() }
     }
     KeyRow {
-        Key(if (host.layer == Layer.SYMBOLS) "가" else "!12", 1.5f, "기호와 숫자") {
-            host.layer = if (host.layer == Layer.SYMBOLS) Layer.HANGUL else Layer.SYMBOLS
-            host.shift = false
+        val symbols = host.layer == Layer.SYMBOLS
+        Key(if (!symbols) "!12" else if (host.letters == Layer.LATIN) "ABC" else "가", 1.5f, "기호와 숫자") {
+            host.show(if (symbols) host.letters else Layer.SYMBOLS)
         }
         Key("한/영", 1.5f) {
-            host.layer = if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL
-            host.shift = false
+            host.show(if (symbols) host.letters else if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL)
         }
         Key(",") { host.type(',') }
         Key("띄어쓰기", 3f) { host.type(' ') }

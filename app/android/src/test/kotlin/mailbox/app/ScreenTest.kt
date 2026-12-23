@@ -274,14 +274,14 @@ class ScreenTest {
         tap("지우")
         field("메시지").performClick()
         compose.onNodeWithContentDescription("띄어쓰기").assertExists()
-        keys("ㅇ", "ㅏ", "ㄴ", "ㄴ", "ㅕ", "ㅇ", "띄어쓰기", "윗글자", "ㄲ", "ㅗ", "ㅏ", "ㄱ", "지우기", "한/영", "윗글자", "A", "b", "기호와 숫자", "7", "줄바꿈", ".")
+        keys("ㅇ", "ㅏ", "ㄴ", "ㄴ", "ㅕ", "ㅇ", "띄어쓰기", "윗글자", "ㄲ", "ㅗ", "ㅏ", "ㄱ", "지우기", "한/영", "윗글자", "A", "b", "기호와 숫자", "7", "기호와 숫자", "c", "기호와 숫자", "8", "한/영", "d", "줄바꿈", ".")
         picture("18-keyboard")
         keys("보내기")
-        see("안녕 꽈Ab7\n.")
+        see("안녕 꽈Ab7c8d\n.")
         // 뒤로 가면 키보드부터 닫힌다.
         compose.runOnIdle { back.onBackPressed() }
         compose.onNodeWithContentDescription("띄어쓰기").assertDoesNotExist()
-        see("안녕 꽈Ab7")
+        see("안녕 꽈Ab7c8d")
 
         compose.onNodeWithContentDescription("뒤로").performClick()
         compose.onNodeWithContentDescription("설정").performClick()
