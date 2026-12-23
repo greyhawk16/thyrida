@@ -62,9 +62,13 @@ phone exec-out "grep ' rw' /proc/$alert/maps | grep -v ' /dev/' | cut -d' ' -f1 
 [[ $(wc -c <"$out/alert.mem") -gt 10000000 ]] || { echo "알림 프로세스의 메모리를 읽지 못했다"; exit 1; }
 search "$out/alert.mem" 2>"$out/alert.where" | tee "$out/alert"
 rm "$out/alert.mem"
+# 앱은 자기 이름까지 지우므로 pidof로는 지우는 도중에 이미 끝난 것처럼 보인다. 번호로 기다린다.
+app=$(phone shell pidof mailbox.app | tr -d '\r' || true)
+[[ -n $app ]] || { echo "앱이 잠그기 전에 끝났다"; exit 1; }
+alive() { [[ $(phone shell "[ -d /proc/$app ] && echo 1" | tr -d '\r') == 1 ]]; }
 phone shell input keyevent KEYCODE_POWER
-for _ in $(seq 100); do [[ -z $(phone shell pidof mailbox.app || true) ]] && break; sleep 0.1; done
-[[ -z $(phone shell pidof mailbox.app || true) ]] || { echo "화면을 껐는데 앱이 끝나지 않았다"; exit 1; }
+for _ in $(seq 100); do alive || break; sleep 0.1; done
+! alive || { echo "화면을 껐는데 앱이 끝나지 않았다"; exit 1; }
 echo "== 잠근 직후의 메모리"
 memory locked
 echo "== 저장장치의 모든 파일"
