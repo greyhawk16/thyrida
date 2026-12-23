@@ -34,16 +34,21 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.inputText
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.awaitCancellation
@@ -152,10 +157,11 @@ fun PrivateTyping(
     multiline: Boolean = false,
     latin: Boolean = false,
     system: Boolean = false,
+    secret: Boolean = false,
     onDone: (() -> Unit)? = null,
     field: @Composable (Modifier) -> Unit,
 ) {
-    if (system) return field(Modifier)
+    if (system) return field(Modifier.hidden(null))
     val host = LocalKeyboard.current
     val focus = LocalFocusManager.current
     val done by rememberUpdatedState(onDone ?: { focus.clearFocus() })
@@ -163,7 +169,7 @@ fun PrivateTyping(
     DisposableEffect(mine) { onDispose { if (host.target === mine) host.target = null } }
     InterceptPlatformTextInput({ _, _ -> awaitCancellation() }) {
         field(
-            Modifier.onFocusChanged {
+            Modifier.hidden(state.takeIf { secret }).onFocusChanged {
                 if (it.isFocused) {
                     host.show(if (latin || Language.current != Language.KOREAN) Layer.LATIN else Layer.HANGUL)
                     host.target = mine
@@ -172,6 +178,19 @@ fun PrivateTyping(
                 }
             },
         )
+    }
+}
+
+/**
+ * 치는 글을 다른 프로세스에 넘기지 않는다. Compose는 화면의 설정과 상관없이 글 칸이 바뀔 때마다 자동 완성 기능에 알리고,
+ * 그 글은 이 앱이 끝난 뒤에도 system_server에 남는다. [secret]은 접근성 정보에도 가려서 내보낸다.
+ */
+private fun Modifier.hidden(secret: TextFieldState?) = semantics {
+    contentDataType = ContentDataType.None
+    if (secret != null) {
+        val masked = AnnotatedString("•".repeat(secret.text.length))
+        inputText = masked
+        editableText = masked
     }
 }
 

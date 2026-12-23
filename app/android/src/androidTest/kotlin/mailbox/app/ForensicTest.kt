@@ -1,8 +1,15 @@
 package mailbox.app
 
 import android.content.Intent
+import android.view.ViewGroup
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.core.view.descendants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -21,7 +28,8 @@ import kotlin.time.Duration.Companion.minutes
  * `forensic-test.sh`가 에뮬레이터에서 부른다. 진짜 앱 화면을 띄우고 가입해 대화한 뒤, 대화를 열어 둔 채 기다린다.
  * 스크립트가 화면을 꺼서 앱을 잠그면 이 시험도 함께 종료된다.
  *
- * 글을 키보드로 넣거나 화면 읽기 기능을 쓰면 다른 프로세스에도 글이 남으므로, 화면 뒤의 함수를 바로 부른다.
+ * 비밀번호와 메시지 하나는 앱 안의 키보드를 눌러서 친다. 화면 읽기 기능을 쓰면 다른 프로세스에도 글이 남으므로,
+ * 누를 것은 이 프로세스 안에서 찾아 부른다. 나머지 글은 화면 뒤의 함수를 바로 불러 보낸다.
  */
 @RunWith(AndroidJUnit4::class)
 class ForensicTest {
@@ -43,9 +51,18 @@ class ForensicTest {
     private suspend fun talk(invite: String, friend: String) {
         val messenger = app.messenger
         until { messenger.stage.value is Stage.Join }
+        instrumentation.runOnMainSync { messenger.setLanguage(Language.KOREAN) }
         messenger.readInvite(invite)
-        val password = randomText()
-        messenger.setPassword(password)
+        until { messenger.stage.value is Stage.NewPassword }
+        val password = String(CharArray(20) { 'a' + SecureRandom().nextInt(26) })
+        for (field in listOf("비밀번호", "한 번 더")) {
+            press(field)
+            delay(500)
+            press("한/영")
+            for (c in password) press("$c")
+        }
+        press("완료")
+        press("가입하기")
         until { messenger.stage.value is Stage.Open }
         val session = (messenger.stage.value as Stage.Open).session
         until { session.view.value.loaded }
@@ -63,6 +80,11 @@ class ForensicTest {
         exchange(session, id, "key verifier-key ${field<ByteArray>(access, "verifier").hex()}", answers = 0)
         val identity = field<IdentityKeyPair>(field(field(session, "engine"), "store"), "identity")
         exchange(session, id, "key identity-key ${identity.privateKey.serialize().hex()}", answers = 0)
+        press("메시지")
+        press("한/영")
+        repeat(24) { press("${'a' + SecureRandom().nextInt(26)}") }
+        press("보내기")
+        until { session.view.value.messages.lastOrNull()?.outgoing == false }
         repeat(3) { exchange(session, id, randomText(), answers = 1) }
         session.setBurn(id, true)
         until { session.view.value.person(id)!!.contact.let { it.burn && !it.burnPending } }
@@ -79,6 +101,29 @@ class ForensicTest {
             val messages = session.view.value.messages
             messages.any { it.text == text && it.status == Status.DELIVERED } && messages.count { !it.outgoing } == received + answers
         }
+    }
+
+    /** 이 이름이나 글이 붙은 것이 화면에 나오면 누른다. */
+    private suspend fun press(label: String) {
+        var action: (() -> Boolean)? = null
+        until {
+            instrumentation.runOnMainSync {
+                action = nodes().firstOrNull { label in names(it) && SemanticsActions.OnClick in it.config }?.config[SemanticsActions.OnClick]?.action
+            }
+            action != null
+        }
+        instrumentation.runOnMainSync { action!!() }
+        delay(60)
+    }
+
+    private fun names(node: SemanticsNode) =
+        node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() } + node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text }
+
+    private fun nodes(): Sequence<SemanticsNode> {
+        fun walk(node: SemanticsNode): Sequence<SemanticsNode> = sequenceOf(node) + node.children.asSequence().flatMap(::walk)
+        val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).firstOrNull()
+        val views = (activity?.window?.decorView as? ViewGroup)?.descendants ?: emptySequence()
+        return views.filterIsInstance<RootForTest>().flatMap { walk(it.semanticsOwner.rootSemanticsNode) }
     }
 
     private suspend fun until(done: () -> Boolean) {

@@ -142,7 +142,7 @@ fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage(tr("열 수 없
 private fun PasswordField(state: TextFieldState, label: String, enabled: Boolean, onDone: () -> Unit) {
     var visible by remember { mutableStateOf(false) }
     Column {
-        PrivateTyping(state, onDone = onDone) {
+        PrivateTyping(state, secret = true, onDone = onDone) {
             OutlinedSecureTextField(
                 state, it.fillMaxWidth(), enabled = enabled, label = { Text(label) },
                 textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,

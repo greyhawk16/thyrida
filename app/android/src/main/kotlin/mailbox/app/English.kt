@@ -302,6 +302,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Invite QR code",
     "QR을 읽으려면 카메라 권한이 필요해요. 사진은 저장하지 않아요." to
         "Camera access is needed to scan QR codes. No pictures are saved.",
+    "이 폰의 뒤쪽 카메라를 쓸 수 없어요." to
+        "This phone's rear camera is not available.",
     "카메라 허용하기" to
         "Allow camera",
     "정보" to

@@ -15,8 +15,10 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.ExperimentalComposeUiApi
 import kotlinx.coroutines.MainScope
 import mailbox.app.ui.App
+import androidx.compose.ui.contentcapture.ContentCaptureManager as ComposeContentCapture
 
 class MailboxApp : Application() {
     /** 화면을 돌려도 이어지도록 앱에 둔다. */
@@ -54,6 +56,9 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 34) setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
         }
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
+        // Compose는 위의 설정을 보지 않고 화면의 글을 직접 넘기므로 따로 끈다.
+        @OptIn(ExperimentalComposeUiApi::class)
+        ComposeContentCapture.isEnabled = false
         enableEdgeToEdge()
         setContent { App(messenger) }
     }

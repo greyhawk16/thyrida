@@ -90,6 +90,7 @@ private fun CameraView(onText: (String) -> Unit) {
     val view = remember { PreviewView(context) }
     val worker = remember { Executors.newSingleThreadExecutor() }
     var camera by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(owner) {
         val provider = ProcessCameraProvider.awaitInstance(context)
         val preview = Preview.Builder().build().apply { surfaceProvider = view.surfaceProvider }
@@ -103,9 +104,13 @@ private fun CameraView(onText: (String) -> Unit) {
                 view.post { found(text) }
             }
         }
-        provider.unbindAll()
-        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-        camera = provider
+        try {
+            provider.unbindAll()
+            provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            camera = provider
+        } catch (_: IllegalArgumentException) {
+            failed = true
+        }
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -113,6 +118,7 @@ private fun CameraView(onText: (String) -> Unit) {
             worker.shutdown()
         }
     }
+    if (failed) return Note(tr("이 폰의 뒤쪽 카메라를 쓸 수 없어요."))
     AndroidView({ view }, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)))
 }
 

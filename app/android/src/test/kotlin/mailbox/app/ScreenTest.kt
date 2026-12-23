@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
@@ -276,6 +278,7 @@ class ScreenTest {
         tap("지우")
         field("메시지").performClick()
         compose.onNodeWithContentDescription("띄어쓰기").assertExists()
+        assertEquals(ContentDataType.None, compose.onNode(hasSetTextAction(), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.ContentDataType])
         keys("ㅇ", "ㅏ", "ㄴ", "ㄴ", "ㅕ", "ㅇ", "띄어쓰기", "윗글자", "ㄲ", "ㅗ", "ㅏ", "ㄱ", "지우기", "한/영", "윗글자", "A", "b", "기호와 숫자", "7", "기호와 숫자", "c", "기호와 숫자", "8", "한/영", "d", "줄바꿈", ".")
         picture("18-keyboard")
         keys("보내기")
@@ -345,6 +348,11 @@ class ScreenTest {
         compose.waitForIdle()
         see("가격")
         picture("20-password-keyboard")
+        // 치던 글을 자동 완성에 알리지 않고, 접근성 정보에는 가려서 낸다.
+        val first = compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onFirst().fetchSemanticsNode().config
+        assertEquals("•", first[SemanticsProperties.EditableText].text)
+        assertEquals("•", first[SemanticsProperties.InputText].text)
+        compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).fetchSemanticsNodes().forEach { assertEquals(ContentDataType.None, it.config[SemanticsProperties.ContentDataType]) }
     }
 
     @Test
