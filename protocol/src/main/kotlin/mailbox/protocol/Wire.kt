@@ -43,6 +43,9 @@ object Limits {
 /** 잠긴 폰의 연결이 살아 있는지 확인하는 간격. 통신사나 클라우드가 조용한 연결을 끊기 전이어야 한다. */
 val WATCH_PING = 4.minutes
 
+/** 서버가 잠긴 폰의 답을 기다리는 시간. */
+val WATCH_PONG = 2.minutes
+
 class SlotData(val slot: Int, val data: ByteArray)
 
 class Mail(val id: Id, val body: ByteArray)

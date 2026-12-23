@@ -28,6 +28,7 @@ import mailbox.protocol.Response
 import mailbox.protocol.ServerAddress
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.WATCH_PING
+import mailbox.protocol.WATCH_PONG
 import mailbox.protocol.ServerPhrase
 import mailbox.protocol.Wire
 import mailbox.protocol.Words
@@ -108,7 +109,11 @@ fun startServer(core: Core, port: Int, tls: Tls? = null, gate: Gate = Gate()): E
                         gate.trust(call.request.local.remoteAddress, call.request.local.remotePort)
                     }
                     // 잠긴 폰은 내내 연결해 두므로, 확인을 뜸하게 해 배터리를 아낀다.
-                    if (req is Request.Watch) pingIntervalMillis = WATCH_PING.inWholeMilliseconds
+                    // 자는 폰은 답을 늦게 보내기도 하므로 오래 기다린다.
+                    if (req is Request.Watch) {
+                        timeoutMillis = WATCH_PONG.inWholeMilliseconds
+                        pingIntervalMillis = WATCH_PING.inWholeMilliseconds
+                    }
                     out.trySend(Wire.encode(seq, res)).onFailure { break }
                 }
             } catch (_: MalformedException) {

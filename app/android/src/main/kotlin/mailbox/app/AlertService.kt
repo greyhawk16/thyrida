@@ -45,14 +45,26 @@ class AlertService : Service() {
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
     private val network = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            if (link == null) stayAwake()
             wake.trySend(Unit)
         }
     }
 
     private val platform by lazy { AndroidPlatform(this) }
 
+    /**
+     * 화면이 꺼진 폰은 잠깐 깨었다가 곧 다시 잠들고, 그러면 앱 안의 시계와 하던 일도 멈춘다.
+     * 붙들어 두지 않으면 몇 초면 될 재연결이 몇 분씩 걸린다.
+     */
+    private val awake by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mailbox:alert").apply { setReferenceCounted(false) }
+    }
+
+    private fun stayAwake() = awake.acquire(AWAKE_MS)
+
     /** 연결 표시에 적을 글. 언어가 바뀌면 다시 부른다. */
     private var text = { tr("서버에 연결하는 중") }
+    @Volatile
     private var link: Link? = null
     private var known = false
     private var closed = CompletableDeferred<Unit>()
@@ -92,14 +104,11 @@ class AlertService : Service() {
         getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
             AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + CHECK_MS, alarm(this),
         )
-        val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mailbox:alert")
-        awake.acquire(AWAKE_MS)
+        stayAwake()
         scope.launch {
-            try {
-                check()
-            } finally {
-                if (awake.isHeld) awake.release()
-            }
+            check()
+            // 끊겨 있으면 다시 연결한 뒤에 놓는다.
+            if (link?.isOpen == true) awake.release()
         }
         return START_STICKY
     }
@@ -135,6 +144,7 @@ class AlertService : Service() {
                 val hidden = notifications.getNotificationChannel(STATUS).importance == NotificationManager.IMPORTANCE_NONE
                 if (!known && hidden && !asked) notifications.notify(MESSAGE_ID, build(MESSAGE, reopen()).setAutoCancel(true).build())
                 asked = !known && (asked || hidden)
+                awake.release()
                 closed.await()
             } catch (_: AccessRefused) {
                 // 가입하지 않았거나 서버가 내보냈다. 자세한 것은 앱을 열면 보여 준다.
@@ -148,6 +158,8 @@ class AlertService : Service() {
                 link = null
             }
             say { tr("서버에 다시 연결하는 중") }
+            // 서버나 네트워크가 오래 죽어 있으면 깨어 기다리지 않는다.
+            if (wait >= 1.minutes) awake.release()
             withTimeoutOrNull(wait) { wake.receive() }
             wait = (wait * 2).coerceAtMost(LONGEST_WAIT)
         }
@@ -157,6 +169,8 @@ class AlertService : Service() {
         override fun onNewMail(mailbox: Id) = Unit
 
         override fun onClosed() {
+            // 스스로 끊은 연결이나 끝난 서비스 때문에 깨어 있지 않게 한다.
+            if (link != null) stayAwake()
             closed.complete(Unit)
         }
 
@@ -188,7 +202,8 @@ class AlertService : Service() {
         getSystemService(AlarmManager::class.java).cancel(alarm(this))
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         scope.cancel()
-        link?.close()
+        link.also { link = null }?.close()
+        awake.release()
         super.onDestroy()
     }
 
@@ -198,7 +213,7 @@ class AlertService : Service() {
         private const val STATUS_ID = 1
         private const val MESSAGE_ID = 2
         private const val CHECK_MS = 15 * 60_000L
-        private const val AWAKE_MS = 30_000L
+        private const val AWAKE_MS = 60_000L
         private val FIRST_WAIT = 5.seconds
         private val LONGEST_WAIT = 15.minutes
 
