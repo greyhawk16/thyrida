@@ -8,8 +8,7 @@
 // 3. 빈 메모리를 받아 지운다. GC와 malloc이 잠그기 전에 돌려준 페이지에도 대화와 열쇠가 있는데,
 //    그 페이지는 이미 이 앱의 것이 아니라서 2로는 지울 수 없다. 커널은 페이지를 내줄 때 0으로 채운다.
 //    GC가 돌려주는 것은 guard.c가 먼저 지운다. 커널이 페이지를 옮기고 남긴 옛 자리는 여기서만 지울 수 있다.
-// 4. 스왑에 있던 것은 버리고, 버린 자리에 남은 압축된 내용까지 밀어내고 덮어쓴다.
-// 5. SIGKILL로 끝낸다. 도중에 멈추면 알람이 끝낸다.
+// 4. SIGKILL로 끝낸다. 도중에 멈추면 알람이 끝낸다.
 //
 // 스레드를 세운 뒤에는 malloc을 부르지 않는다. 선 스레드가 malloc의 잠금을 쥐고 있으면 영영 기다린다.
 // 덮어쓰기 시작한 뒤에는 libc의 전역 변수도 0이 되므로 시스템 호출을 직접 부른다.
@@ -27,7 +26,7 @@
 #include <unistd.h>
 
 #define PARK_SIGNAL (SIGRTMAX - 3)
-#define LIMIT_SECONDS 7
+#define LIMIT_SECONDS 5
 #define FLUSH_SECONDS 2
 #define FLUSH_CHUNK (8L << 20)
 // 처음에 비어 있던 것보다 이만큼 더 받는다. 그동안 커널이 캐시를 비워 새로 내놓는 페이지가 섞이기 때문이다.
@@ -69,16 +68,8 @@ struct kernel_sigaction {
     uint64_t mask;
 };
 
-// 스왑의 빈틈을 메울 때 한 번에 내보내는 크기와, 내보내는 페이지 수의 아래위 한도.
-#define FILL_CHUNK (4L << 20)
-#define FILL_MIN 4096L
-#define FILL_MAX 40960L
-#define FILL_MS 1500
-
 static char maps[4 << 20];
 static uint64_t pages[4096];
-// 스왑에 있어서 버린 페이지 수.
-static long dropped;
 static volatile int parked;
 static volatile int started;
 
@@ -152,10 +143,8 @@ static void zero(uintptr_t at, size_t size) {
 }
 
 // 쓰인 페이지만 고른다. pagemap의 63번은 메모리에, 62번은 스왑에 있다는 표시다.
-// 스왑에 있는 것은 덮어쓰려면 메모리로 풀어야 한다. 그 자리를 만드느라 커널이 아직 지우지 않은 페이지를 스왑으로 내보내고
-// 원래 자리를 지우지 않은 채 비우므로, 풀지 않고 버린다. 함께 쓰는 구역([shared])은 버려도 남아서 덮어쓴다.
 // 61번은 파일의 페이지라는 표시다. [closed]는 쓰기를 막아 둔 구역이다. 이 앱이 쓴 페이지가 있는 곳만 열어서 지운다.
-static void wipe_area(uintptr_t from, uintptr_t to, int pagemap, size_t page, int closed, int shared) {
+static void wipe_area(uintptr_t from, uintptr_t to, int pagemap, size_t page, int closed) {
     const size_t batch = sizeof(pages) / sizeof(pages[0]);
     for (uintptr_t at = from; at < to; at += batch * page) {
         const size_t n = (to - at) / page < batch ? (to - at) / page : batch;
@@ -164,10 +153,6 @@ static void wipe_area(uintptr_t from, uintptr_t to, int pagemap, size_t page, in
             int open = !closed;
             for (size_t i = 0; i < n; i++) {
                 if (pages[i] >> 62 == 0 || (closed && (pages[i] >> 61 & 1))) continue;
-                if (pages[i] >> 62 == 1 && !shared && call(SYS_madvise, (long)(at + i * page), (long)page, MADV_DONTNEED, 0) == 0) {
-                    dropped++;
-                    continue;
-                }
                 if (!open && call(SYS_mprotect, (long)at, (long)(n * page), PROT_READ | PROT_WRITE, 0) != 0) break;
                 open = 1;
                 zero(at + i * page, page);
@@ -219,49 +204,6 @@ static void flush_free(int cpus) {
     }
 }
 
-// 압축 스왑은 여러 프로세스의 조각을 한 페이지에 담는다. 버린 조각은 그 자리가 다시 쓰일 때까지 남고,
-// 열쇠처럼 압축되지 않는 값은 원래 모양 그대로다. 다른 프로세스의 조각과 섞인 페이지는 빈 메모리로 돌아오지도 않는다.
-// 그래서 압축한 크기가 고루 다른 무작위 페이지를 스왑으로 내보내, 크기별로 생긴 빈틈을 덮어쓴다.
-static void fill_swap_holes(int pagemap, size_t page) {
-    long left = dropped * 2 < FILL_MIN ? FILL_MIN : dropped * 2 > FILL_MAX ? FILL_MAX : dropped * 2;
-    const long end = now_ms() + FILL_MS;
-    uint64_t random = (uint64_t)now_ms() * 0x9e3779b97f4a7c15ULL | 1;
-    for (; left > 0 && now_ms() < end; left -= FILL_CHUNK / (long)page) {
-        const long at = call6(SYS_mmap, 0, FILL_CHUNK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (at < 0 && at > -4096) return;
-        for (long p = at; p < at + FILL_CHUNK; p += (long)page) {
-            random ^= random << 13, random ^= random >> 7, random ^= random << 17;
-            const long words = (long)(random % (page / 8)) + 1;
-            for (long i = 0; i < words; i++) {
-                random ^= random << 13, random ^= random >> 7, random ^= random << 17;
-                ((volatile uint64_t *)p)[i] = random;
-            }
-        }
-        call(SYS_madvise, at, FILL_CHUNK, MADV_PAGEOUT, 0);
-        // 스왑이 없으면 메모리만 차지한다.
-        uint64_t entry = 0;
-        if (call(SYS_pread64, pagemap, (long)&entry, 8, at / (long)page * 8) != 8 || entry >> 62 != 1) {
-            call(SYS_munmap, at, FILL_CHUNK, 0, 0);
-            return;
-        }
-    }
-}
-
-// 스왑에서 풀려난 자리는 CPU마다 64개까지 모였다가 한꺼번에 비워진다. 그 전에는 압축된 내용이 그대로 남으므로,
-// CPU마다 0인 페이지를 스왑으로 내보냈다 버려서 모인 것을 밀어낸다.
-static void push_swap_slots(int cpus, size_t page) {
-    const long size = (long)(256 * page);
-    const long at = call6(SYS_mmap, 0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (at < 0 && at > -4096) return;
-    for (int cpu = 0; cpu < cpus; cpu++) {
-        const uint64_t mask = 1ULL << cpu;
-        if (call(SYS_sched_setaffinity, 0, sizeof(mask), (long)&mask, 0) != 0) continue;
-        zero((uintptr_t)at, (size_t)size);
-        call(SYS_madvise, at, size, MADV_PAGEOUT, 0);
-        call(SYS_madvise, at, size, MADV_DONTNEED, 0);
-    }
-}
-
 // maps의 한 줄은 "시작-끝 rw-p 오프셋 장치 번호 이름"이다. [here]는 덮어쓰는 스레드의 스택이다.
 static void wipe_maps(int pagemap, size_t page, int closed, const char *here) {
     for (const char *p = maps; *p != 0;) {
@@ -290,7 +232,7 @@ static void wipe_maps(int pagemap, size_t page, int closed, const char *here) {
         if (starts(name, "/dev/") && !starts(name, "/dev/ashmem")) keep = 1;
         if (mode[3] == 's' && (!contains(name, "dalvik") || contains(name, "zygote") || contains(name, "jit"))) keep = 1;
         if (keep) continue;
-        wipe_area(from, to, pagemap, page, closed, mode[3] == 's');
+        wipe_area(from, to, pagemap, page, closed);
     }
 }
 
@@ -317,8 +259,6 @@ static void *wipe(void *unused) {
     wipe_maps(pagemap, page, 0, &here);
     wipe_maps(pagemap, page, 1, &here);
 
-    fill_swap_holes(pagemap, page);
-    push_swap_slots(cpus, page);
     flush_free(cpus);
 #ifdef WIPE_HOLD
     for (;;) call(SYS_ppoll, 0, 0, 0, 0);

@@ -19,8 +19,7 @@ server=$!
 for _ in $(seq 200); do [[ -s qr.html ]] && break; sleep 0.1; done
 [[ -s qr.html ]] || { cat try.log; exit 1; }
 adb reverse "tcp:$PORT" "tcp:$PORT"
-adb shell am start -n mailbox.app/.MainActivity >/dev/null
-echo "QR: $PWD/qr.html"
+echo "폰에서 앱을 직접 연다. QR: $PWD/qr.html"
 if command -v open >/dev/null; then open qr.html; fi
 
 # 케이블을 뺐다 꽂으면 연결이 풀리므로 다시 이어 준다.

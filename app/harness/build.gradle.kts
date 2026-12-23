@@ -17,5 +17,6 @@ tasks.test {
 
 tasks.register("printClasspath") {
     val classpath = sourceSets.main.get().runtimeClasspath
+    dependsOn(classpath)
     doLast { println(classpath.asPath) }
 }

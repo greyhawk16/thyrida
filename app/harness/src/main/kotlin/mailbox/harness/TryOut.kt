@@ -70,6 +70,11 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
         robot.openConversation(m.contact)
         if (robot.contacts().any { it.id == m.contact && it.burnStopped }) robot.confirmBurnStopped(m.contact)
         robot.send(m.contact, if (m.burn) "저장하지 않고 받았어: ${m.text}" else "받았어: ${m.text}")
+        // 폰을 잠근 뒤에 알림이 오는지 볼 때 쓴다.
+        if (m.text.replace(" ", "") == "나중에") launch {
+            delay(60_000)
+            robot.send(m.contact, "1분 뒤에 보낸 메시지야")
+        }
         // 상대가 사라지는 메시지를 끄면 화면이 어떻게 되는지 볼 때 쓴다.
         if (m.burn && m.text.replace(" ", "") == "꺼줘") robot.setBurn(m.contact, false)
     }
