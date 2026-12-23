@@ -160,7 +160,9 @@ class AlertService : Service() {
             }
             say { tr("서버에 다시 연결하는 중") }
             // 붙자마자 끊는 서버나 망에 계속 매달려 폰을 깨워 두지 않게, 한동안 이어졌을 때만 처음부터 센다.
-            if (SystemClock.elapsedRealtime() - since >= 60_000) wait = FIRST_WAIT
+            // 잠깐이라도 붙었으면 서버는 살아 있으므로 1분 넘게 기다리지는 않는다.
+            val lasted = SystemClock.elapsedRealtime() - since
+            if (lasted >= 60_000) wait = FIRST_WAIT else if (lasted >= 0) wait = minOf(wait, 1.minutes)
             // 서버나 네트워크가 오래 죽어 있으면 깨어 기다리지 않는다.
             if (wait >= 1.minutes) awake.release()
             withTimeoutOrNull(wait) { wake.receive() }
