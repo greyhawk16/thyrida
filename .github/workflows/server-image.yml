@@ -3,7 +3,7 @@ name: 서버 이미지
 on:
   push:
     branches: [main, app]
-    paths: [infra/VERSION]
+    paths: [infra/VERSION, .github/workflows/server-image.yml]
 permissions:
   contents: read
   packages: write
@@ -24,8 +24,9 @@ jobs:
         run: |
           version=$(cat infra/VERSION)
           image=ghcr.io/$GITHUB_REPOSITORY:$version
-          docker build -f infra/Dockerfile --build-arg "VERSION=$version" \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$image" .
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if docker manifest inspect "$image" >/dev/null 2>&1; then echo "$version 버전이 이미 있다"; exit 1; fi
-          docker push "$image"
+          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "$version 버전이 이미 있다"; exit; fi
+          # 러너의 Docker로 올리면 러너에 미리 있던 남의 이미지 층을 끌어다 써서 ghcr.io가 거절한다.
+          docker buildx create --use --driver docker-container
+          docker buildx build --push --provenance=false -f infra/Dockerfile --build-arg "VERSION=$version" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$image" .
