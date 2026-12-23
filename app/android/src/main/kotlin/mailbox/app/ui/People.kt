@@ -38,6 +38,7 @@ import mailbox.app.R
 import mailbox.app.Session
 import mailbox.app.View
 import mailbox.core.Invite
+import mailbox.core.InviteCheck
 import mailbox.core.Passwords
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
@@ -95,6 +96,7 @@ private fun PersonRow(p: Person, onClick: () -> Unit) {
         "연결을 마무리하는 중".takeIf { !c.connected },
         "사라지는 메시지가 왔어요".takeIf { c.burnWaiting },
         "보내지 못한 메시지 있음. 대화를 열면 보내요".takeIf { c.unsent },
+        c.sameAs.firstOrNull()?.let { "${it}님과 같은 사람" },
         "확인하지 않은 상대".takeIf { !c.verified },
     )
     ListRow(c.name, notes.joinToString(" · "), p.lastTime?.let(::shortTime), p.unread, onClick)
@@ -134,6 +136,7 @@ fun ShowInvitePage(view: View, session: Session, id: Long) {
                 row == null -> Text("이 초대는 끝났어요. 연결됐으면 대화 목록에 보여요.", style = MaterialTheme.typography.titleMedium)
                 !row.mine -> {
                     Text("상대의 응답을 기다리고 있어요. 상대도 앱을 열어야 해요.")
+                    if (!row.typed) Note("상대가 앱을 열었는데도 연결되지 않으면 다른 사람이 먼저 쓴 QR일 수 있어요. 이 초대를 거두고 새 QR을 만들어 달라고 해 주세요.")
                     if (row.typed) {
                         Note("상대가 앱을 열었는데도 연결되지 않으면 문구를 다시 확인하세요.")
                         WideButton("문구 다시 입력하기") { session.retypePhrase(row) }
@@ -158,6 +161,7 @@ fun ShowInvitePage(view: View, session: Session, id: Long) {
 @Composable
 fun ScanInvitePage(session: Session) = PageFrame("상대의 QR 비추기", session::back) { padding ->
     var invite by remember { mutableStateOf<Invite?>(null) }
+    var check by remember { mutableStateOf<InviteCheck?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
     Column(Modifier.padding(padding).padding(24.dp), Arrangement.spacedBy(16.dp)) {
@@ -167,11 +171,31 @@ fun ScanInvitePage(session: Session) = PageFrame("상대의 QR 비추기", sessi
             Scanner { text ->
                 invite = session.readInvite(text)
                 error = if (invite == null) "상대 초대 QR이 아니에요." else null
+                invite?.let { session.checkInvite(it) { found -> check = found } }
             }
-        } else {
-            Text("QR을 읽었어요. 이 상대를 뭐라고 부를까요?")
-            NameField(name) { name = it }
-            WideButton("연결하기", name.isNotBlank()) { session.acceptInvite(found, name.trim()) }
+        } else when (val c = check) {
+            null -> Text("QR을 확인하는 중")
+            InviteCheck.New -> {
+                Text("QR을 읽었어요. 이 상대를 뭐라고 부를까요?")
+                NameField(name) { name = it }
+                WideButton("연결하기", name.isNotBlank()) { session.acceptInvite(found, name.trim()) }
+            }
+            is InviteCheck.Known -> {
+                Text("이미 연결한 ${c.name}님의 QR이에요.", style = MaterialTheme.typography.titleMedium)
+                Note("그냥 대화하려면 다시 연결하지 않아도 돼요. 상대가 나를 지웠을 때만 다시 연결하고, 연결한 뒤에는 예전 ${c.name}님을 지우세요. 다시 연결하면 목록에 하나 더 생겨요.")
+                NameField(name) { name = it }
+                WideButton("그래도 연결하기", name.isNotBlank()) { session.acceptInvite(found, name.trim()) }
+            }
+            InviteCheck.Mine, InviteCheck.Pending, InviteCheck.Used -> {
+                ErrorNote(
+                    when (c) {
+                        InviteCheck.Mine -> "내가 만든 QR이에요. 상대가 자기 폰으로 비춰야 해요."
+                        InviteCheck.Pending -> "이 QR로 이미 연결하는 중이에요."
+                        else -> "이미 연결에 쓴 QR이에요. 새로 연결하려면 상대에게 새 QR을 만들어 달라고 해 주세요."
+                    },
+                )
+                WideButton("다른 QR 비추기") { invite = null; check = null }
+            }
         }
     }
 }
@@ -216,8 +240,13 @@ fun PersonPage(view: View, session: Session, id: Long) {
     val c = view.person(id)?.contact ?: return
     var turningOn by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
     PageFrame(c.name, session::back) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+            if (c.sameAs.isNotEmpty()) {
+                Text("${c.sameAs.joinToString(", ")}님과 같은 사람이에요. 같은 앱과 두 번 연결했어요. 쓰지 않는 쪽을 지우세요.")
+                HorizontalDivider()
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("사라지는 메시지", style = MaterialTheme.typography.titleMedium)
@@ -239,6 +268,7 @@ fun PersonPage(view: View, session: Session, id: Long) {
             if (!c.verified && view.safetyNumber != null) InlineButton("전화로 비교했고 번호가 같아요") { session.markVerified(id) }
             HorizontalDivider()
             InlineButton("지난 대화 지우기", danger = true) { deleting = true }
+            InlineButton("상대 지우기", danger = true) { removing = true }
         }
     }
     if (turningOn) {
@@ -247,6 +277,11 @@ fun PersonPage(view: View, session: Session, id: Long) {
     if (deleting) {
         Confirm("지난 대화를 지울까요?", "내 보관함에 있는 ${c.name}님과의 대화를 덮어써서 지워요. 되돌릴 수 없어요. 상대의 보관함에 있는 대화는 지워지지 않아요.", "지우기", { deleting = false }) {
             session.deleteConversation(id)
+        }
+    }
+    if (removing) {
+        Confirm("${c.name}님을 지울까요?", "대화와 이름, 연결에 쓰는 열쇠를 모두 지워요. 되돌릴 수 없고, 다시 대화하려면 새로 연결해야 해요. 상대에게는 알리지 않아서, 상대가 보내는 메시지는 나에게 오지 않아요.", "지우기", { removing = false }) {
+            session.removeContact(id)
         }
     }
 }

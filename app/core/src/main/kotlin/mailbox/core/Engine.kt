@@ -464,6 +464,31 @@ class Engine(
         vault.delete(contact)
     }
 
+    /**
+     * 상대를 지운다. 돌아왔으면 보관함과 이 폰에서 대화, 이름, 열쇠가 지워졌다. 상대에게는 알리지 않는다.
+     * 도중에 끊기면 연락처가 남으므로 다시 부르면 된다.
+     */
+    suspend fun removeContact(contact: Long) = online {
+        val p = store.peer(contact) ?: return@online
+        burns.remove(contact)
+        waiting.remove(contact)
+        vault.delete(contact)
+        do {
+            val res = request(Request.Fetch(p.myMailbox, emptyList())) as? Response.Mails ?: throw LinkLost()
+            res.mails.forEach { delete(p.myMailbox, it.id) }
+        } while (res.more)
+        skip.remove(p.myMailbox)
+        db.tx {
+            for (row in store.invites().filter { it.contact == contact }) {
+                if (row.state == InviteState.GREETED) store.finishInvite(row.id, sha256(row.secret)) else store.removeInvite(row.id)
+            }
+            store.removePeer(contact)
+        }
+        probe.at(Step.CONTACT_REMOVED)
+        events.onContactChanged(contact)
+        transmitting { handshake() }
+    }
+
     /** burn-after-read를 켜거나 끄고 상대 앱에도 알린다. */
     suspend fun setBurn(contact: Long, on: Boolean) = online {
         // 기다리는 burn 메시지를 풀기 전에 세션을 계속 돌리면 그 메시지의 키가 버려진다.
@@ -480,11 +505,15 @@ class Engine(
 
     suspend fun contacts(): List<Contact> = lock.withLock {
         val unsent = vault.index.pending.filter { !it.sent }.map { it.contact }.toSet()
-        store.peers().map {
+        val peers = store.peers()
+        // 연결이 끝나야 상대가 그 신원 키를 정말 가졌다는 것이 확인된다.
+        val identities = store.identities().filterKeys { id -> peers.any { it.id == id && it.mailbox != null } }
+        peers.map {
             val held = it.id in waiting
             Contact(
                 it.id, it.name, it.mailbox != null, it.verified, it.burn, burnPending = it.settingId != null,
                 burnWaiting = held, unsent = held && (it.id in unsent || it.settingId != null),
+                sameAs = identities[it.id]?.let { key -> peers.filter { o -> o.id != it.id && identities[o.id] == key }.map(Peer::name) }.orEmpty(),
             )
         }
     }
@@ -576,10 +605,29 @@ class Engine(
         Invite(secret, fingerprint)
     }
 
-    /** 상대의 초대를 받아들인다. 연결은 접속한 동안 뒤에서 이어지고, 끝나면 연락처가 connected가 된다. */
-    suspend fun acceptInvite(invite: Invite, name: String): Unit = lock.withLock {
-        val known = store.invites().any { it.secret.contentEquals(invite.secret) }
-        if (!known) {
+    /** 초대를 쓰기 전에 확인한다. 다른 사람이 이미 쓴 초대인지는 서버도 모르므로 알 수 없다. */
+    suspend fun checkInvite(invite: Invite): InviteCheck = lock.withLock { inspect(invite) }
+
+    private fun inspect(invite: Invite): InviteCheck {
+        val hash = sha256(invite.secret)
+        for (row in store.invites()) when (row.state) {
+            InviteState.DONE -> if (row.secret.contentEquals(hash)) return InviteCheck.Used
+            InviteState.OFFERED, InviteState.JOINED -> if (row.secret.contentEquals(invite.secret)) return InviteCheck.Mine
+            InviteState.WAITING, InviteState.GREETED -> if (row.secret.contentEquals(invite.secret)) return InviteCheck.Pending
+        }
+        val theirs = invite.fingerprint ?: return InviteCheck.New
+        if (fingerprint(store.identity.publicKey).contentEquals(theirs)) return InviteCheck.Mine
+        val same = store.identities().entries.find { fingerprint(it.value).contentEquals(theirs) } ?: return InviteCheck.New
+        return InviteCheck.Known(store.peer(same.key)!!.name)
+    }
+
+    /**
+     * 상대의 초대를 받아들인다. 연결은 접속한 동안 뒤에서 이어지고, 끝나면 연락처가 connected가 된다.
+     * [InviteCheck.New]나 [InviteCheck.Known]이 아니면 새로 연결하지 않는다.
+     */
+    suspend fun acceptInvite(invite: Invite, name: String): InviteCheck = lock.withLock {
+        val found = inspect(invite)
+        if (found == InviteCheck.New || found is InviteCheck.Known) {
             db.tx {
                 db.run(
                     "INSERT INTO invite(id, state, secret, created, fingerprint, name) VALUES(?, ?, ?, ?, ?, ?)",
@@ -589,6 +637,7 @@ class Engine(
             probe.at(Step.INVITE_SAVED)
         }
         if (link != null) transmitting { handshake() }
+        found
     }
 
     suspend fun pendingInvites(): List<PendingInvite> = lock.withLock {
@@ -741,7 +790,7 @@ class Engine(
         db.tx {
             work.save()
             store.setPeerAddress(contact, theirs.first, theirs.second)
-            store.setInvite(row.id, InviteState.DONE, contact)
+            store.finishInvite(row.id, sha256(row.secret))
         }
         probe.at(Step.WELCOME_ACCEPTED)
         events.onContactChanged(contact)
@@ -770,8 +819,7 @@ class Engine(
         for (row in store.invites()) {
             val age = now - row.created
             when (row.state) {
-                InviteState.DONE -> db.tx { store.removeInvite(row.id) }
-                InviteState.OFFERED, InviteState.WAITING -> if (age > INVITE_MS) db.tx { store.removeInvite(row.id) }
+                InviteState.OFFERED, InviteState.WAITING, InviteState.DONE -> if (age > INVITE_MS) db.tx { store.removeInvite(row.id) }
                 InviteState.JOINED ->
                     if (age > INVITE_MS && store.outgoing().isEmpty()) db.tx { store.removeInvite(row.id) }
                 // 인사는 보냈는데 답이 없다. 초대한 사람이 받지 못했으므로 연락처도 지운다.

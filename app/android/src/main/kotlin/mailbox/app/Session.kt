@@ -19,6 +19,7 @@ import mailbox.core.Contact
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Invite
+import mailbox.core.InviteCheck
 import mailbox.core.LinkLost
 import mailbox.core.Message
 import mailbox.core.OutboxFull
@@ -30,6 +31,7 @@ import mailbox.core.Verification
 import mailbox.protocol.Id
 import mailbox.protocol.MalformedException
 import mailbox.protocol.hex
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface Page {
     data object People : Page
@@ -79,6 +81,9 @@ class Session(
 
     private val stale = Channel<Unit>(Channel.CONFLATED)
     private var deadline: Job? = null
+
+    /** 지우는 중인 상대. 그동안 대화를 열지 못하게 목록에서 뺀다. */
+    private val removing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     private val engine = Engine(platform.openDatabase(access.databaseKey), access, this)
 
     init {
@@ -153,6 +158,7 @@ class Session(
     private suspend fun refresh() {
         val times = engine.conversations().associateBy { it.contact }
         val people = engine.contacts()
+            .filter { it.id !in removing }
             .map { c -> Person(c, times[c.id]?.lastTime, times[c.id]?.unread ?: 0) }
             .sortedByDescending { it.lastTime ?: Long.MAX_VALUE }
         val invites = engine.pendingInvites()
@@ -217,6 +223,20 @@ class Session(
         notify("서버에서 삭제됨")
     }
 
+    fun removeContact(contact: Long) {
+        removing += contact
+        home()
+        state.update { v -> v.copy(people = v.people.filter { it.contact.id != contact }) }
+        act("연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요.") {
+            try {
+                engine.removeContact(contact)
+                notify("상대와 대화를 지웠어요.")
+            } finally {
+                removing -= contact
+            }
+        }
+    }
+
     fun loadOlder() = act { engine.loadOlder() }
 
     fun markVerified(contact: Long) = act { engine.markVerified(contact) }
@@ -255,6 +275,8 @@ class Session(
         null
     }
 
+    fun checkInvite(invite: Invite, done: (InviteCheck) -> Unit) = act { done(engine.checkInvite(invite)) }
+
     fun acceptInvite(invite: Invite, name: String) {
         home()
         act { engine.acceptInvite(invite, name) }
@@ -262,7 +284,14 @@ class Session(
 
     fun acceptPhrase(phrase: Phrase, name: String) {
         home()
-        act { engine.acceptInvite(phrase.invite(platform.hash), name) }
+        act {
+            when (engine.acceptInvite(phrase.invite(platform.hash), name)) {
+                InviteCheck.New, is InviteCheck.Known -> Unit
+                InviteCheck.Mine -> notify("내가 만든 문구예요. 상대가 자기 폰에 넣어야 해요.")
+                InviteCheck.Pending -> notify("이 문구로 이미 연결하는 중이에요.")
+                InviteCheck.Used -> notify("이미 연결에 쓴 문구예요. 상대에게 새 문구를 만들어 달라고 해 주세요.")
+            }
+        }
     }
 
     fun verify(contact: Long, code: String) = act {

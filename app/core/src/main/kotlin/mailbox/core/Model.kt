@@ -47,6 +47,8 @@ class Contact(
     val burnWaiting: Boolean,
     /** [burnWaiting] 때문에 미뤄 둔 메시지가 있다. 대화를 열면 이어서 보낸다. */
     val unsent: Boolean,
+    /** 신원 키가 같은 다른 연락처의 이름. 같은 사람과 두 번 연결했다. */
+    val sameAs: List<String>,
 )
 
 /** 상대가 아직 응답하지 않은 초대. 내가 만든 것이면 [invite]와 [phrase] 중 하나가 있다. */
@@ -82,6 +84,23 @@ class Invite(internal val secret: ByteArray, internal val fingerprint: ByteArray
             return Invite(r.raw(32), r.raw(32)).also { r.end() }
         }
     }
+}
+
+/** 상대에게 받은 초대를 지금 쓸 수 있는지. */
+sealed interface InviteCheck {
+    data object New : InviteCheck
+
+    /** 이미 연결한 [name]의 새 초대다. 쓰면 같은 사람의 연락처가 하나 더 생긴다. */
+    data class Known(val name: String) : InviteCheck
+
+    /** 내가 만든 초대다. */
+    data object Mine : InviteCheck
+
+    /** 이 초대로 연결하는 중이다. */
+    data object Pending : InviteCheck
+
+    /** 이 초대로 이미 연결했다. */
+    data object Used : InviteCheck
 }
 
 enum class Verification {

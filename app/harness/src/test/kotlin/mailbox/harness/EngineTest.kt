@@ -1,6 +1,7 @@
 package mailbox.harness
 
 import kotlinx.coroutines.runBlocking
+import mailbox.core.InviteCheck
 import mailbox.core.LinkLost
 import mailbox.core.Status
 import mailbox.core.Step
@@ -300,6 +301,98 @@ class EngineTest {
         repeat(3) { a.engine.sync(); b.engine.sync() }
         assertNull(a.contact("b"))
         assertNotEquals(true, b.contact("a")?.connected)
+    }
+
+    @Test
+    @DisplayName("이미 쓴 초대로는 연결하지 않고, 기존 연결도 그대로다")
+    fun usedInvite() = runBlocking {
+        listOf(a, b).forEach { it.connect() }
+        val invite = a.engine.createInvite("b")
+        assertEquals(InviteCheck.Mine, a.engine.checkInvite(invite))
+        assertEquals(InviteCheck.New, b.engine.acceptInvite(invite, "a"))
+        repeat(3) { a.engine.sync(); b.engine.sync() }
+        b.restart()
+        b.connect()
+        assertEquals(InviteCheck.Used, b.engine.acceptInvite(invite, "또 a"))
+        assertTrue(b.engine.pendingInvites().isEmpty())
+        repeat(3) { a.engine.sync(); b.engine.sync() }
+        assertEquals(0, a.conflicts)
+        a.open("b")
+        a.engine.send(a.id("b"), "그대로")
+        b.engine.sync()
+        assertEquals(listOf("그대로"), b.texts("a"))
+    }
+
+    @Test
+    @DisplayName("같은 사람과 또 연결하면 양쪽에서 알 수 있다")
+    fun samePersonTwice() = connected {
+        assertTrue(a.contact("b")!!.sameAs.isEmpty())
+        val again = a.engine.createInvite("b2")
+        assertEquals(InviteCheck.Known("a"), b.engine.checkInvite(again))
+        b.engine.acceptInvite(again, "a2")
+        repeat(3) { a.engine.sync(); b.engine.sync() }
+        assertEquals(listOf("b2"), a.contact("b")!!.sameAs)
+        assertEquals(listOf("a"), b.contact("a2")!!.sameAs)
+        a.engine.removeContact(a.id("b"))
+        assertTrue(a.contact("b2")!!.sameAs.isEmpty())
+        // 하나를 지워도 다른 대화는 그대로다.
+        a.open("b2")
+        a.engine.send(a.id("b2"), "여기로")
+        b.engine.sync()
+        assertEquals(listOf("여기로"), b.texts("a2"))
+    }
+
+    @Test
+    @DisplayName("상대를 지우면 대화, 이름, 열쇠가 남지 않고, 새 초대로 다시 연결할 수 있다")
+    fun removedContact() = connected {
+        a.open("b")
+        a.engine.send(a.id("b"), "하나")
+        b.open("a")
+        b.engine.send(b.id("a"), "둘")
+        val id = a.id("b")
+        a.engine.removeContact(id)
+        assertTrue(a.engine.contacts().isEmpty())
+        assertTrue(a.engine.conversations().isEmpty())
+        b.engine.send(b.id("a"), "못 받는 말")
+        a.restart()
+        a.connect()
+        assertTrue(a.engine.contacts().isEmpty())
+        JdbcDb(world.dir.resolve("a.db")).use { db ->
+            for (table in listOf("contact", "session", "received", "vaulted")) {
+                assertTrue(db.query("SELECT 1 FROM $table") { }.isEmpty(), table)
+            }
+            assertTrue(db.query("SELECT 1 FROM invite WHERE contact IS NOT NULL OR name != ''") { }.isEmpty())
+        }
+        val again = a.engine.createInvite("b2")
+        b.engine.acceptInvite(again, "a2")
+        repeat(3) { a.engine.sync(); b.engine.sync() }
+        a.open("b2")
+        a.engine.send(a.id("b2"), "다시")
+        b.engine.sync()
+        assertEquals(listOf("다시"), b.texts("a2"))
+    }
+
+    @Test
+    @DisplayName("상대를 지우다가 어디서 꺼져도 다시 지울 수 있다")
+    fun removalSurvivesKill() = runBlocking {
+        a.connect()
+        b.connect()
+        for (step in listOf(Step.DELETE_MARKED, Step.DELETE_WIPED, Step.DELETE_DONE, Step.MAIL_DELETED, Step.CONTACT_REMOVED)) {
+            link(a, b)
+            a.open("b")
+            a.engine.send(a.id("b"), "하나")
+            b.open("a")
+            b.engine.send(b.id("a"), "둘")
+            a.onStep = { if (it == step) throw Killed(it) }
+            val id = a.id("b")
+            assertThrows<Killed>(step.name) { runBlocking { a.engine.removeContact(id) } }
+            a.onStep = {}
+            a.restart()
+            a.connect()
+            a.engine.removeContact(id)
+            assertTrue(a.engine.contacts().isEmpty() && a.engine.conversations().isEmpty(), step.name)
+            b.engine.removeContact(b.id("a"))
+        }
     }
 
     @Test

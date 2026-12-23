@@ -94,6 +94,10 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
     fun peerIdentity(id: Long): IdentityKey? =
         db.query("SELECT identity FROM contact WHERE id = ? AND identity IS NOT NULL", id) { IdentityKey(it.blob(0)) }.firstOrNull()
 
+    /** 신원 키를 아는 상대의 번호와 그 키. */
+    fun identities(): Map<Long, IdentityKey> =
+        db.query("SELECT id, identity FROM contact WHERE identity IS NOT NULL") { it.long(0) to IdentityKey(it.blob(1)) }.toMap()
+
     fun setVerified(id: Long) = db.run("UPDATE contact SET verified = 1 WHERE id = ?", id)
 
     /** 새 설정. [settingId]가 있으면 상대에게 알려야 한다. */
@@ -150,6 +154,15 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
         "UPDATE invite SET state = ?, contact = ?, hello_hash = ?, prekey = NULL, signed = NULL, kyber = NULL WHERE id = ?",
         InviteState.JOINED.name, contact, helloHash, id,
     )
+
+    /** 상대의 초대를 다 썼다. 다시 비추면 알아볼 만큼만 남기고, 누구의 초대였는지는 지운다. */
+    fun finishInvite(id: Long, secretHash: ByteArray) {
+        db.run(
+            "UPDATE invite SET state = ?, secret = ?, fingerprint = ?, contact = NULL, name = '' WHERE id = ?",
+            InviteState.DONE.name, secretHash, ByteArray(0), id,
+        )
+        db.run("DELETE FROM outgoing WHERE invite = ?", id)
+    }
 
     fun removeInvite(id: Long) {
         db.run("DELETE FROM invite WHERE id = ?", id)

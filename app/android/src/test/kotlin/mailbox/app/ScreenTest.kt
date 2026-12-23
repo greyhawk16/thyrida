@@ -197,6 +197,43 @@ class ScreenTest {
     }
 
     @Test
+    fun sameQrAndSamePersonAndRemoval() {
+        joinAndOpen()
+        meetFriend()
+        fun scan(invite: String) {
+            compose.onNodeWithContentDescription("상대 추가").performClick()
+            tap("상대의 QR 비추기")
+            scanned = invite
+            tap("시험용 카메라")
+        }
+        scan(scanned)
+        see("이미 연결에 쓴 QR이에요")
+        picture("13-used")
+        tap("다른 QR 비추기")
+        scanned = runBlocking { friend.createInvite("나2") }.encode()
+        tap("시험용 카메라")
+        see("이미 연결한 지우님의 QR이에요")
+        picture("14-known")
+        field("상대 이름").performTextInput("지우 새것")
+        tap("그래도 연결하기")
+        see("지우님과 같은 사람")
+        picture("15-same")
+        tap("지우")
+        see("상대 확인")
+        tap("상대 확인")
+        see("지우 새것님과 같은 사람이에요")
+        compose.onNodeWithText("상대 지우기").performScrollTo()
+        picture("16-remove")
+        compose.onNodeWithText("상대 지우기").performClick()
+        see("지우님을 지울까요?")
+        tap("지우기")
+        see("상대와 대화를 지웠어요")
+        gone("같은 사람")
+        compose.onNodeWithText("지우 새것").assertExists()
+        compose.onNodeWithText("지우").assertDoesNotExist()
+    }
+
+    @Test
     fun shownInviteConnects() {
         joinAndOpen()
         tap("상대 추가하기")

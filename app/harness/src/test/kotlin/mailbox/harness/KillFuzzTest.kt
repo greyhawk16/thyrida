@@ -229,10 +229,26 @@ private class Scenario(seed: Int) : AutoCloseable {
         repeat(rnd.nextInt(60, 260)) { step() }
         settle()
         verify()
+        removeOne()
         tally.normal = sent.values.count { it.burn == false }
         tally.burn = sent.values.count { it.burn == true }
         tally.ciphertexts = world.keys.count
         tally
+    }
+
+    /** 한 상대를 지우는 동안 죽여도 끝까지 지워지고, 다른 상대와의 대화는 그대로다. */
+    private suspend fun removeOne() {
+        val (p, peer, other) = phones.shuffled(rnd)
+        val before = p.fullHistory(other.name).map { it.text }
+        val id = p.id(peer.name)
+        faulty = true
+        while (p.contact(peer.name) != null) online(p) { p.engine.removeContact(id) }
+        faulty = false
+        p.restart()
+        p.connect()
+        check(p.engine.contacts().map { it.name } == listOf(other.name)) { "wrong contact removed" }
+        check(p.engine.conversations().none { it.contact == id }) { "removed conversation is back" }
+        check(p.fullHistory(other.name).map { it.text } == before) { "other conversation changed" }
     }
 
     private suspend fun settle() {

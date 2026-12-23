@@ -45,14 +45,22 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
     launch { robot.run { KtorLink.dial(url, it) } }
     while (!robot.connected) delay(50)
 
-    val invite = robot.pendingInvites().firstNotNullOfOrNull { it.invite } ?: robot.createInvite("폰")
-    Path(page).writeText(html(ServerInvite(url, core.invite()).encode(), invite.encode()))
+    val join = ServerInvite(url, core.invite()).encode()
+    var shown = ""
+    // 초대는 한 번만 쓸 수 있으므로 쓰고 나면 새 QR로 바꾼다.
+    suspend fun showInvite() {
+        val invite = (robot.pendingInvites().firstNotNullOfOrNull { it.invite } ?: robot.createInvite("폰")).encode()
+        if (invite != shown) Path(page).writeText(html(join, invite))
+        shown = invite
+    }
+    showInvite()
     println("ready")
 
     launch {
         // 사라지는 메시지를 받으려면 대화를 열어 두어야 한다.
         while (true) {
             robot.contacts().filter { it.connected }.forEach { robot.openConversation(it.id) }
+            showInvite()
             delay(1_000)
         }
     }
@@ -64,7 +72,7 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
 
 private fun html(server: String, friend: String) = """
 <!DOCTYPE html>
-<html lang="ko"><meta charset="utf-8"><title>우편함 써 보기</title>
+<html lang="ko"><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>우편함 써 보기</title>
 <style>
 body { font: 17px/1.6 system-ui; margin: 40px auto; max-width: 860px; padding: 0 20px; color: #1a1d1b; background: #fafaf7 }
 main { display: grid; grid-template-columns: 1fr 1fr; gap: 48px } h2 { font-size: 20px }
@@ -74,7 +82,7 @@ svg { width: 100%; background: #fff; border-radius: 12px }
 <p>폰을 USB로 연결한 동안만 됩니다. 시험용이라 진짜 대화나 평소 쓰는 비밀번호는 넣지 마세요.</p>
 <main>
 <section><h2>1. 서버 가입</h2>${svg(server)}<p>앱을 처음 열면 나오는 카메라로 비추세요. 한 번만 쓸 수 있습니다.</p></section>
-<section><h2>2. 로봇과 연결</h2>${svg(friend)}<p>가입한 뒤 "상대 추가하기", "상대의 QR 비추기"로 비추세요. 보낸 말을 그대로 되돌려 줍니다.</p></section>
+<section><h2>2. 로봇과 연결</h2>${svg(friend)}<p>가입한 뒤 "상대 추가하기", "상대의 QR 비추기"로 비추세요. 한 번 쓰면 몇 초 뒤 새 QR로 바뀝니다. 보낸 말을 그대로 되돌려 줍니다.</p></section>
 </main></html>
 """.trimIndent()
 
