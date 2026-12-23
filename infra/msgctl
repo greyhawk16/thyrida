@@ -28,6 +28,17 @@ healthy() {
     return 1
 }
 
+# 처음 만든 서버는 몇 분 동안 이미지를 내려받는다.
+installed() {
+    docker inspect "$NAME" >/dev/null 2>&1 && return
+    echo "서버 프로그램이 아직 없다. 처음 설치하는 중이면 몇 분 뒤에 다시 한다. 오래 걸리면 다음을 본다:"
+    echo "  sudo tail -30 /var/log/cloud-init-output.log"
+    exit 1
+}
+
+case "${1:-}" in
+    invite | members | remove | status) installed ;;
+esac
 case "${1:-}" in
     invite) server invite /data "$ADDRESS" ;;
     members) server members /data ;;

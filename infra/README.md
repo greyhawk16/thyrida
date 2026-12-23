@@ -11,7 +11,7 @@ AWS 서울 리전에 서버 한 대를 만든다. 명령은 모두 내 컴퓨터
 
 설치할 것:
 
-- [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.32 이상
+- [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.32 이상. 이름이 `awscli-bundle`인 옛 설치 파일은 1 버전이라 쓸 수 없다
 - [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 이상
 
@@ -30,15 +30,16 @@ AWS 서울 리전에 서버 한 대를 만든다. 명령은 모두 내 컴퓨터
 ```
 git clone https://github.com/greyhawk16/mailbox-messenger
 cd mailbox-messenger/infra
-aws login --region ap-northeast-2
-eval "$(aws configure export-credentials --format env)"
+aws login --profile mailbox --region ap-northeast-2
+eval "$(aws configure export-credentials --profile mailbox --format env)"
+aws sts get-caller-identity --query Arn
 terraform init
 terraform apply
 ```
 
-`aws login`이 브라우저를 열면 `mailbox-deploy`로 로그인한다. `eval` 줄은 로그인한 권한을 이 터미널에만 잠깐 빌려준다. 도중에 권한이 만료됐다고 나오면 새 터미널에서 `aws login`부터 다시 한다.
+`aws login`이 브라우저를 열면 `mailbox-deploy`로 로그인한다. `eval` 줄은 로그인한 권한을 이 터미널에만 잠깐 빌려준다. 마지막 줄의 결과가 `:user/mailbox-deploy`로 끝나는지 본다. `:root`면 멈추고 다시 로그인한다. 도중에 권한이 만료됐다고 나오면 `eval` 줄을, 그래도 안 되면 `aws login`부터 다시 한다.
 
-만들 것의 목록이 나오면 확인하고 `yes`를 입력한다. 끝나면 서버 주소(`address`)와 접속 명령(`connect`)이 나온다. 서버가 준비되기까지 몇 분 더 걸린다.
+만들 것의 목록이 나오면 `Plan: 14 to add, 0 to change, 0 to destroy`인지 확인하고 `yes`를 입력한다. 끝나면 서버 주소(`address`)와 접속 명령(`connect`)이 나온다. 서버가 준비되기까지 몇 분 더 걸린다.
 
 **`terraform.tfstate` 파일을 지우지 않는다.** 만든 것의 목록이라, 없으면 Terraform으로 고치거나 지울 수 없다. 비밀값은 들어 있지 않다.
 
@@ -76,7 +77,7 @@ QR과 9단어 문구가 나온다. 폰에서 앱을 열고 QR을 비추거나 �
 sudo dnf upgrade --releasever=latest -y && sudo reboot
 ```
 
-일이 끝나면 내 컴퓨터에서 `aws logout`을 한다.
+일이 끝나면 내 컴퓨터에서 `aws logout --profile mailbox`을 한다.
 
 ## 서버 없애기
 
