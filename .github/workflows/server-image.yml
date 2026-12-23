@@ -1,0 +1,28 @@
+# v1.2.3 같은 태그를 올리면 서버를 시험하고 이미지를 ghcr.io에 올린다. msgctl update가 받는 이미지다.
+name: 서버 이미지
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      # 서버만 만들므로 Android 모듈은 뺀다.
+      - run: env -u ANDROID_HOME ./gradlew :protocol:test :server:test :server:installDist
+      - name: 이미지를 만들어 올린다
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          image=ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}
+          docker build -f infra/Dockerfile --build-arg "VERSION=${GITHUB_REF_NAME#v}" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$image" .
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
