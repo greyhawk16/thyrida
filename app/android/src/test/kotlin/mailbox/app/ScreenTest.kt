@@ -372,6 +372,56 @@ class ScreenTest {
         see("받음")
     }
 
+    /** 영어 소개 페이지에 쓰는 그림. */
+    @Test
+    fun englishPictures() {
+        start()
+        see("서버 초대 QR")
+        tap("English")
+        see("Scan your server invite")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("Suggested password")
+        field(tr("비밀번호")).performTextInput(PASSWORD)
+        field(tr("한 번 더")).performTextInput(PASSWORD)
+        picture("en/2-password")
+        compose.onNodeWithText(tr("가입하기")).performScrollTo().performClick()
+        see(tr("아직 연결한 상대가 없어요"))
+
+        val invite = runBlocking { friend.createInvite("Alex") }
+        tap(tr("상대 추가하기"))
+        tap(tr("상대의 QR 비추기"))
+        scanned = invite.encode()
+        tap("시험용 카메라")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(tr("상대 이름")) and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        field(tr("상대 이름")).performTextInput("Jamie")
+        tap(tr("연결하기"))
+        see("Jamie")
+        compose.waitUntil(5_000) { runBlocking { friend.contacts().singleOrNull()?.connected == true } }
+        friendSends("Hey, did you get there?")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1").fetchSemanticsNodes().isNotEmpty() }
+        tap("Jamie")
+        see("Hey, did you get there?")
+        val send = { text: String ->
+            field(tr("메시지")).performTextInput(text)
+            compose.onNodeWithContentDescription(tr("보내기")).performClick()
+        }
+        send("Yes, just arrived. I'm at the cafe by the station.")
+        see(tr("받음"))
+        tap(tr("상대 확인"))
+        see(tr("사라지는 메시지"))
+        picture("en/7-burn")
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        see(tr("남겨 두고 켜기"))
+        tap(tr("남겨 두고 켜기"))
+        gone(tr("사라지는 메시지 · 상대에게 적용 중"))
+        compose.onNodeWithContentDescription(tr("뒤로")).performClick()
+        send("This one should disappear.")
+        see("${tr("저장 안 함")} · ${tr("받음")}")
+        picture("en/5-chat")
+        messenger.setLanguage(Language.KOREAN)
+    }
+
     @Test
     fun spokenPhraseJoins() {
         start()
