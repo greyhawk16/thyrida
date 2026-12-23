@@ -96,6 +96,7 @@ static struct {
     struct helper helpers[MAX_HELPERS];
     void (*share)(void);
     int ready, round, busy;
+    int only; // 이 번호(1부터)의 스레드만 받는다. 0이면 모두 받는다.
 } state;
 
 static void park(int signal) {
@@ -228,14 +229,32 @@ static size_t table_span(void) {
     return state.page * (state.page / 8);
 }
 
-// 보통 페이지로 받는다. 받은 덩어리는 chunks에 쌓는다.
+// 받은 덩어리는 chunks에 쌓는다.
+static int take_chunk(void) {
+    const long at = map_new(FLUSH_CHUNK, PROT_READ | PROT_WRITE, MAP_POPULATE);
+    if (at == 0) return 0;
+    const int i = __atomic_fetch_add(&state.taken, 1, __ATOMIC_RELAXED);
+    if (i >= MAX_CHUNKS) return 0;
+    state.chunks[i] = at;
+    return 1;
+}
+
+// 보통 페이지로 받는다.
 static void take_page_share(void) {
     while (now_ms() < state.end && __atomic_fetch_sub(&state.budget, FLUSH_CHUNK >> 10, __ATOMIC_RELAXED) > 0) {
-        const long at = map_new(FLUSH_CHUNK, PROT_READ | PROT_WRITE, MAP_POPULATE);
-        if (at == 0) return;
-        const int i = __atomic_fetch_add(&state.taken, 1, __ATOMIC_RELAXED);
-        if (i >= MAX_CHUNKS) return;
-        state.chunks[i] = at;
+        if (!take_chunk()) return;
+    }
+}
+
+// 이 CPU가 따로 쥔 페이지를 다 받는다. 따로 쥔 것은 빈 메모리로 세지 않으므로, 받은 만큼 빈 메모리가 줄기 시작하면 다 나온 것이다.
+static void take_own_share(void) {
+    long before = free_kb();
+    int dry = 0;
+    for (long left = SWAP_KB / state.ready; left > 0 && dry < 2 && now_ms() < state.end; left -= FLUSH_CHUNK >> 10) {
+        if (!take_chunk()) return;
+        const long after = free_kb();
+        dry = before - after >= FLUSH_CHUNK >> 11 ? dry + 1 : 0;
+        before = after;
     }
 }
 
@@ -259,7 +278,7 @@ static void *help(void *number) {
     __atomic_add_fetch(&state.ready, 1, __ATOMIC_RELEASE);
     for (int seen = 0;; seen++) {
         while (__atomic_load_n(&state.round, __ATOMIC_ACQUIRE) == seen) call(SYS_futex, (long)&state.round, FUTEX_WAIT_PRIVATE, seen, 0);
-        state.share();
+        if (state.only == 0 || state.only == (long)number + 1) state.share();
         __atomic_sub_fetch(&state.busy, 1, __ATOMIC_RELEASE);
     }
 }
@@ -280,6 +299,11 @@ static void together(void (*share)(void)) {
     call(SYS_futex, (long)&state.round, FUTEX_WAKE_PRIVATE, MAX_HELPERS, 0);
     if (state.ready == 0) share();
     while (__atomic_load_n(&state.busy, __ATOMIC_ACQUIRE) > 0) sleep_ms(1);
+}
+
+// 구역에 여유가 있을 때만 커널이 CPU가 쥔 것을 내주므로, 다른 CPU가 여유를 먼저 써 버리지 않게 하나씩 한다.
+static void take_own(void) {
+    for (state.only = MAX_HELPERS; state.only > 0; state.only--) if (state.helpers[state.only - 1].tid != 0) together(take_own_share);
 }
 
 static void take_pages(long kb) {
@@ -318,6 +342,7 @@ static void drop_tables(void) {
 // 다른 목록에서 꺼낸다. 한쪽을 돌려주고 다른 쪽을 그만큼 받으면, 남아 있던 페이지가 나오고 0인 페이지가 그 자리를 채운다.
 static void flush_free(void) {
     state.end = now_ms() + FLUSH_SECONDS * 1000L;
+    take_own();
     take_tables();
     // CPU가 따로 쥔 페이지는 빈 메모리로 세지 않으므로(수백 MB일 때도 있다) 한 번에 다 받지 못한다. 충분히 줄 때까지 다시 받는다.
     take_pages(free_kb() + FLUSH_EXTRA_KB);
@@ -325,7 +350,8 @@ static void flush_free(void) {
     for (int i = 0; i < SWAPS && now_ms() < state.end; i++) {
         drop_tables();
         take_pages(SWAP_KB + FLUSH_EXTRA_KB);
-        drop_pages(SWAP_KB);
+        drop_pages(SWAP_KB * 2);
+        take_own();
         take_tables();
     }
 }
