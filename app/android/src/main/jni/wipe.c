@@ -7,6 +7,7 @@
 // 2. 구역마다 실제로 쓰인 페이지만 덮어쓴다. 예약만 한 구역까지 쓰면 메모리가 모자란다.
 // 3. 빈 메모리를 받아 지운다. GC와 malloc이 잠그기 전에 돌려준 페이지에도 대화와 열쇠가 있는데,
 //    그 페이지는 이미 이 앱의 것이 아니라서 2로는 지울 수 없다. 커널은 페이지를 내줄 때 0으로 채운다.
+//    GC가 돌려주는 것은 guard.c가 먼저 지운다. 커널이 페이지를 옮기고 남긴 옛 자리는 여기서만 지울 수 있다.
 // 4. SIGKILL로 끝낸다. 도중에 멈추면 알람이 끝낸다.
 //
 // 스레드를 세운 뒤에는 malloc을 부르지 않는다. 선 스레드가 malloc의 잠금을 쥐고 있으면 영영 기다린다.
@@ -27,9 +28,9 @@
 #define PARK_SIGNAL (SIGRTMAX - 3)
 #define LIMIT_SECONDS 5
 #define FLUSH_SECONDS 2
-#define FLUSH_CHUNK (16L << 20)
-// 이만큼은 남긴다. 다 받으면 시스템이 다른 앱을 끝낸다.
-#define FLUSH_LEAVE_KB (64L << 10)
+#define FLUSH_CHUNK (8L << 20)
+// 처음에 비어 있던 것보다 이만큼 더 받는다. 그동안 커널이 캐시를 비워 새로 내놓는 페이지가 섞이기 때문이다.
+#define FLUSH_EXTRA_KB (64L << 10)
 
 static long call6(long n, long a, long b, long c, long d, long e, long f) {
 #if defined(__aarch64__)
@@ -187,10 +188,16 @@ static long now_ms(void) {
     return t.tv_sec * 1000L + t.tv_nsec / 1000000;
 }
 
-// 다른 앱이 쓰는 메모리는 건드리지 않고 비어 있는 것만 받는다. 받은 것은 끝날 때 0인 채로 돌아간다.
-static void flush_free(void) {
+// 비어 있는 메모리를 모두 받는다. 조금 남겨 두면 GC가 막 돌려준 페이지가 거기에 남을 수 있다.
+// 받은 것은 끝날 때 0인 채로 돌아간다. 시간 안에 못 받은 것은 남는다.
+// CPU마다 막 돌아온 페이지를 따로 쥐고 있으므로 CPU를 옮겨 가며 받는다.
+static void flush_free(int cpus) {
     const long end = now_ms() + FLUSH_SECONDS * 1000L;
-    while (now_ms() < end && free_kb() > FLUSH_LEAVE_KB + (FLUSH_CHUNK >> 10)) {
+    int cpu = 0;
+    for (long left = free_kb() + FLUSH_EXTRA_KB; left > 0 && now_ms() < end; left -= FLUSH_CHUNK >> 10) {
+        const uint64_t mask = 1ULL << cpu;
+        call(SYS_sched_setaffinity, 0, sizeof(mask), (long)&mask, 0);
+        cpu = (cpu + 1) % cpus;
         const long at = call6(SYS_mmap, 0, FLUSH_CHUNK, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
         if (at < 0 && at > -4096) return;
@@ -233,6 +240,8 @@ static void *wipe(void *unused) {
     char here = 0;
     const size_t page = (size_t)sysconf(_SC_PAGESIZE);
     const pid_t pid = getpid();
+    const long configured = sysconf(_SC_NPROCESSORS_CONF);
+    const int cpus = configured < 1 ? 1 : configured > 64 ? 64 : (int)configured;
 
     on_signal(SIGALRM, SIG_DFL);
     alarm(LIMIT_SECONDS);
@@ -250,7 +259,7 @@ static void *wipe(void *unused) {
     wipe_maps(pagemap, page, 0, &here);
     wipe_maps(pagemap, page, 1, &here);
 
-    flush_free();
+    flush_free(cpus);
 #ifdef WIPE_HOLD
     for (;;) call(SYS_ppoll, 0, 0, 0, 0);
 #endif
