@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
@@ -33,72 +34,74 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import mailbox.app.Language
 import mailbox.app.Stage
+import mailbox.app.tr
 import mailbox.core.Passwords
 
 @Composable
-fun JoinPage(error: String?, onInvite: (String) -> Unit) = FocusPage("서버 초대 QR을 비춰 주세요") {
+fun JoinPage(error: String?, onLanguage: (Language) -> Unit, onInvite: (String) -> Unit) = FocusPage(tr("서버 초대 QR을 비춰 주세요")) {
+    LanguageChoice(onLanguage)
     ErrorNote(error)
     Scanner(onInvite)
     val code = remember { TextFieldState() }
     var typing by remember { mutableStateOf(false) }
     if (typing) {
         PrivateTyping(code, latin = true) {
-            OutlinedTextField(code, it.fillMaxWidth(), label = { Text("초대 코드") }, lineLimits = TextFieldLineLimits.SingleLine)
+            OutlinedTextField(code, it.fillMaxWidth(), label = { Text(tr("초대 코드")) }, lineLimits = TextFieldLineLimits.SingleLine)
         }
-        WideButton("이 코드로 가입하기", code.text.isNotBlank()) { onInvite(code.text.toString()) }
+        WideButton(tr("이 코드로 가입하기"), code.text.isNotBlank()) { onInvite(code.text.toString()) }
     } else {
-        InlineButton("코드를 직접 넣기") { typing = true }
+        InlineButton(tr("코드를 직접 넣기")) { typing = true }
     }
     Note(
-        "이 앱의 서버는 초대를 보낸 쪽에서 운영해요. 운영자는 대화 내용을 볼 수 없지만, 마음먹고 감시하면 누구와 언제 대화하는지 알 수 있어요. " +
-            "지난 대화는 암호화되어 그 서버에 보관되고, 서버가 없어지면 함께 사라져요.",
+        tr("이 앱의 서버는 초대를 보낸 쪽에서 운영해요. 운영자는 대화 내용을 볼 수 없지만, 마음먹고 감시하면 누구와 언제 대화하는지 알 수 있어요. 지난 대화는 암호화되어 그 서버에 보관되고, 서버가 없어지면 함께 사라져요."),
     )
 }
 
 @Composable
-fun NewPasswordPage(stage: Stage.NewPassword, onDone: (String) -> Unit) = FocusPage("비밀번호를 정해 주세요") {
+fun NewPasswordPage(stage: Stage.NewPassword, onDone: (String) -> Unit) = FocusPage(tr("비밀번호를 정해 주세요")) {
     // 단어를 종이에 적는 동안 화면이 꺼지면 앱이 끝나고 단어가 바뀐다.
     val screen = LocalView.current
     DisposableEffect(screen) {
         screen.keepScreenOn = true
         onDispose { screen.keepScreenOn = false }
     }
-    if (stage.invite == null) Note("가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요.")
-    var suggestion by remember { mutableStateOf(Passwords.suggest()) }
+    if (stage.invite == null) Note(tr("가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요."))
+    var suggestion by remember { mutableStateOf(Passwords.suggest(Language.current.words)) }
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Text("앱이 뽑은 비밀번호", style = MaterialTheme.typography.labelLarge)
+            Text(tr("앱이 뽑은 비밀번호"), style = MaterialTheme.typography.labelLarge)
             Text(suggestion, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.headlineSmall)
-            InlineButton("다른 단어 보기") { suggestion = Passwords.suggest() }
+            InlineButton(tr("다른 단어 보기")) { suggestion = Passwords.suggest(Language.current.words) }
         }
     }
-    Text("이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요.")
-    Note("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요.")
+    Text(tr("이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요."))
+    Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
     val first = remember { TextFieldState() }
     val second = remember { TextFieldState() }
     val typed = first.text.toString()
     val problem = if (typed.isEmpty()) null else Passwords.check(typed)
     val focus = LocalFocusManager.current
-    PasswordField(first, "비밀번호", !stage.busy) { focus.moveFocus(FocusDirection.Down) }
+    PasswordField(first, tr("비밀번호"), !stage.busy) { focus.moveFocus(FocusDirection.Down) }
     ErrorNote(problem?.let(::explain))
-    PasswordField(second, "한 번 더", !stage.busy) { focus.clearFocus() }
+    PasswordField(second, tr("한 번 더"), !stage.busy) { focus.clearFocus() }
     val same = Passwords.normalize(typed) == Passwords.normalize(second.text.toString())
-    if (problem == null && typed.isNotEmpty() && second.text.length >= typed.length && !same) ErrorNote("두 비밀번호가 달라요.")
+    if (problem == null && typed.isNotEmpty() && second.text.length >= typed.length && !same) ErrorNote(tr("두 비밀번호가 달라요."))
     ErrorNote(stage.error)
-    WideButton(if (stage.busy) "가입하는 중" else "가입하기", !stage.busy && typed.isNotEmpty() && problem == null && same) { onDone(typed) }
+    WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed.isNotEmpty() && problem == null && same) { onDone(typed) }
 }
 
 private fun explain(problem: Passwords.Problem) = when (problem) {
-    Passwords.Problem.TOO_SHORT -> "${Passwords.MIN_LENGTH}자 이상이어야 해요."
-    Passwords.Problem.DIGITS_ONLY -> "숫자만으로는 정할 수 없어요."
-    Passwords.Problem.REPEATED -> "같은 글자가 너무 많아요."
-    Passwords.Problem.TOO_FEW_WORDS -> "서로 다른 단어가 ${Passwords.WORDS}개 이상이어야 해요."
-    Passwords.Problem.COMMON -> "널리 알려진 비밀번호예요."
+    Passwords.Problem.TOO_SHORT -> tr("{0}자 이상이어야 해요.", Passwords.MIN_LENGTH)
+    Passwords.Problem.DIGITS_ONLY -> tr("숫자만으로는 정할 수 없어요.")
+    Passwords.Problem.REPEATED -> tr("같은 글자가 너무 많아요.")
+    Passwords.Problem.TOO_FEW_WORDS -> tr("서로 다른 단어가 {0}개 이상이어야 해요.", Passwords.WORDS)
+    Passwords.Problem.COMMON -> tr("널리 알려진 비밀번호예요.")
 }
 
 @Composable
-fun LockedPage(stage: Stage.Locked, onPassword: (String) -> Unit) = FocusPage("잠겨 있어요") {
+fun LockedPage(stage: Stage.Locked, onPassword: (String) -> Unit) = FocusPage(tr("잠겨 있어요")) {
     val password = remember { TextFieldState() }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(stage.waitUntil) {
@@ -109,29 +112,29 @@ fun LockedPage(stage: Stage.Locked, onPassword: (String) -> Unit) = FocusPage("�
     }
     val left = (stage.waitUntil - now + 999) / 1000
     val ready = !stage.busy && left <= 0 && password.text.isNotBlank()
-    PasswordField(password, "비밀번호", !stage.busy) { if (ready) onPassword(password.text.toString()) }
+    PasswordField(password, tr("비밀번호"), !stage.busy) { if (ready) onPassword(password.text.toString()) }
     ErrorNote(stage.error)
-    if (left > 0) Note("${duration(left)} 뒤에 다시 시도할 수 있어요.")
-    WideButton(if (stage.busy) "여는 중" else "열기", ready) { onPassword(password.text.toString()) }
+    if (left > 0) Note(tr("{0} 뒤에 다시 시도할 수 있어요.", duration(left)))
+    WideButton(if (stage.busy) tr("여는 중") else tr("열기"), ready) { onPassword(password.text.toString()) }
 }
 
-private fun duration(seconds: Long) = if (seconds >= 60) "${seconds / 60}분 ${seconds % 60}초" else "${seconds}초"
+private fun duration(seconds: Long) = if (seconds >= 60) tr("{0}분 {1}초", seconds / 60, seconds % 60) else tr("{0}초", seconds)
 
 @Composable
-fun DestroyedPage(onStartOver: () -> Unit) = FocusPage("모두 지웠어요") {
-    Text("비밀번호를 10번 틀려서 이 계정의 열쇠와 대화를 서버와 이 폰에서 영구히 지웠어요. 맞는 비밀번호로도 되돌릴 수 없어요.")
-    Note("다시 쓰려면 새 서버 초대를 받아 가입하고, 상대와도 다시 연결해야 해요.")
-    WideButton("새로 가입하기", onClick = onStartOver)
+fun DestroyedPage(onStartOver: () -> Unit) = FocusPage(tr("모두 지웠어요")) {
+    Text(tr("비밀번호를 10번 틀려서 이 계정의 열쇠와 대화를 서버와 이 폰에서 영구히 지웠어요. 맞는 비밀번호로도 되돌릴 수 없어요."))
+    Note(tr("다시 쓰려면 새 서버 초대를 받아 가입하고, 상대와도 다시 연결해야 해요."))
+    WideButton(tr("새로 가입하기"), onClick = onStartOver)
 }
 
 @Composable
-fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage("열 수 없어요") {
+fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage(tr("열 수 없어요")) {
     var asking by remember { mutableStateOf(false) }
     Text(reason)
-    Note("이 폰의 데이터는 아직 지우지 않았어요.")
-    InlineButton("이 폰의 데이터 지우기", danger = true) { asking = true }
+    Note(tr("이 폰의 데이터는 아직 지우지 않았어요."))
+    InlineButton(tr("이 폰의 데이터 지우기"), danger = true) { asking = true }
     if (asking) {
-        Confirm("이 폰의 데이터를 지울까요?", "이 폰에 있는 열쇠와 연락처를 지워요. 되돌릴 수 없고, 서버가 정상으로 돌아와도 이전 대화는 열 수 없어요.", "지우기", { asking = false }, onWipe)
+        Confirm(tr("이 폰의 데이터를 지울까요?"), tr("이 폰에 있는 열쇠와 연락처를 지워요. 되돌릴 수 없고, 서버가 정상으로 돌아와도 이전 대화는 열 수 없어요."), tr("지우기"), { asking = false }, onWipe)
     }
 }
 
@@ -143,7 +146,7 @@ private fun PasswordField(state: TextFieldState, label: String, enabled: Boolean
             OutlinedSecureTextField(
                 state, it.fillMaxWidth(), enabled = enabled, label = { Text(label) },
                 textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-                trailingIcon = { TextButton({ visible = !visible }) { Text(if (visible) "숨기기" else "보기") } },
+                trailingIcon = { TextButton({ visible = !visible }) { Text(if (visible) tr("숨기기") else tr("보기")) } },
                 onKeyboardAction = { onDone() },
             )
         }
@@ -163,4 +166,10 @@ fun WordChips(state: TextFieldState) {
             SuggestionChip({ state.setTextAndPlaceCursorAtEnd(text.dropLast(text.substringAfterLast(' ').length) + word + " ") }, { Text(word) })
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LanguageChoice(onChoose: (Language) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    for (language in Language.entries) FilterChip(language == Language.current, { onChoose(language) }, { Text(language.label) })
 }

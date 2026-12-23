@@ -39,6 +39,7 @@ import mailbox.app.Page
 import mailbox.app.R
 import mailbox.app.Session
 import mailbox.app.View
+import mailbox.app.tr
 import mailbox.core.Engine
 import mailbox.core.Message
 import mailbox.core.Status
@@ -49,18 +50,18 @@ fun ChatPage(view: View, session: Session, id: Long) {
     PageFrame(
         title = c.name,
         onBack = session::back,
-        actions = { TextButton({ session.go(Page.Person(id)) }) { Text(if (c.verified) "정보" else "상대 확인") } },
+        actions = { TextButton({ session.go(Page.Person(id)) }) { Text(if (c.verified) tr("정보") else tr("상대 확인")) } },
         bottom = {
             Column(Modifier.background(MaterialTheme.colorScheme.background).navigationBarsPadding().imePadding()) {
                 if (c.burn) {
                     Text(
-                        if (c.burnPending) "사라지는 메시지 · 상대에게 적용 중" else "사라지는 메시지 · 대화를 닫으면 없어져요",
+                        if (c.burnPending) tr("사라지는 메시지 · 상대에게 적용 중") else tr("사라지는 메시지 · 대화를 닫으면 없어져요"),
                         Modifier.fillMaxWidth().padding(top = 6.dp), MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
                     )
                 }
                 if (c.burnStopped) BurnStoppedBar(session, id)
-                if (c.connected) Composer(session, id, blocked = c.burnStopped, view.systemKeyboard) else Note("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요.")
+                if (c.connected) Composer(session, id, blocked = c.burnStopped, view.systemKeyboard) else Note(tr("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요."))
             }
         },
     ) { padding ->
@@ -104,13 +105,13 @@ private fun Bubble(m: Message) {
         )
         val status = when (m.status) {
             Status.RECEIVED -> null
-            Status.SENDING -> "보내는 중"
-            Status.SENT -> "보냄"
-            Status.DELIVERED -> "받음"
-            Status.UNCONFIRMED -> "전송 확인 불가"
+            Status.SENDING -> tr("보내는 중")
+            Status.SENT -> tr("보냄")
+            Status.DELIVERED -> tr("받음")
+            Status.UNCONFIRMED -> tr("전송 확인 불가")
         }
         Text(
-            listOfNotNull("저장 안 함".takeIf { m.burn }, status, clockTime(m.time)).joinToString(" · "),
+            listOfNotNull(tr("저장 안 함").takeIf { m.burn }, status, clockTime(m.time)).joinToString(" · "),
             Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             if (m.status == Status.UNCONFIRMED) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
         )
@@ -123,12 +124,12 @@ private fun BurnStoppedBar(session: Session, contact: Long) = Column(
     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 10.dp),
 ) {
     Text(
-        "상대가 사라지는 메시지를 껐어요. 이제부터 주고받는 메시지는 두 사람의 보관함에 저장돼요.",
+        tr("상대가 사라지는 메시지를 껐어요. 이제부터 주고받는 메시지는 두 사람의 보관함에 저장돼요."),
         color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
     )
     Row(Modifier.fillMaxWidth(), Arrangement.End) {
-        TextButton({ session.confirmBurnStopped(contact) }) { Text("저장돼도 괜찮아요") }
-        TextButton({ session.setBurn(contact, true) }) { Text("다시 켜기") }
+        TextButton({ session.confirmBurnStopped(contact) }) { Text(tr("저장돼도 괜찮아요")) }
+        TextButton({ session.setBurn(contact, true) }) { Text(tr("다시 켜기")) }
     }
 }
 
@@ -142,9 +143,9 @@ private fun Composer(session: Session, contact: Long, blocked: Boolean, systemKe
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
     PrivateTyping(typed, multiline = true, system = systemKeyboard) {
         OutlinedTextField(
-            typed, it.weight(1f), placeholder = { Text("메시지") }, shape = RoundedCornerShape(24.dp),
+            typed, it.weight(1f), placeholder = { Text(tr("메시지")) }, shape = RoundedCornerShape(24.dp),
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
-            isError = tooLong, supportingText = if (tooLong) ({ Text("너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요.") }) else null,
+            isError = tooLong, supportingText = if (tooLong) ({ Text(tr("너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요.")) }) else null,
         )
     }
     FilledIconButton({
@@ -153,5 +154,5 @@ private fun Composer(session: Session, contact: Long, blocked: Boolean, systemKe
             sending = false
             if (stored) typed.clearText()
         }
-    }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), "보내기") }
+    }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }

@@ -10,17 +10,18 @@ import java.math.BigInteger
  * QR과 달리 상대 공개키의 지문이 없어, 중간에 끼어든 사람은 안전 번호를 비교해야 알 수 있다.
  */
 class Phrase private constructor(internal val bits: ByteArray) {
-    val words: List<String>
-        get() {
-            var n = BigInteger(1, bits).shiftLeft(CHECK_BITS).or(BigInteger.valueOf(check(bits)))
-            return List(WORDS) {
-                val word = Passwords.words[n.toInt() and 0x7ff]
-                n = n.shiftRight(11)
-                word
-            }.reversed()
-        }
+    /** 어느 언어의 단어로 불러 줘도 받는 쪽은 같은 문구로 읽는다. */
+    fun words(words: Passwords.Words): List<String> {
+        var n = BigInteger(1, bits).shiftLeft(CHECK_BITS).or(BigInteger.valueOf(check(bits)))
+        return List(WORDS) {
+            val word = words.list[n.toInt() and 0x7ff]
+            n = n.shiftRight(11)
+            word
+        }.reversed()
+    }
 
-    override fun toString() = words.joinToString(" ")
+    override fun equals(other: Any?) = other is Phrase && bits.contentEquals(other.bits)
+    override fun hashCode() = bits.contentHashCode()
 
     /** 오래 걸린다(폰에서 약 0.3초). */
     fun invite(hash: PasswordHash) = Invite(hash.argon2id(bits, SALT), null)
@@ -37,12 +38,11 @@ class Phrase private constructor(internal val bits: ByteArray) {
 
         /** 단어가 6개가 아니거나 목록에 없거나 잘못 들은 단어가 있으면 null. 잘못 들은 것은 넷 중 셋만 알아챈다. */
         fun parse(text: String): Phrase? {
-            val words = Passwords.normalize(text).split(" ")
+            val words = Passwords.normalize(text).lowercase().split(" ")
             if (words.size != WORDS) return null
             var n = BigInteger.ZERO
             for (word in words) {
-                val at = Passwords.words.indexOf(word)
-                if (at < 0) return null
+                val at = Passwords.Words.entries.map { it.list.indexOf(word) }.firstOrNull { it >= 0 } ?: return null
                 n = n.shiftLeft(11).or(BigInteger.valueOf(at.toLong()))
             }
             val raw = n.shiftRight(CHECK_BITS).toByteArray()

@@ -19,10 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import mailbox.app.Language
 import mailbox.app.Messenger
 import mailbox.app.Page
 import mailbox.app.Session
 import mailbox.app.Stage
+import mailbox.app.tr
 
 @Composable
 fun App(messenger: Messenger) = AppTheme {
@@ -30,10 +32,10 @@ fun App(messenger: Messenger) = AppTheme {
         val stage by messenger.stage.collectAsState()
         when (val s = stage) {
             Stage.Loading -> Unit
-            is Stage.Join -> JoinPage(s.error, messenger::readInvite)
+            is Stage.Join -> JoinPage(s.error, messenger::setLanguage, messenger::readInvite)
             is Stage.NewPassword -> NewPasswordPage(s, messenger::setPassword)
             is Stage.Locked -> LockedPage(s, messenger::tryPassword)
-            is Stage.Open -> OpenPages(s.session, messenger::lock)
+            is Stage.Open -> OpenPages(s.session, messenger::lock, messenger::setLanguage)
             Stage.Destroyed -> DestroyedPage(messenger::startOver)
             is Stage.Unusable -> UnusablePage(s.reason, messenger::wipe)
         }
@@ -41,7 +43,7 @@ fun App(messenger: Messenger) = AppTheme {
 }
 
 @Composable
-private fun OpenPages(session: Session, onLock: () -> Unit) {
+private fun OpenPages(session: Session, onLock: () -> Unit, onLanguage: (Language) -> Unit) {
     val view by session.view.collectAsState()
     BackHandler(enabled = view.pages.size > 1, onBack = session::back)
     Box(Modifier.fillMaxSize()) {
@@ -54,7 +56,7 @@ private fun OpenPages(session: Session, onLock: () -> Unit) {
             Page.ScanInvite -> ScanInvitePage(session)
             is Page.TypePhrase -> TypePhrasePage(session, page.name)
             is Page.Verify -> VerifyPage(view, session, page.contact)
-            Page.Settings -> SettingsPage(view, session, onLock)
+            Page.Settings -> SettingsPage(view, session, onLock, onLanguage)
         }
         view.notice?.let { text ->
             LaunchedEffect(text) {
@@ -63,7 +65,7 @@ private fun OpenPages(session: Session, onLock: () -> Unit) {
             }
             Snackbar(
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),
-                action = { TextButton({ session.notify(null) }) { Text("닫기") } },
+                action = { TextButton({ session.notify(null) }) { Text(tr("닫기")) } },
             ) { Text(text) }
         }
         // 끊기면 원격으로 잠겼는지 알 수 없으므로 대화를 가린다.
@@ -71,8 +73,8 @@ private fun OpenPages(session: Session, onLock: () -> Unit) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Centered {
                     CircularProgressIndicator()
-                    Text(if (view.loaded) "연결이 끊겨서 대화를 가렸어요" else "연결하는 중")
-                    Note("30초 안에 연결되지 않으면 앱을 잠가요.")
+                    Text(if (view.loaded) tr("연결이 끊겨서 대화를 가렸어요") else tr("연결하는 중"))
+                    Note(tr("30초 안에 연결되지 않으면 앱을 잠가요."))
                 }
             }
         }

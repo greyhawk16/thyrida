@@ -35,6 +35,7 @@ import mailbox.core.Invite
 import mailbox.core.LinkListener
 import mailbox.core.LinkLost
 import mailbox.core.PasswordHash
+import mailbox.core.Passwords
 import mailbox.core.Phrase
 import mailbox.core.UnlockResult
 import mailbox.harness.JdbcDb
@@ -83,6 +84,7 @@ class ScreenTest {
         override val keys = SoftKeys(dir.resolve("me.keys"))
         override val state = AtomicStateFile(dir.resolve("me.lock").toFile())
         override val hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) }
+        override var language: String? = null
         override fun openDatabase(key: ByteArray) = JdbcDb(dir.resolve("me.db"), durable = false)
         override fun deleteDatabase() = listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("me.db$it")) }
         override suspend fun dial(url: String, listener: LinkListener) =
@@ -295,6 +297,43 @@ class ScreenTest {
     }
 
     @Test
+    fun englishFromSettings() {
+        joinAndOpen()
+        meetFriend()
+        compose.onNodeWithContentDescription("설정").performClick()
+        tap("English")
+        see("Auto-lock")
+        picture("20-settings-en")
+        compose.onNodeWithContentDescription("Back").performClick()
+        see("Not verified")
+        friendSends("hello")
+        tap("지우")
+        see("hello")
+        picture("21-chat-en")
+        field("Message").performClick()
+        // 영어에서는 영어 글자판부터 나온다.
+        keys("h", "i", "Symbols and numbers", "1", "한/영", "Space", "Send")
+        see("Delivered")
+        picture("22-keyboard-en")
+        assertEquals("hi1 ", runBlocking { friend.history(friend.contacts().single().id).last().text })
+        messenger.setLanguage(Language.KOREAN)
+        see("받음")
+    }
+
+    @Test
+    fun englishBeforeJoining() {
+        start()
+        see("서버 초대 QR")
+        picture("23-join")
+        tap("English")
+        see("Scan your server invite")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("Suggested password")
+        picture("24-password-en")
+    }
+
+    @Test
     fun passwordUsesOwnKeyboard() {
         start()
         scanned = ServerInvite("test", core.invite()).encode()
@@ -330,8 +369,10 @@ class ScreenTest {
         field("상대 이름").performTextInput("하준")
         tap("문구 만들기")
         see("전화로 불러 주세요")
+        tap("English")
+        see("한국어")
         picture("10-phrase")
-        val shown = (messenger.stage.value as Stage.Open).session.view.value.invites.single().phrase!!.toString()
+        val shown = (messenger.stage.value as Stage.Open).session.view.value.invites.single().phrase!!.words(Passwords.Words.KOREAN).joinToString(" ")
         runBlocking { friend.acceptInvite(Phrase.parse(shown)!!.invite(FakePlatform().hash), "나") }
         see("이 초대는 끝났어요")
         compose.onNodeWithContentDescription("뒤로").performClick()
@@ -359,14 +400,14 @@ class ScreenTest {
         tap("상대 추가하기")
         tap("들은 문구 입력하기")
         // 다른 문구를 넣으면 연결되지 않으므로 다시 입력한다.
-        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(Phrase.random().toString())
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(Phrase.random().words(Passwords.Words.KOREAN).joinToString(" "))
         field("상대 이름").performTextInput("하준")
         tap("연결하기")
         see("상대의 응답을 기다리는 중")
         tap("하준")
         see("문구를 다시 확인하세요")
         tap("문구 다시 입력하기")
-        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(phrase.toString())
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(phrase.words(Passwords.Words.ENGLISH).joinToString(" "))
         picture("12-typed")
         tap("연결하기")
         see("하준")

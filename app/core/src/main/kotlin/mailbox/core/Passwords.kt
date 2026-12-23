@@ -11,14 +11,19 @@ object Passwords {
 
     enum class Problem { TOO_SHORT, DIGITS_ONLY, REPEATED, TOO_FEW_WORDS, COMMON }
 
-    /** BIP39 한국어 단어 2,048개. */
-    val words: List<String> by lazy { lines("words-ko.txt") }
-    private val wordSet by lazy { words.toHashSet() }
+    /** BIP39 단어 2,048개. 같은 자리의 단어는 언어가 달라도 같은 값이다. */
+    enum class Words(private val file: String) {
+        KOREAN("words-ko.txt"), ENGLISH("words-en.txt");
+
+        val list: List<String> by lazy { lines(file) }
+        internal val set by lazy { list.toHashSet() }
+    }
+
     private val common by lazy { lines("common-passwords.txt").toHashSet() }
     private val random = SecureRandom()
 
-    fun suggest(): String =
-        generateSequence { List(WORDS) { words[random.nextInt(words.size)] }.joinToString(" ") }.first { check(it) == null }
+    fun suggest(words: Words): String =
+        generateSequence { List(WORDS) { words.list[random.nextInt(words.list.size)] }.joinToString(" ") }.first { check(it) == null }
 
     /** 키보드에 따라 한글이 자모로 풀려 오거나 빈칸이 더 들어가도 같은 비밀번호가 되게 한다. */
     fun normalize(password: String): String =
@@ -32,7 +37,7 @@ object Passwords {
             text.length < MIN_LENGTH -> Problem.TOO_SHORT
             text.all { it.isDigit() || it == ' ' } -> Problem.DIGITS_ONLY
             text.toSet().size < 5 -> Problem.REPEATED
-            parts.all { it in wordSet } && parts.toSet().size < WORDS -> Problem.TOO_FEW_WORDS
+            Words.entries.any { words -> parts.all { it.lowercase() in words.set } } && parts.toSet().size < WORDS -> Problem.TOO_FEW_WORDS
             text.lowercase() in common -> Problem.COMMON
             else -> null
         }
@@ -43,7 +48,7 @@ object Passwords {
         val last = typed.substringAfterLast(' ')
         if (last.isEmpty()) return emptyList()
         val prefix = Normalizer.normalize(last, Normalizer.Form.NFD)
-        return words.asSequence().filter { it != last && Normalizer.normalize(it, Normalizer.Form.NFD).startsWith(prefix) }.take(limit).toList()
+        return Words.entries.asSequence().flatMap { it.list }.filter { it != last && Normalizer.normalize(it, Normalizer.Form.NFD).startsWith(prefix, ignoreCase = true) }.take(limit).toList()
     }
 
     private fun lines(name: String): List<String> =

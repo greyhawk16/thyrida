@@ -103,9 +103,9 @@ class Session(
             try {
                 engine.run { platform.dial(access.url, it) }
             } catch (_: AccessRefused) {
-                end("서버가 이 계정을 더는 받아 주지 않아요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요.")
+                end(tr("서버가 이 계정을 더는 받아 주지 않아요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."))
             } catch (_: VaultRolledBack) {
-                end("서버가 예전 대화 보관함을 돌려줬어요. 서버가 백업에서 복구됐거나 누군가 고쳤을 수 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요.")
+                end(tr("서버가 예전 대화 보관함을 돌려줬어요. 서버가 백업에서 복구됐거나 누군가 고쳤을 수 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."))
             }
         }
     }
@@ -154,13 +154,13 @@ class Session(
     }
 
     override fun onInviteConflict(contact: Long) {
-        notify("같은 초대에 두 사람이 응답해서 연결을 취소했어요. 다른 사람이 QR을 봤을 수 있어요. 새 초대를 만들어 주세요.")
+        notify(tr("같은 초대에 두 사람이 응답해서 연결을 취소했어요. 다른 사람이 QR을 봤을 수 있어요. 새 초대를 만들어 주세요."))
         state.update { v -> v.copy(pages = v.pages.filter { it != Page.Chat(contact) && it != Page.Person(contact) }) }
         act(null) { followPage() }
     }
 
-    override fun onUndecryptable(contact: Long) = notify("받은 메시지 하나를 풀 수 없어서 버렸어요. 상대에게 다시 보내 달라고 해 주세요.")
-    override fun onUpdateNeeded() = notify("상대가 더 새로운 앱으로 보낸 메시지가 있어요. 앱을 업데이트하면 보여요.")
+    override fun onUndecryptable(contact: Long) = notify(tr("받은 메시지 하나를 풀 수 없어서 버렸어요. 상대에게 다시 보내 달라고 해 주세요."))
+    override fun onUpdateNeeded() = notify(tr("상대가 더 새로운 앱으로 보낸 메시지가 있어요. 앱을 업데이트하면 보여요."))
 
     private fun mark() {
         stale.trySend(Unit)
@@ -233,7 +233,7 @@ class Session(
     }
 
     /** 보관함에 들어갔으면 [done]에 true를 준다. 그 전에 끊기면 false이고, 화면은 입력한 글을 지우지 않는다. */
-    fun send(contact: Long, text: String, done: (Boolean) -> Unit) = act("연결이 끊겨서 보냈는지 알 수 없어요. 다시 연결되면 대화에 있는지 확인해 주세요.") {
+    fun send(contact: Long, text: String, done: (Boolean) -> Unit) = act(tr("연결이 끊겨서 보냈는지 알 수 없어요. 다시 연결되면 대화에 있는지 확인해 주세요.")) {
         var stored = false
         try {
             if (followPage() == contact) {
@@ -255,19 +255,19 @@ class Session(
 
     fun confirmBurnStopped(contact: Long) = act { engine.confirmBurnStopped(contact) }
 
-    fun deleteConversation(contact: Long) = act("연결이 끊겼어요. 다시 연결되면 이어서 지워요.") {
+    fun deleteConversation(contact: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 이어서 지워요.")) {
         engine.deleteConversation(contact)
-        notify("서버에서 삭제됨")
+        notify(tr("서버에서 삭제됨"))
     }
 
     fun removeContact(contact: Long) {
         removing += contact
         home()
         state.update { v -> v.copy(people = v.people.filter { it.contact.id != contact }) }
-        act("연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요.") {
+        act(tr("연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요.")) {
             try {
                 engine.removeContact(contact)
-                notify("상대와 대화를 지웠어요.")
+                notify(tr("상대와 대화를 지웠어요."))
             } finally {
                 removing -= contact
             }
@@ -289,7 +289,7 @@ class Session(
     fun createPhrase(name: String) = act {
         val phrase = Phrase.random()
         engine.createInvite(name, phrase, phrase.invite(platform.hash))
-        show { it.phrase?.toString() == phrase.toString() }
+        show { it.phrase == phrase }
     }
 
     private suspend fun show(which: (PendingInvite) -> Boolean) {
@@ -327,9 +327,9 @@ class Session(
         act {
             when (engine.acceptInvite(phrase.invite(platform.hash), name)) {
                 InviteCheck.New, is InviteCheck.Known -> Unit
-                InviteCheck.Mine -> notify("내가 만든 문구예요. 상대가 자기 폰에 넣어야 해요.")
-                InviteCheck.Pending -> notify("이 문구로 이미 연결하는 중이에요.")
-                InviteCheck.Used -> notify("이미 연결에 쓴 문구예요. 상대에게 새 문구를 만들어 달라고 해 주세요.")
+                InviteCheck.Mine -> notify(tr("내가 만든 문구예요. 상대가 자기 폰에 넣어야 해요."))
+                InviteCheck.Pending -> notify(tr("이 문구로 이미 연결하는 중이에요."))
+                InviteCheck.Used -> notify(tr("이미 연결에 쓴 문구예요. 상대에게 새 문구를 만들어 달라고 해 주세요."))
             }
         }
     }
@@ -338,21 +338,21 @@ class Session(
         when (engine.verify(contact, code)) {
             Verification.MATCH -> {
                 back()
-                notify("확인했어요. 상대도 이 폰의 QR을 비추면 서로 확인한 거예요.")
+                notify(tr("확인했어요. 상대도 이 폰의 QR을 비추면 서로 확인한 거예요."))
             }
-            Verification.MISMATCH -> notify("안전 번호가 달라요. 다른 상대의 화면을 비춘 게 아니라면 누군가 중간에 끼어든 거예요. 이 대화를 쓰지 마세요.")
-            Verification.NOT_A_CODE -> notify("확인용 QR이 아니에요. 상대 폰에서 내 이름을 열고 \"QR로 확인하기\"를 눌러 달라고 해 주세요.")
+            Verification.MISMATCH -> notify(tr("안전 번호가 달라요. 다른 상대의 화면을 비춘 게 아니라면 누군가 중간에 끼어든 거예요. 이 대화를 쓰지 마세요."))
+            Verification.NOT_A_CODE -> notify(tr("확인용 QR이 아니에요. 상대 폰에서 내 이름을 열고 \"QR로 확인하기\"를 눌러 달라고 해 주세요."))
         }
     }
 
-    private fun act(lost: String? = "연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.", body: suspend () -> Unit) {
+    private fun act(lost: String? = tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요."), body: suspend () -> Unit) {
         scope.launch(io) {
             try {
                 body()
             } catch (_: LinkLost) {
                 if (lost != null) notify(lost)
             } catch (_: OutboxFull) {
-                notify("보내지 못한 메시지가 너무 많아요. 연결을 확인해 주세요.")
+                notify(tr("보내지 못한 메시지가 너무 많아요. 연결을 확인해 주세요."))
             }
             mark()
         }

@@ -17,6 +17,8 @@ interface Platform {
     val keys: DeviceKeys
     val state: StateFile
     val hash: PasswordHash
+    /** 사용자가 고른 언어. 고른 적이 없으면 null. */
+    var language: String?
     fun openDatabase(key: ByteArray): Db
     fun deleteDatabase()
     suspend fun dial(url: String, listener: LinkListener): Link
@@ -32,6 +34,11 @@ class AndroidPlatform(context: Context) : Platform {
     override val keys = KeystoreKeys()
     override val state = AtomicStateFile(File(dir, "lock"))
     override val hash = Argon2
+    private val chosen = File(dir, "language")
+    override var language: String?
+        get() = chosen.takeIf { it.exists() }?.readText()
+        set(tag) = if (tag == null) Unit.also { chosen.delete() } else chosen.writeText(tag)
+
     override fun openDatabase(key: ByteArray) = CipherDb(database, key)
     override fun deleteDatabase() = CipherDb.delete(database)
     override suspend fun dial(url: String, listener: LinkListener) = KtorLink.dial(url, listener)

@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import mailbox.app.Language
+import mailbox.app.tr
 import mailbox.core.Hangul
 
 /**
@@ -163,7 +165,7 @@ fun PrivateTyping(
         field(
             Modifier.onFocusChanged {
                 if (it.isFocused) {
-                    host.show(if (latin) Layer.LATIN else Layer.HANGUL)
+                    host.show(if (latin || Language.current != Language.KOREAN) Layer.LATIN else Layer.HANGUL)
                     host.target = mine
                 } else if (host.target === mine) {
                     host.target = null
@@ -186,23 +188,23 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         for (c in rows[1]) Key("$c") { host.type(c) }
     }
     KeyRow {
-        Key(if (host.layer == Layer.SYMBOLS) (if (host.shift) "2/2" else "1/2") else "⇧", 1.5f, "윗글자", strong = host.shift) { host.shift = !host.shift }
+        Key(if (host.layer == Layer.SYMBOLS) (if (host.shift) "2/2" else "1/2") else "⇧", 1.5f, tr("윗글자"), strong = host.shift) { host.shift = !host.shift }
         for (c in rows[2]) Key("$c") { host.type(c) }
-        Key("⌫", 1.5f, "지우기", repeats = true) { host.erase() }
+        Key("⌫", 1.5f, tr("지우기"), repeats = true) { host.erase() }
     }
     KeyRow {
         val symbols = host.layer == Layer.SYMBOLS
-        Key(if (!symbols) "!12" else if (host.letters == Layer.LATIN) "ABC" else "가", 1.5f, "기호와 숫자") {
+        Key(if (!symbols) "!12" else if (host.letters == Layer.LATIN) "ABC" else "가", 1.5f, tr("기호와 숫자")) {
             host.show(if (symbols) host.letters else Layer.SYMBOLS)
         }
         Key("한/영", 1.5f) {
             host.show(if (symbols) host.letters else if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL)
         }
         Key(",") { host.type(',') }
-        Key("띄어쓰기", 3f) { host.type(' ') }
+        Key(tr("띄어쓰기"), 3f) { host.type(' ') }
         Key(".") { host.type('.') }
         Key("?") { host.type('?') }
-        if (target.multiline) Key("줄바꿈", 1.5f) { host.type('\n') } else Key("완료", 1.5f) { target.onDone() }
+        if (target.multiline) Key(tr("줄바꿈"), 1.5f) { host.type('\n') } else Key(tr("완료"), 1.5f) { target.onDone() }
     }
 }
 

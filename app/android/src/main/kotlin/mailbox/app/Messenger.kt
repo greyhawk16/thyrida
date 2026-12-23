@@ -42,6 +42,16 @@ class Messenger(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val offlineLimitMs: Long = 30_000,
 ) {
+    init {
+        Language.current = Language.of(platform.language)
+    }
+
+    /** 언어는 비밀번호를 묻는 화면에서도 필요하므로 암호화하지 않은 파일에 둔다. */
+    fun setLanguage(language: Language) {
+        platform.language = language.tag
+        Language.current = language
+    }
+
     private object Quiet : LinkListener {
         override fun onNewMail(mailbox: Id) = Unit
         override fun onClosed() = Unit
@@ -60,7 +70,7 @@ class Messenger(
                     Lock.State.READY -> Stage.Locked()
                 }
             } catch (_: Exception) {
-                Stage.Unusable("이 폰의 보안 칩에 있던 키를 쓸 수 없어요. 키가 없으면 이전 대화는 열 수 없어요.")
+                Stage.Unusable(tr("이 폰의 보안 칩에 있던 키를 쓸 수 없어요. 키가 없으면 이전 대화는 열 수 없어요."))
             }
         }
     }
@@ -69,7 +79,7 @@ class Messenger(
         current.value = try {
             Stage.NewPassword(ServerInvite.decode(text))
         } catch (_: MalformedException) {
-            Stage.Join("서버 초대가 아니에요. 서버를 운영하는 사람에게 받은 QR인지 확인해 주세요.")
+            Stage.Join(tr("서버 초대가 아니에요. 서버를 운영하는 사람에게 받은 QR인지 확인해 주세요."))
         }
     }
 
@@ -85,7 +95,7 @@ class Messenger(
                 }
                 unlock(password)
             } catch (_: AccessRefused) {
-                current.value = Stage.Join("이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요.")
+                current.value = Stage.Join(tr("이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요."))
             } catch (_: LinkLost) {
                 // 폰에는 이미 가입 중이라고 적혀 있으므로 초대를 다시 읽지 않고 잇는다.
                 current.value = Stage.NewPassword(null, error = NO_SERVER)
@@ -110,13 +120,13 @@ class Messenger(
         current.value = when (result) {
             is UnlockResult.Unlocked -> Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs, ::unusable) })
             is UnlockResult.Wrong -> Stage.Locked(
-                error = "비밀번호가 달라요. ${result.remaining}번 더 틀리면 모든 대화와 계정이 영구히 지워져요.",
+                error = tr("비밀번호가 달라요. {0}번 더 틀리면 모든 대화와 계정이 영구히 지워져요.", result.remaining),
                 waitUntil = after(result.waitSeconds),
             )
             is UnlockResult.Wait -> Stage.Locked(waitUntil = after(result.seconds))
             UnlockResult.Destroyed -> Stage.Destroyed
             UnlockResult.Missing -> Stage.Unusable(
-                "서버에 이 계정이 없어요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요.",
+                tr("서버에 이 계정이 없어요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."),
             )
         }
     }
@@ -146,6 +156,6 @@ class Messenger(
     }
 
     private companion object {
-        const val NO_SERVER = "서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요."
+        val NO_SERVER get() = tr("서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.")
     }
 }

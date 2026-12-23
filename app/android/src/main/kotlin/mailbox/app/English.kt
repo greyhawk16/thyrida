@@ -1,0 +1,347 @@
+package mailbox.app
+
+/** 한국어 문장과 영어 번역. `{0}`은 이름이나 숫자가 들어가는 자리다. */
+internal val ENGLISH_TEXTS = mapOf(
+    "서버가 이 계정을 더는 받아 주지 않아요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요." to
+        "The server no longer accepts this account. It may have been erased remotely, or the server may have a problem. Check with the person who runs the server first.",
+    "서버가 예전 대화 보관함을 돌려줬어요. 서버가 백업에서 복구됐거나 누군가 고쳤을 수 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요." to
+        "The server returned an old copy of your message vault. It may have been restored from a backup, or someone may have changed it. Check with the person who runs the server first.",
+    "같은 초대에 두 사람이 응답해서 연결을 취소했어요. 다른 사람이 QR을 봤을 수 있어요. 새 초대를 만들어 주세요." to
+        "Two people answered the same invite, so the connection was canceled. Someone else may have seen the QR code. Create a new invite.",
+    "받은 메시지 하나를 풀 수 없어서 버렸어요. 상대에게 다시 보내 달라고 해 주세요." to
+        "One message could not be decrypted and was discarded. Ask your contact to send it again.",
+    "상대가 더 새로운 앱으로 보낸 메시지가 있어요. 앱을 업데이트하면 보여요." to
+        "A contact sent a message from a newer version of the app. Update the app to see it.",
+    "연결이 끊겨서 보냈는지 알 수 없어요. 다시 연결되면 대화에 있는지 확인해 주세요." to
+        "The connection was lost, so the message may not have been sent. Check the chat once you are back online.",
+    "연결이 끊겼어요. 다시 연결되면 이어서 지워요." to
+        "Connection lost. Deleting will continue once you are back online.",
+    "서버에서 삭제됨" to
+        "Deleted from the server",
+    "연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요." to
+        "The connection was lost before the contact was fully deleted. Delete the contact again once you are back online.",
+    "상대와 대화를 지웠어요." to
+        "Contact and messages deleted.",
+    "내가 만든 문구예요. 상대가 자기 폰에 넣어야 해요." to
+        "You created this phrase. Your contact has to enter it on their phone.",
+    "이 문구로 이미 연결하는 중이에요." to
+        "Already connecting with this phrase.",
+    "이미 연결에 쓴 문구예요. 상대에게 새 문구를 만들어 달라고 해 주세요." to
+        "This phrase has already been used. Ask your contact to create a new one.",
+    "확인했어요. 상대도 이 폰의 QR을 비추면 서로 확인한 거예요." to
+        "Verified. Once your contact also scans the QR code on this phone, you have verified each other.",
+    "안전 번호가 달라요. 다른 상대의 화면을 비춘 게 아니라면 누군가 중간에 끼어든 거예요. 이 대화를 쓰지 마세요." to
+        "The safety numbers do not match. Unless you scanned a different person's screen, someone is intercepting this chat. Do not use it.",
+    "확인용 QR이 아니에요. 상대 폰에서 내 이름을 열고 \"QR로 확인하기\"를 눌러 달라고 해 주세요." to
+        "This is not a verification QR code. Ask your contact to open your name on their phone and tap \"Verify with QR\".",
+    "연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요." to
+        "Connection lost. Try again once you are back online.",
+    "보내지 못한 메시지가 너무 많아요. 연결을 확인해 주세요." to
+        "Too many unsent messages. Check your connection.",
+    "이 폰의 보안 칩에 있던 키를 쓸 수 없어요. 키가 없으면 이전 대화는 열 수 없어요." to
+        "The key in this phone's security chip can no longer be used. Without it, past messages cannot be opened.",
+    "서버 초대가 아니에요. 서버를 운영하는 사람에게 받은 QR인지 확인해 주세요." to
+        "This is not a server invite. Make sure you got this QR code from the person who runs the server.",
+    "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요." to
+        "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one.",
+    "비밀번호가 달라요. {0}번 더 틀리면 모든 대화와 계정이 영구히 지워져요." to
+        "Wrong password. Attempts left before all messages and your account are permanently erased: {0}.",
+    "서버에 이 계정이 없어요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요." to
+        "This account is not on the server. It may have been erased remotely, or the server may have a problem. Check with the person who runs the server first.",
+    "서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요." to
+        "Could not reach the server. Check your internet connection and try again.",
+    "서버 초대 QR을 비춰 주세요" to
+        "Scan your server invite",
+    "초대 코드" to
+        "Invite code",
+    "이 코드로 가입하기" to
+        "Join with this code",
+    "코드를 직접 넣기" to
+        "Type the code instead",
+    "이 앱의 서버는 초대를 보낸 쪽에서 운영해요. 운영자는 대화 내용을 볼 수 없지만, 마음먹고 감시하면 누구와 언제 대화하는지 알 수 있어요. 지난 대화는 암호화되어 그 서버에 보관되고, 서버가 없어지면 함께 사라져요." to
+        "The server is run by whoever invited you. They cannot read your messages, but if they choose to watch, they can learn who you talk to and when. Past messages are kept encrypted on that server and disappear if the server does.",
+    "비밀번호를 정해 주세요" to
+        "Choose a password",
+    "가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요." to
+        "The connection was lost while joining. Choose a password again to continue.",
+    "앱이 뽑은 비밀번호" to
+        "Suggested password",
+    "다른 단어 보기" to
+        "Show different words",
+    "이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요." to
+        "To use these words as your password, memorize them and type them into both fields below, including the spaces. You will type them every time you open the app. You can also choose your own password.",
+    "잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요." to
+        "A forgotten password cannot be recovered. After 10 wrong attempts, all messages and your account are permanently erased.",
+    "비밀번호" to
+        "Password",
+    "한 번 더" to
+        "Repeat password",
+    "두 비밀번호가 달라요." to
+        "The passwords do not match.",
+    "가입하는 중" to
+        "Joining",
+    "가입하기" to
+        "Join",
+    "{0}자 이상이어야 해요." to
+        "Use at least {0} characters.",
+    "숫자만으로는 정할 수 없어요." to
+        "Do not use only digits.",
+    "같은 글자가 너무 많아요." to
+        "Too many repeated characters.",
+    "서로 다른 단어가 {0}개 이상이어야 해요." to
+        "Use at least {0} different words.",
+    "널리 알려진 비밀번호예요." to
+        "This is a commonly used password.",
+    "잠겨 있어요" to
+        "Locked",
+    "{0} 뒤에 다시 시도할 수 있어요." to
+        "You can try again in {0}.",
+    "여는 중" to
+        "Unlocking",
+    "열기" to
+        "Unlock",
+    "{0}분 {1}초" to
+        "{0} min {1} s",
+    "{0}초" to
+        "{0} s",
+    "모두 지웠어요" to
+        "Everything was erased",
+    "비밀번호를 10번 틀려서 이 계정의 열쇠와 대화를 서버와 이 폰에서 영구히 지웠어요. 맞는 비밀번호로도 되돌릴 수 없어요." to
+        "After 10 wrong passwords, this account's keys and messages were permanently erased from the server and this phone. Even the correct password cannot bring them back.",
+    "다시 쓰려면 새 서버 초대를 받아 가입하고, 상대와도 다시 연결해야 해요." to
+        "To use the app again, join with a new server invite and reconnect with your contacts.",
+    "새로 가입하기" to
+        "Join again",
+    "열 수 없어요" to
+        "Cannot open",
+    "이 폰의 데이터는 아직 지우지 않았어요." to
+        "The data on this phone has not been erased.",
+    "이 폰의 데이터 지우기" to
+        "Erase data on this phone",
+    "이 폰의 데이터를 지울까요?" to
+        "Erase the data on this phone?",
+    "이 폰에 있는 열쇠와 연락처를 지워요. 되돌릴 수 없고, 서버가 정상으로 돌아와도 이전 대화는 열 수 없어요." to
+        "This erases the keys and contacts on this phone. It cannot be undone, and past messages cannot be opened even if the server recovers.",
+    "지우기" to
+        "Delete",
+    "숨기기" to
+        "Hide",
+    "보기" to
+        "Show",
+    "대화" to
+        "Chats",
+    "잠그기" to
+        "Lock",
+    "상대 추가" to
+        "Add contact",
+    "설정" to
+        "Settings",
+    "아직 연결한 상대가 없어요" to
+        "No contacts yet",
+    "한 사람이 초대를 만들고, 다른 사람이 그 초대를 쓰면 연결돼요." to
+        "One person creates an invite and the other uses it.",
+    "상대 추가하기" to
+        "Add a contact",
+    "연결을 마무리하는 중" to
+        "Finishing the connection",
+    "상대가 사라지는 메시지를 껐어요" to
+        "Contact turned off disappearing messages",
+    "사라지는 메시지가 왔어요" to
+        "New disappearing message",
+    "보내지 못한 메시지 있음. 대화를 열면 보내요" to
+        "Unsent messages. Open the chat to send them",
+    "{0}님과 같은 사람" to
+        "Same person as {0}",
+    "확인하지 않은 상대" to
+        "Not verified",
+    "상대가 초대를 쓰기를 기다리는 중" to
+        "Waiting for your contact to use the invite",
+    "상대의 응답을 기다리는 중" to
+        "Waiting for your contact to respond",
+    "내가 초대하기" to
+        "Invite someone",
+    "만나서 연결할 때는 QR을, 멀리 있을 때는 전화로 부를 문구를 쓰세요. 이름은 내 폰에서만 보여요." to
+        "Use a QR code when you meet in person, or a phrase to read out over the phone. The name is only shown on your phone.",
+    "QR 만들기" to
+        "Create QR code",
+    "문구 만들기" to
+        "Create phrase",
+    "초대받았을 때" to
+        "Got an invite?",
+    "상대의 QR 비추기" to
+        "Scan contact's QR code",
+    "들은 문구 입력하기" to
+        "Enter a phrase",
+    "상대 이름" to
+        "Contact name",
+    "초대" to
+        "Invite",
+    "이 초대는 끝났어요. 연결됐으면 대화 목록에 보여요." to
+        "This invite has ended. If you are connected, the contact is in your chat list.",
+    "상대의 응답을 기다리고 있어요. 상대도 앱을 열어야 해요." to
+        "Waiting for your contact to respond. They need to open the app too.",
+    "상대가 앱을 열었는데도 연결되지 않으면 다른 사람이 먼저 쓴 QR일 수 있어요. 이 초대를 거두고 새 QR을 만들어 달라고 해 주세요." to
+        "If your contact has the app open and you still are not connected, someone else may have used the QR code first. Cancel this invite and ask for a new QR code.",
+    "상대가 앱을 열었는데도 연결되지 않으면 문구를 다시 확인하세요." to
+        "If your contact has the app open and you still are not connected, check the phrase again.",
+    "문구 다시 입력하기" to
+        "Re-enter phrase",
+    "전화로 불러 주세요. 문자나 다른 메신저로 보내면 그 기록을 본 사람이 끼어들 수 있어요." to
+        "Read it out over the phone. If you send it by text or another messenger, anyone who sees it there could intercept the connection.",
+    "한 번만 쓸 수 있고 24시간 뒤에 끝나요. 연결한 뒤에는 안전 번호를 꼭 비교하세요." to
+        "It works once and expires in 24 hours. Always compare safety numbers after connecting.",
+    "상대에게 이 QR만 보여 주세요. 옆에서 찍은 사람이 먼저 연결할 수 있어요." to
+        "Show this QR code only to your contact. Anyone who photographs it could connect first.",
+    "한 번만 쓸 수 있고 24시간 뒤에 끝나요. 앱이 잠겨도 초대는 남아 있어요." to
+        "It works once and expires in 24 hours. It stays valid while the app is locked.",
+    "초대 거두기" to
+        "Cancel invite",
+    "상대 초대 QR이 아니에요." to
+        "This is not a contact invite.",
+    "QR을 확인하는 중" to
+        "Checking the QR code",
+    "QR을 읽었어요. 이 상대를 뭐라고 부를까요?" to
+        "QR code scanned. What should this contact be called?",
+    "연결하기" to
+        "Connect",
+    "이미 연결한 {0}님의 QR이에요." to
+        "This QR code belongs to {0}, who is already a contact.",
+    "그냥 대화하려면 다시 연결하지 않아도 돼요. 상대가 나를 지웠을 때만 다시 연결하고, 연결한 뒤에는 예전 {0}님을 지우세요. 다시 연결하면 목록에 하나 더 생겨요." to
+        "You do not need to reconnect to keep chatting. Reconnect only if they deleted you, then delete the old {0}. Reconnecting adds a second entry to your list.",
+    "그래도 연결하기" to
+        "Connect anyway",
+    "내가 만든 QR이에요. 상대가 자기 폰으로 비춰야 해요." to
+        "You created this QR code. Your contact has to scan it with their phone.",
+    "이 QR로 이미 연결하는 중이에요." to
+        "Already connecting with this QR code.",
+    "이미 연결에 쓴 QR이에요. 새로 연결하려면 상대에게 새 QR을 만들어 달라고 해 주세요." to
+        "This QR code has already been used. Ask your contact to create a new one.",
+    "다른 QR 비추기" to
+        "Scan another QR code",
+    "들은 문구 입력" to
+        "Enter a phrase",
+    "상대가 불러 준 단어 {0}개를 순서대로 넣으세요." to
+        "Enter the {0} words your contact read out, in order.",
+    "문구 ({0}/{1})" to
+        "Phrase ({0}/{1})",
+    "맞지 않는 단어가 있어요. 상대에게 다시 확인해 주세요." to
+        "One of the words is wrong. Check with your contact.",
+    "QR로 확인하기" to
+        "Verify with QR",
+    "상대 폰의 같은 화면에 있는 QR을 비추세요." to
+        "Scan the QR code shown on this same screen on your contact's phone.",
+    "내 QR 보여 주기" to
+        "Show my QR code",
+    "만나서 서로의 QR을 한 번씩 비추세요. 이 QR은 비밀이 아니라서 다른 사람이 봐도 괜찮아요." to
+        "Meet in person and scan each other's QR code. This one is not secret, so it does not matter if others see it.",
+    "{0}님과 같은 사람이에요. 같은 앱과 두 번 연결했어요. 쓰지 않는 쪽을 지우세요." to
+        "Same person as {0}. You connected to the same app twice. Delete the one you do not use.",
+    "사라지는 메시지" to
+        "Disappearing messages",
+    "상대에게 적용 중이에요. 그동안 상대가 보낸 메시지는 서버에 남아요." to
+        "Being applied on your contact's side. Until then, messages they send stay on the server.",
+    "켜면 이 뒤로 주고받는 메시지는 어디에도 저장하지 않고, 대화를 닫으면 사라져요." to
+        "When on, new messages are not saved anywhere and disappear when you close the chat.",
+    "안전 번호" to
+        "Safety number",
+    "확인한 상대예요." to
+        "You have verified this contact.",
+    "만났으면 QR로 확인하고, 멀리 있으면 전화로 아래 번호를 비교하세요. 다르면 누군가 중간에 끼어든 거예요." to
+        "Verify with QR in person, or compare the number below over the phone. If it differs, someone is intercepting this chat.",
+    "전화로 비교했고 번호가 같아요" to
+        "We compared by phone and it matches",
+    "지난 대화 지우기" to
+        "Delete past messages",
+    "상대 지우기" to
+        "Delete contact",
+    "지난 대화를 지울까요?" to
+        "Delete past messages?",
+    "내 보관함에 있는 {0}님과의 대화를 덮어써서 지워요. 되돌릴 수 없어요. 상대의 보관함에 있는 대화는 지워지지 않아요." to
+        "This overwrites your messages with {0} in your vault. It cannot be undone. Messages in your contact's vault are not deleted.",
+    "{0}님을 지울까요?" to
+        "Delete {0}?",
+    "대화와 이름, 연결에 쓰는 열쇠를 모두 지워요. 되돌릴 수 없고, 다시 대화하려면 새로 연결해야 해요. 상대에게는 알리지 않아서, 상대가 보내는 메시지는 나에게 오지 않아요." to
+        "This deletes the messages, name and connection keys. It cannot be undone, and you will have to reconnect to chat again. Your contact is not told, and messages they send will not reach you.",
+    "지난 대화도 지울까요?" to
+        "Delete past messages too?",
+    "사라지는 메시지는 지금부터 주고받는 것에만 적용돼요. 이미 저장된 대화는 지우지 않으면 내 보관함에 남아요." to
+        "This only applies to messages from now on. Messages already saved stay in your vault unless you delete them.",
+    "지우고 켜기" to
+        "Delete and turn on",
+    "남겨 두고 켜기" to
+        "Keep and turn on",
+    "내 가입자 번호" to
+        "My member number",
+    "종이에 적어 다른 곳에 두세요. 폰을 잃어버렸을 때 서버를 운영하는 사람에게 이 번호를 알려 주면, 서버에서 내 열쇠와 대화를 지울 수 있어요." to
+        "Write it on paper and keep it somewhere else. If you lose your phone, give this number to the person who runs the server and they can erase your keys and messages there.",
+    "대화에서 폰 키보드 쓰기" to
+        "Use phone keyboard in chats",
+    "폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요." to
+        "What you type can stay in the phone's keyboard app even after locking, and this app cannot erase it. Passwords and contact names always use the in-app keyboard.",
+    "자동 잠금" to
+        "Auto-lock",
+    "화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요." to
+        "The app locks when the screen turns off, 5 seconds after you switch apps, or after 5 minutes without a touch. Locking also removes any open disappearing messages.",
+    "지금 잠그기" to
+        "Lock now",
+    "윗글자" to
+        "Shift",
+    "기호와 숫자" to
+        "Symbols and numbers",
+    "띄어쓰기" to
+        "Space",
+    "줄바꿈" to
+        "Return",
+    "완료" to
+        "Done",
+    "뒤로" to
+        "Back",
+    "취소" to
+        "Cancel",
+    "초대 QR" to
+        "Invite QR code",
+    "QR을 읽으려면 카메라 권한이 필요해요. 사진은 저장하지 않아요." to
+        "Camera access is needed to scan QR codes. No pictures are saved.",
+    "카메라 허용하기" to
+        "Allow camera",
+    "정보" to
+        "Info",
+    "상대 확인" to
+        "Verify",
+    "사라지는 메시지 · 상대에게 적용 중" to
+        "Disappearing messages · applying to contact",
+    "사라지는 메시지 · 대화를 닫으면 없어져요" to
+        "Disappearing messages · gone when you close the chat",
+    "상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요." to
+        "Once your contact opens the app, the connection completes and you can send messages.",
+    "보내는 중" to
+        "Sending",
+    "보냄" to
+        "Sent",
+    "받음" to
+        "Delivered",
+    "전송 확인 불가" to
+        "Delivery unknown",
+    "저장 안 함" to
+        "Not saved",
+    "상대가 사라지는 메시지를 껐어요. 이제부터 주고받는 메시지는 두 사람의 보관함에 저장돼요." to
+        "Your contact turned off disappearing messages. From now on, messages are saved in both of your vaults.",
+    "저장돼도 괜찮아요" to
+        "Saving is fine",
+    "다시 켜기" to
+        "Turn back on",
+    "메시지" to
+        "Message",
+    "너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요." to
+        "Too long. You can send up to about 12,000 English letters.",
+    "보내기" to
+        "Send",
+    "닫기" to
+        "Close",
+    "연결이 끊겨서 대화를 가렸어요" to
+        "Connection lost. Chats are hidden",
+    "연결하는 중" to
+        "Connecting",
+    "30초 안에 연결되지 않으면 앱을 잠가요." to
+        "The app locks if it cannot connect within 30 seconds.",
+)

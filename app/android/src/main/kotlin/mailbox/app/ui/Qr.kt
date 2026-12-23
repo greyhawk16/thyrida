@@ -45,12 +45,13 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
 import java.util.concurrent.Executors
+import mailbox.app.tr
 
 /** QR을 그린다. 어두운 화면에서도 읽히도록 항상 흰 바탕에 검게 그린다. */
 @Composable
 fun QrCode(text: String, modifier: Modifier = Modifier) {
     val m = remember(text) { QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 3)) }
-    Canvas(modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)).semantics { contentDescription = "초대 QR" }) {
+    Canvas(modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)).semantics { contentDescription = tr("초대 QR") }) {
         drawRect(Color.White)
         // 칸 사이에 가는 줄이 생기지 않게 정수 크기로 그린다.
         val cell = (size.width / m.width).toInt().toFloat()
@@ -76,8 +77,8 @@ private fun CameraScanner(onText: (String) -> Unit) {
     if (allowed) {
         CameraView(onText)
     } else {
-        Note("QR을 읽으려면 카메라 권한이 필요해요. 사진은 저장하지 않아요.")
-        WideButton("카메라 허용하기") { ask.launch(Manifest.permission.CAMERA) }
+        Note(tr("QR을 읽으려면 카메라 권한이 필요해요. 사진은 저장하지 않아요."))
+        WideButton(tr("카메라 허용하기")) { ask.launch(Manifest.permission.CAMERA) }
     }
 }
 

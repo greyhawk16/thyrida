@@ -30,6 +30,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import mailbox.app.R
+import mailbox.app.tr
 
 @Composable
 fun IconAction(@DrawableRes icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) =
@@ -48,7 +49,7 @@ fun PageFrame(
     topBar = {
         TopAppBar(
             title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            navigationIcon = { if (onBack != null) IconAction(R.drawable.ic_back, "뒤로", onClick = onBack) },
+            navigationIcon = { if (onBack != null) IconAction(R.drawable.ic_back, tr("뒤로"), onClick = onBack) },
             actions = { actions() },
         )
     },
@@ -92,7 +93,7 @@ fun Confirm(title: String, text: String, action: String, onDismiss: () -> Unit, 
     confirmButton = {
         TextButton({ onDismiss(); onConfirm() }) { Text(action, color = MaterialTheme.colorScheme.error) }
     },
-    dismissButton = { TextButton(onDismiss) { Text("취소") } },
+    dismissButton = { TextButton(onDismiss) { Text(tr("취소")) } },
 )
 
 @Composable
