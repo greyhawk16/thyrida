@@ -83,6 +83,6 @@ sudo dnf upgrade --releasever=latest -y && sudo reboot
 모든 가입자의 대화가 사라지고 되돌릴 수 없다. 실수로 지우지 않도록 고정 IP와 디스크를 잠가 두었으므로 먼저 푼다.
 
 1. `main.tf`에서 `prevent_destroy = true` 두 곳을 `false`로 바꾼다.
-2. 2번과 같이 로그인한 뒤 `terraform destroy`을 실행한다.
+2. 2번과 같이 로그인한 뒤 `terraform destroy`를 실행한다.
 3. AWS 콘솔의 EC2에서 인스턴스, 볼륨, 탄력적 IP가 남지 않았는지 본다. 남으면 요금이 계속 나온다.
 4. 더 쓰지 않을 거면 IAM에서 사용자와 정책 `mailbox-deploy`도 지운다.
