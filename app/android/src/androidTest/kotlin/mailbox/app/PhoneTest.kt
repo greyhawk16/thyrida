@@ -157,9 +157,16 @@ class PhoneTest {
         b.acceptInvite(a.createInvite("나"), "가")
         repeat(4) { a.sync(); b.sync() }
         val text = "실제 폰에서 보낸 메시지"
-        a.send(a.contacts().single().id, text)
+        val answer = "답장"
+        val (toB, toA) = listOf(a, b).map { it.contacts().single().id }
+        a.openConversation(toB)
+        a.send(toB, text)
         b.sync()
-        assertEquals(listOf(text), b.history(b.contacts().single().id).map { it.text })
+        b.openConversation(toA)
+        b.send(toA, answer)
+        a.sync()
+        assertEquals(listOf(text, answer), a.history(toB).map { it.text })
+        assertEquals(listOf(text, answer), b.history(toA).map { it.text })
         a.disconnect()
         b.disconnect()
     }
