@@ -74,8 +74,8 @@ class Engine(
     private val skip = HashMap<Id, MutableSet<Id>>()
     private val waiting = HashMap<Long, MutableList<Pair<Mail, Envelope>>>()
 
-    /** 오늘 받을 수 있는 양을 넘겨 나머지를 우편함에 둔 상대. */
-    private val held = HashSet<Long>()
+    /** 오늘 받을 수 있는 양을 넘겨 우편함에 둔 메시지. 이것이 있는 상대에게는 [transmit]이 아무것도 보내지 않는다. */
+    private val held = HashMap<Long, MutableSet<Id>>()
 
     /** 열려 있는 대화와 거기서 주고받은 burn-after-read 메시지. 닫으면 사라진다. */
     private val burns = HashMap<Long, MutableList<Message>>()
@@ -213,7 +213,16 @@ class Engine(
     private suspend fun drain(contact: Long) {
         val p = store.peer(contact) ?: return
         if (p.mailbox == null) return
+        release(p)
         drainMailbox(p.myMailbox) { receive(contact, it) }
+    }
+
+    /** 날이 바뀌어 다시 받을 수 있으면 우편함에 둔 메시지를 가져오게 한다. */
+    private fun release(p: Peer) {
+        if (p.id !in held || store.intake(p.id, clock()) >= DAILY_INTAKE) return
+        skip[p.myMailbox]?.removeAll(held.remove(p.id)!!)
+        dirty += p.myMailbox
+        events.onContactChanged(p.id)
     }
 
     private suspend fun receive(contact: Long, mail: Mail) {
@@ -262,7 +271,9 @@ class Engine(
             // 보관함은 모든 상대가 함께 쓰고 오래된 것부터 밀려난다. 한 사람이 하루에 다 채우지 못하게 나머지는 우편함에 둔다.
             if (store.intake(p.id, clock()) >= DAILY_INTAKE) {
                 keep(p.myMailbox, mail.id)
-                if (held.add(p.id)) events.onContactChanged(p.id)
+                val first = p.id !in held
+                held.getOrPut(p.id) { HashSet() } += mail.id
+                if (first) events.onContactChanged(p.id)
                 return
             }
             val work = SignalWork(db, store, p.id)
@@ -440,9 +451,13 @@ class Engine(
 
     /**
      * 암호화하고, 세션을 저장한 뒤에야 내보낸다. 저장하기 전에 내보내면
-     * 종료된 뒤 같은 메시지 키를 다시 쓰게 된다. 상대 우편함이 가득 찼으면 false.
+     * 종료된 뒤 같은 메시지 키를 다시 쓰게 된다. 상대 우편함이 가득 찼거나 지금은 보낼 수 없으면 false.
+     *
+     * 우편함에 둔 메시지가 있으면 보내지 않는다. 상대가 답을 받을 때마다 수신 체인이 바뀌고
+     * libsignal은 최근 5개의 키만 두므로, 주고받기를 이어 가면 둔 메시지를 풀 수 없게 된다.
      */
     private suspend fun transmit(contact: Long, kind: Kind, id: Id, plain: ByteArray): Boolean {
+        if (contact in held) return false
         val p = store.peer(contact)!!
         val work = SignalWork(db, store, contact)
         val payload = encrypt(work, plain)
@@ -502,6 +517,7 @@ class Engine(
         val p = store.peer(contact) ?: return@online
         burns.remove(contact)
         waiting.remove(contact)
+        held.remove(contact)
         vault.delete(contact)
         do {
             val res = request(Request.Fetch(p.myMailbox, emptyList())) as? Response.Mails ?: throw LinkLost()
@@ -856,6 +872,7 @@ class Engine(
         if (store.peer(contact)?.verified != false) return
         burns.remove(contact)
         waiting.remove(contact)
+        held.remove(contact)
         vault.delete(contact)
         db.tx {
             store.removePeer(contact)
@@ -896,7 +913,13 @@ class Engine(
     private fun decodeText(plain: ByteArray): Pair<Long, String>? {
         if (plain.size !in 9..8 + MAX_TEXT) return null
         val r = ByteReader(plain)
-        return r.i64() to String(r.raw(r.remaining))
+        val time = r.i64()
+        // 깨진 바이트를 다른 글자로 바꿔 읽으면 저장할 때 세 배까지 커진다.
+        return try {
+            time to r.raw(r.remaining).decodeToString(throwOnInvalidSequence = true)
+        } catch (_: CharacterCodingException) {
+            null
+        }
     }
 
     private fun Message.with(status: Status) = Message(id, contact, outgoing, status, time, text, burn)

@@ -9,6 +9,7 @@ import mailbox.core.Status
 import mailbox.core.Step
 import mailbox.core.Verification
 import mailbox.core.VaultRolledBack
+import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
 import mailbox.protocol.Limits
 import org.junit.jupiter.api.AfterEach
@@ -498,6 +499,42 @@ class EngineTest {
         a.engine.sync()
         assertFalse(a.contact("b")!!.held)
         assertEquals(30, a.fullHistory("b").size)
+    }
+
+    @Test
+    @DisplayName("글자가 아닌 바이트로 된 메시지는 버리고 다음 것을 받는다")
+    fun brokenTextIsDropped() = runBlocking {
+        a.connect(); b.connect(); link(a, b)
+        a.open("b"); b.open("a")
+        val broken = ByteWriter().i64(world.now).raw(ByteArray(12_000) { -1 }).done()
+        forge(b, "a", "NORMAL", Id(ByteArray(16) { 7 }), broken)
+        forge(b, "a", "BURN", Id(ByteArray(16) { 8 }), broken)
+        b.engine.send(b.id("a"), "다음 😀")
+        a.engine.sync()
+        assertEquals(listOf("다음 😀"), a.engine.history(a.id("b")).map { it.text })
+        assertEquals(2, a.undecryptable)
+        a.restart()
+        a.connect()
+    }
+
+    @Test
+    @DisplayName("우편함에 둔 메시지는 사라지는 대화를 이어 가도 다음 날 모두 풀린다")
+    fun heldMessagesSurviveBurnTalk() = connected {
+        a.open("b"); b.open("a")
+        repeat(25) { b.engine.send(b.id("a"), "x".repeat(12_000)); a.engine.sync(); b.engine.sync() }
+        assertTrue(a.contact("b")!!.held)
+        a.engine.setBurn(a.id("b"), true)
+        repeat(10) {
+            a.engine.send(a.id("b"), "q$it"); b.engine.sync()
+            b.engine.send(b.id("a"), "r$it"); a.engine.sync()
+        }
+        // 앱을 켜 둔 채로 날이 바뀌어도 받는다.
+        world.now += 86_400_000L
+        repeat(3) { a.engine.sync(); b.engine.sync() }
+        assertFalse(a.contact("b")!!.held)
+        assertEquals(0, a.undecryptable)
+        assertEquals(25, a.fullHistory("b").count { it.text.length == 12_000 })
+        assertEquals(10, b.engine.burnMessages(b.id("a")).count { it.text.startsWith("q") })
     }
 
     @Test

@@ -370,8 +370,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Message",
     "너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요." to
         "Too long. You can send up to about 12,000 English letters.",
-    "이 상대가 오늘 보낸 메시지가 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요." to
-        "This contact has sent too many messages today. The rest will arrive tomorrow, so your other chats are not pushed out of the vault.",
+    "이 상대가 오늘 보낸 메시지가 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요. 그때까지 이 대화에는 메시지를 보낼 수 없어요." to
+        "This contact has sent too many messages today. The rest will arrive tomorrow, so your other chats are not pushed out of the vault. Until then, you can't send messages in this chat.",
     "이 폰은 루팅됐거나 부트로더가 풀린 것 같아요. 다른 프로그램이 이 앱의 대화와 열쇠를 읽을 수 있어요." to
         "This phone may be rooted, or its bootloader may be unlocked. Other software could read this app's messages and keys.",
     "이 폰은 안전하지 않을 수 있어요" to

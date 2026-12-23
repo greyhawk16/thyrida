@@ -60,9 +60,9 @@ fun ChatPage(view: View, session: Session, id: Long) {
                         style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
                     )
                 }
-                if (c.held) Note(tr("이 상대가 오늘 보낸 메시지가 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요."))
+                if (c.held) Note(tr("이 상대가 오늘 보낸 메시지가 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요. 그때까지 이 대화에는 메시지를 보낼 수 없어요."))
                 if (c.burnStopped) BurnStoppedBar(session, id)
-                if (c.connected) Composer(session, id, blocked = c.burnStopped, view.systemKeyboard) else Note(tr("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요."))
+                if (c.connected) Composer(session, id, blocked = c.burnStopped || c.held, view.systemKeyboard) else Note(tr("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요."))
             }
         },
     ) { padding ->

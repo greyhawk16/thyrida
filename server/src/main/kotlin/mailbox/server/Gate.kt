@@ -24,8 +24,11 @@ class Gate(private val perAddress: Int = 20, private val total: Int = 200, priva
             channel.unsafe().closeForcibly()
             return
         }
-        channel.closeFuture().addListener { forget(key, channel) }
-        ctx.channel().eventLoop().schedule({ if (isStranger(key, channel)) channel.close() }, seconds, TimeUnit.SECONDS)
+        val timeout = ctx.channel().eventLoop().schedule({ if (isStranger(key, channel)) channel.close() }, seconds, TimeUnit.SECONDS)
+        channel.closeFuture().addListener {
+            timeout.cancel(false) // 두면 끊긴 연결이 그때까지 메모리에 남는다.
+            forget(key, channel)
+        }
         ctx.fireChannelRead(msg)
     }
 
