@@ -296,6 +296,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Tells you when a message arrives while the app is locked. It never shows the text or the sender. While this is on, a connection notice stays in the notification shade, and the phone may keep the times alerts arrived.",
     "이 앱의 알림이 막혀 있어요. 폰 설정에서 알림을 허용한 뒤 다시 켜 주세요." to
         "Notifications are blocked for this app. Allow them in the phone's settings, then turn this on again.",
+    "연결 표시 숨기기" to
+        "Hide the connection notice",
     "연결 표시" to
         "Connection status",
     "새 메시지" to

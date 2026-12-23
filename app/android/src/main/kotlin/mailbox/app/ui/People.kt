@@ -48,6 +48,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import mailbox.app.AlertService
 import mailbox.app.Language
 import mailbox.app.Page
 import mailbox.app.Person
@@ -379,6 +380,15 @@ private fun AlertChoice(on: Boolean, session: Session) {
                 else -> session.notify(refused)
             }
         })
+    }
+    if (on && allowed) {
+        InlineButton(tr("연결 표시 숨기기")) {
+            try {
+                context.startActivity(AlertService.statusSettings(context))
+            } catch (_: ActivityNotFoundException) {
+                // 이 화면이 없는 폰이다.
+            }
+        }
     }
 }
 

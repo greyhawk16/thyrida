@@ -13,6 +13,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -113,7 +114,11 @@ class AlertService : Service() {
                 link = watching.link
                 known = watching.known
                 wait = FIRST_WAIT
-                say(if (known) tr("새 메시지를 기다리고 있어요") else tr("앱을 한 번 열면 새 메시지를 알려 드려요"))
+                val reopen = tr("앱을 한 번 열면 새 메시지를 알려 드려요")
+                say(if (known) tr("새 메시지를 기다리고 있어요") else reopen)
+                // 연결 표시를 숨겼으면 알림이 멈춘 것을 달리 알 수 없다.
+                val hidden = notifications.getNotificationChannel(STATUS).importance == NotificationManager.IMPORTANCE_NONE
+                if (!known && hidden) notifications.notify(MESSAGE_ID, build(MESSAGE, reopen).setAutoCancel(true).build())
                 closed.await()
             } catch (_: AccessRefused) {
                 // 가입하지 않았거나 서버가 내보냈다. 자세한 것은 앱을 열면 보여 준다.
@@ -180,6 +185,11 @@ class AlertService : Service() {
 
         private fun alarm(context: Context) =
             PendingIntent.getForegroundService(context, 0, Intent(context, AlertService::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+        /** 늘 떠 있는 연결 표시만 숨기는 폰 설정 화면. 앱이 스스로 숨길 수는 없다. */
+        fun statusSettings(context: Context) = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, STATUS)
 
         fun update(context: Context, on: Boolean) {
             context.getSystemService(NotificationManager::class.java).cancel(MESSAGE_ID)
