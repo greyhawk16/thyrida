@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 시험용 서버는 USB(adb reverse)로 이어진 127.0.0.1에 있고 TLS가 없다. -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>

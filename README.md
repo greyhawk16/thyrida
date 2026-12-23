@@ -3,7 +3,7 @@
 폰을 압수해 디지털 포렌식을 해도 지난 대화를 복구하지 못하게 하는 것을 목표로 하는 Android 1:1 메신저.
 대화는 암호화해 서버의 보관함에만 두고, 메시지는 주인이 표시되지 않는 우편함으로 전달한다.
 
-> **아직 쓰면 안 된다.** 1a(화면 없는 핵심 엔진)까지만 있다. 폰 DB 암호화, 비밀번호 잠금과 영구 파기, TLS가 없다.
+> **아직 쓰면 안 된다.** 화면과 TLS가 없고, 잠금과 영구 파기는 실제 폰에서 아직 시험하지 않았다.
 
 ## 구조
 
@@ -12,9 +12,10 @@
 | `protocol/` | 앱과 서버가 함께 쓰는 통신 형식과 상한 |
 | `server/` | Ktor 서버. 우편함(SQLite)과 보관함(고정 크기 파일) |
 | `app/core/` | 앱의 본체. 순수 Kotlin이라 Android 앱이 그대로 가져다 쓴다 |
+| `app/android/` | Android에만 있는 부분: Keystore, SQLCipher, Argon2id와 실제 폰 시험 |
 | `app/harness/` | PC에서 엔진을 돌리는 도구와 강제 종료 시험. 앱에는 들어가지 않는다 |
 
-Terraform이 들어갈 `infra/`와 Android 화면은 아직 없다.
+Terraform이 들어갈 `infra/`와 Android 화면은 아직 없다. `app/android`는 Android SDK가 있을 때만(`ANDROID_HOME`이나 `local.properties`) 빌드에 들어간다.
 
 ## 시험
 
@@ -31,7 +32,12 @@ JDK 21 이상이 필요하다.
 - **`SigKillTest`**: 앱 두 개와 서버를 실제 프로세스로 띄워 소켓으로 대화시키며 `kill -9`로 죽인다.
   `./gradlew :app:harness:test --tests '*SigKill*' -Dsigkill.seconds=300`
 
-프로세스 종료만 시험한다. 정전처럼 OS까지 멈추는 경우는 fsync 순서로 대비했지만 시험하지 않았다.
+- **`volume-check.sh`**: 새 ext4 볼륨에서 서버를 쓰고 파기한 뒤, 볼륨 전체에서 서버 조각과 덮어쓴 보관함 내용을 찾는다. Linux root가 필요하다.
+  `sudo app/harness/volume-check.sh`
+- **`PhoneTest`**: USB로 연결한 폰에서 Argon2id 기준값, 폰 DB 암호화, 잠금 해제 시간, 10번 실패 파기를 시험한다. 시험용 서버는 기다리는 시간을 200배 빠르게 돌린다.
+  `./gradlew :app:android:phoneTestKit && app/android/build/phone-test/phone-test.sh`
+
+`SigKillTest`까지는 프로세스 종료만 시험한다. 정전처럼 OS까지 멈추는 경우는 fsync 순서로 대비했지만 시험하지 않았다.
 
 ## 지켜야 하는 순서
 
@@ -44,6 +50,16 @@ JDK 21 이상이 필요하다.
 - **자동 재전송:** 열지 않은 burn-after-read 메시지가 있으면 그 대화를 열 때까지 미룬다. libsignal이 최근 수신 체인 5개의 키만 두기 때문이다
 
 보관함에 쓰기 전에는 새 표식과 칸 번호를 폰 DB에 적는다. 그래서 응답이 끊겨도 다음 접속 때 쓰였는지 알 수 있고, 서버가 예전 내용을 주면 `VaultRolledBack`이 난다.
+
+## 잠금과 파기
+
+- 열려면 비밀번호, 폰의 보안 칩, 서버 조각이 모두 필요하다. 계산 순서는 `Lock.kt`에 있다
+- **확인:** 틀린 횟수를 디스크에 먼저 올린 뒤 비교한다. 거꾸로 하면 비교 직후 전원을 끊어 횟수 제한을 피할 수 있다
+- **서버 파기:** 파기 표시 → 서버 조각 덮어쓰기 → 보관함 삭제 → 가입자 삭제. 도중에 꺼지면 다시 켤 때 마저 한다
+- **폰 파기:** Keystore 키 → DB → 잠금 파일. 도중에 꺼져도 남은 파일을 열 수 없다
+- 서버에 계정이 없다는 응답만으로는 폰을 지우지 않는다. 서버가 잘못됐을 수도 있기 때문이다
+
+서버 초대는 `server invite <데이터 폴더> <앱이 접속할 주소>`로 만든다.
 
 ## 라이선스
 

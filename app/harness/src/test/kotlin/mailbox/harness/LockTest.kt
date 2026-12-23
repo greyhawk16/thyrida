@@ -5,7 +5,7 @@ import mailbox.core.AccessRefused
 import mailbox.core.Link
 import mailbox.core.LinkLost
 import mailbox.core.Lock
-import mailbox.core.ServerInvite
+import mailbox.protocol.ServerInvite
 import mailbox.core.UnlockResult
 import mailbox.harness.LoopbackLink.Fault
 import org.junit.jupiter.api.AfterEach

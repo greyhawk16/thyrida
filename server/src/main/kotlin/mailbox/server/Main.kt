@@ -21,8 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
+import mailbox.protocol.ServerInvite
 import mailbox.protocol.Wire
-import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
@@ -86,10 +86,20 @@ fun startServer(core: Core, port: Int): EmbeddedServer<*, *> = embeddedServer(CI
     }
 }
 
+private const val USAGE = """사용법:
+  server run <데이터 폴더> <포트>
+  server invite <데이터 폴더> <앱이 접속할 주소>    24시간 동안 한 번 쓸 수 있는 초대를 만든다"""
+
 fun main(args: Array<String>) {
-    val usage = "사용법: server <데이터 폴더> <포트>"
-    val dir: Path = Path(args.getOrNull(0) ?: run { println(usage); exitProcess(2) })
-    val port = args.getOrNull(1)?.toIntOrNull() ?: run { println(usage); exitProcess(2) }
-    val core = Core(dir)
-    startServer(core, port).start(wait = true)
+    val (command, dir, target) = if (args.size == 3) args else usage()
+    when (command) {
+        "run" -> startServer(Core(Path(dir)), target.toIntOrNull() ?: usage()).start(wait = true)
+        "invite" -> println(ServerInvite(target, createInvite(Path(dir), System.currentTimeMillis())).encode())
+        else -> usage()
+    }
+}
+
+private fun usage(): Nothing {
+    System.err.println(USAGE)
+    exitProcess(2)
 }

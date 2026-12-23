@@ -7,11 +7,11 @@ import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
 import mailbox.protocol.Request
 import mailbox.protocol.Response
+import mailbox.protocol.ServerInvite
 import mailbox.protocol.authPayload
 import mailbox.protocol.joinPayload
 import org.signal.libsignal.protocol.kdf.HKDF
 import java.text.Normalizer
-import java.util.Base64
 
 /** Argon2id (64 MiB, 3회, 병렬 4), 결과 32바이트. */
 fun interface PasswordHash {
@@ -30,27 +30,6 @@ interface StateFile {
     fun read(): ByteArray?
     fun write(data: ByteArray)
     fun delete()
-}
-
-/** 서버 가입 초대. `msgctl invite`가 만든다. 인증서 지문은 서버에 TLS를 붙일 때 더한다. */
-class ServerInvite(val url: String, val secret: ByteArray) {
-    fun encode(): String = Base64.getUrlEncoder().withoutPadding()
-        .encodeToString(ByteWriter().u8(1).raw(secret).raw(url.toByteArray()).done())
-
-    companion object {
-        /** @throws MalformedException */
-        fun decode(text: String): ServerInvite {
-            val data = try {
-                Base64.getUrlDecoder().decode(text.trim())
-            } catch (_: IllegalArgumentException) {
-                throw MalformedException("not an invite")
-            }
-            val r = ByteReader(data)
-            if (r.u8() != 1) throw MalformedException("unknown invite version")
-            val secret = r.raw(Limits.INVITE_SECRET)
-            return ServerInvite(String(r.raw(r.remaining)), secret)
-        }
-    }
 }
 
 /** 잠금이 풀린 동안 메모리에만 있는 것. */

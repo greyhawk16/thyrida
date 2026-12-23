@@ -23,6 +23,26 @@ internal fun verifySignature(deviceKey: ByteArray, data: ByteArray, signature: B
     }
 }.getOrDefault(false)
 
+private const val INVITE_TABLE = "CREATE TABLE IF NOT EXISTS invite(hash BLOB PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID"
+
+private fun Connection.addInvite(now: Long): ByteArray {
+    val secret = randomBytes(Limits.INVITE_SECRET)
+    run("INSERT INTO invite VALUES(?, ?)", sha256(secret), now + TimeUnit.DAYS.toMillis(1))
+    return secret
+}
+
+/**
+ * 서버가 돌고 있을 때 다른 프로세스에서 초대를 만든다.
+ * [Members]를 열면 가입 중인 파일을 끊긴 것으로 보고 지울 수 있어, DB만 연다.
+ */
+fun createInvite(dir: Path, now: Long): ByteArray {
+    Files.createDirectories(dir)
+    return openSqlite(dir.resolve("members.db")).use {
+        it.run(INVITE_TABLE)
+        it.addInvite(now)
+    }
+}
+
 /**
  * 가입자. DB에는 무작위 번호와 기기 공개키, 쓰지 않은 초대만 둔다.
  * 지웠을 때 남으면 안 되는 서버 조각과 보관함은 가입자마다 별도 파일에 있다.
@@ -40,7 +60,7 @@ class Members(
 
     init {
         db.run("CREATE TABLE IF NOT EXISTS member(id BLOB PRIMARY KEY, device_key BLOB NOT NULL UNIQUE) WITHOUT ROWID")
-        db.run("CREATE TABLE IF NOT EXISTS invite(hash BLOB PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID")
+        db.run(INVITE_TABLE)
         finishInterrupted()
     }
 
@@ -59,11 +79,7 @@ class Members(
     }
 
     @Synchronized
-    fun invite(now: Long): ByteArray {
-        val secret = randomBytes(Limits.INVITE_SECRET)
-        db.run("INSERT INTO invite VALUES(?, ?)", sha256(secret), now + TimeUnit.DAYS.toMillis(1))
-        return secret
-    }
+    fun invite(now: Long): ByteArray = db.addInvite(now)
 
     @Synchronized
     fun expireInvites(now: Long) {

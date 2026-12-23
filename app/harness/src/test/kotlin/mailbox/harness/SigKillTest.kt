@@ -3,7 +3,7 @@ package mailbox.harness
 import kotlinx.coroutines.runBlocking
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
-import mailbox.core.ServerInvite
+import mailbox.protocol.ServerInvite
 import mailbox.core.UnlockResult
 import mailbox.protocol.unhex
 import mailbox.server.Core
@@ -52,7 +52,7 @@ class SigKillTest {
             }
         } }
         val launch = listOf(
-            { start("mailbox.server.MainKt", server.toString(), port.toString()) },
+            { start("mailbox.server.MainKt", "run", server.toString(), port.toString()) },
             { start("mailbox.harness.BotKt", dir.toString(), "a", "b") },
             { start("mailbox.harness.BotKt", dir.toString(), "b", "a") },
         )

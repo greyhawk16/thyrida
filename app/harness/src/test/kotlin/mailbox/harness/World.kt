@@ -7,7 +7,7 @@ import mailbox.core.EngineEvents
 import mailbox.core.Message
 import mailbox.core.Probe
 import mailbox.core.Status
-import mailbox.core.ServerInvite
+import mailbox.protocol.ServerInvite
 import mailbox.core.Step
 import mailbox.core.UnlockResult
 import mailbox.protocol.Id

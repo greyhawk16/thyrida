@@ -8,7 +8,7 @@ application { mainClass.set("mailbox.server.MainKt") }
 dependencies {
     api(project(":protocol"))
     implementation(libs.coroutines)
-    implementation(libs.ktor.server.core)
+    api(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
     implementation(libs.ktor.server.websockets)
     implementation(libs.sqlite)
