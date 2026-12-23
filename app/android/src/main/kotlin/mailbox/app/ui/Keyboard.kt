@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDataType
@@ -50,6 +52,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -202,9 +206,23 @@ private fun Modifier.hidden(secret: TextFieldState?) = semantics {
     }
 }
 
+/**
+ * 쓸어서 홈으로 가는 폰은 화면 맨 아래 32dp쯤에서 시작한 터치를 기다렸다가, 바로 다음에 위쪽을 누르면 쓸어 올린 것으로 보고 가져간다.
+ * 폰이 알려 주는 영역은 그보다 좁거나 0이라, 맨 아랫줄이 겹치지 않게 직접 띄운다. 아래에 버튼이 있는 폰은 띄우지 않는다.
+ */
+@Composable
+private fun gestureGap(): Dp {
+    val density = LocalDensity.current
+    if (WindowInsets.tappableElement.getBottom(density) > 0) return 0.dp
+    return (GESTURE_ZONE - with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }).coerceAtLeast(0.dp)
+}
+
+private val GESTURE_ZONE = 36.dp
+
 @Composable
 private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
-    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).navigationBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
+    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).navigationBarsPadding().padding(bottom = gestureGap())
+        .padding(horizontal = 4.dp, vertical = 6.dp),
     Arrangement.spacedBy(6.dp),
 ) {
     val rows = host.rows

@@ -190,6 +190,8 @@ class AlertService : Service() {
         fun statusSettings(context: Context) = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             .putExtra(Settings.EXTRA_CHANNEL_ID, STATUS)
+            // 앱과 같은 작업에 열리면 5초 뒤 앱이 잠길 때 함께 닫힌다.
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
         fun update(context: Context, on: Boolean) {
             context.getSystemService(NotificationManager::class.java).cancel(MESSAGE_ID)
