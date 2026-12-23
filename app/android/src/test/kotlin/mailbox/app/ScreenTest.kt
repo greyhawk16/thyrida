@@ -392,6 +392,43 @@ class ScreenTest {
         compose.waitUntil(5_000) { exited }
     }
 
+    /** 끊긴 줄 모르고 대화를 열면 여는 요청이 실패한다. 다시 연결되면 저절로 열려야 읽고 보낼 수 있다. */
+    @Test
+    fun conversationOpenedWhileLinkDiesWorksAfterReconnect() {
+        joinAndOpen()
+        meetFriend()
+        friendSends("안녕, 도착했어?")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1").fetchSemanticsNodes().isNotEmpty() }
+        reachable = false
+        tap("지우")
+        see("대화를 가렸어요")
+        reachable = true
+        gone("대화를 가렸어요")
+        see("안녕, 도착했어?")
+        field("메시지").performTextInput("방금 왔어")
+        compose.onNodeWithContentDescription("보내기").performClick()
+        see("받음")
+    }
+
+    /** 열자마자 보내도, 닫자마자 다시 열어도 대화는 열려 있다. */
+    @Test
+    fun sendingRightAfterOpeningWorks() {
+        joinAndOpen()
+        meetFriend()
+        val session = (messenger.stage.value as Stage.Open).session
+        val id = session.view.value.people.single().contact.id
+        repeat(50) { i ->
+            session.go(Page.Chat(id))
+            session.back()
+            session.go(Page.Chat(id))
+            var stored: Boolean? = null
+            session.send(id, "$i") { stored = it }
+            compose.waitUntil(5_000) { stored != null }
+            assertEquals(true, stored)
+            session.back()
+        }
+    }
+
     private fun loseServer() {
         reachable = false
         // 요청 하나가 실패해야 끊긴 것을 안다.

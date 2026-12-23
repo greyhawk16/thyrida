@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import mailbox.core.Access
 import mailbox.core.AccessRefused
 import mailbox.core.BurnStopped
@@ -83,6 +85,11 @@ class Session(
     val view: StateFlow<View> = state.asStateFlow()
 
     private val stale = Channel<Unit>(Channel.CONFLATED)
+
+    /** 엔진에 열어 둔 대화. [ready]가 아니면 아직 열리지 않았다. */
+    private var opened: Long? = null
+    private var ready = false
+    private val opening = Mutex()
     private var deadline: Job? = null
 
     /** 지우는 중인 상대. 그동안 대화를 열지 못하게 목록에서 뺀다. */
@@ -118,6 +125,7 @@ class Session(
         if (connected) {
             deadline?.cancel()
             deadline = null
+            act(null) { followPage() }
         } else {
             startDeadline()
         }
@@ -148,7 +156,7 @@ class Session(
     override fun onInviteConflict(contact: Long) {
         notify("같은 초대에 두 사람이 응답해서 연결을 취소했어요. 다른 사람이 QR을 봤을 수 있어요. 새 초대를 만들어 주세요.")
         state.update { v -> v.copy(pages = v.pages.filter { it != Page.Chat(contact) && it != Page.Person(contact) }) }
-        mark()
+        act(null) { followPage() }
     }
 
     override fun onUndecryptable(contact: Long) = notify("받은 메시지 하나를 풀 수 없어서 버렸어요. 상대에게 다시 보내 달라고 해 주세요.")
@@ -184,7 +192,7 @@ class Session(
 
     fun go(page: Page) {
         state.update { it.copy(pages = it.pages + page) }
-        if (page is Page.Chat) act { engine.openConversation(page.contact) }
+        if (page is Page.Chat) act(null) { followPage() }
         if (page is Page.Person) {
             state.update { it.copy(safetyNumber = null, verificationCode = null) }
             act {
@@ -199,7 +207,25 @@ class Session(
         val leaving = state.value.page
         if (state.value.pages.size == 1) return
         state.update { it.copy(pages = it.pages.dropLast(1), messages = if (leaving is Page.Chat) emptyList() else it.messages) }
-        if (leaving is Page.Chat) act { engine.closeConversation(leaving.contact) }
+        if (leaving is Page.Chat) act { followPage() }
+    }
+
+    /**
+     * 엔진에 열린 대화를 화면에 맞춘다. 여러 스레드가 부르므로 차례를 지키고, 보내기 전에도 불러 열린 것을 확인한다.
+     * 연결이 끊겨 열지 못했으면 다시 연결됐을 때 연다.
+     */
+    private suspend fun followPage(): Long? = opening.withLock {
+        val chat = state.value.chat
+        if (opened != chat) {
+            opened?.let { engine.closeConversation(it) }
+            opened = chat
+            ready = false
+        }
+        if (chat != null && !ready) {
+            engine.openConversation(chat)
+            ready = true
+        }
+        chat
     }
 
     private fun home() {
@@ -210,8 +236,10 @@ class Session(
     fun send(contact: Long, text: String, done: (Boolean) -> Unit) = act("연결이 끊겨서 보냈는지 알 수 없어요. 다시 연결되면 대화에 있는지 확인해 주세요.") {
         var stored = false
         try {
-            engine.send(contact, text)
-            stored = true
+            if (followPage() == contact) {
+                engine.send(contact, text)
+                stored = true
+            }
         } catch (_: BurnStopped) {
             // 화면에 알림이 뜨고, 쓰던 글은 입력창에 남는다.
         } finally {
@@ -220,6 +248,7 @@ class Session(
     }
 
     fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act {
+        if (followPage() != contact) return@act
         if (deleteFirst) engine.deleteConversation(contact)
         engine.setBurn(contact, on)
     }
@@ -247,7 +276,8 @@ class Session(
 
     fun setSystemKeyboard(on: Boolean) = act { engine.setOption(SYSTEM_KEYBOARD, on) }
 
-    fun loadOlder() = act { engine.loadOlder() }
+    /** 화면이 저절로 부르므로 끊겨도 알리지 않는다. */
+    fun loadOlder() = act(null) { engine.loadOlder() }
 
     fun markVerified(contact: Long) = act { engine.markVerified(contact) }
 
@@ -320,7 +350,7 @@ class Session(
             try {
                 body()
             } catch (_: LinkLost) {
-                notify(lost)
+                if (lost != null) notify(lost)
             } catch (_: OutboxFull) {
                 notify("보내지 못한 메시지가 너무 많아요. 연결을 확인해 주세요.")
             }
