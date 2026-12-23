@@ -278,6 +278,18 @@ internal val ENGLISH_TEXTS = mapOf(
         "Use phone keyboard in chats",
     "폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요." to
         "What you type can stay in the phone's keyboard app even after locking, and this app cannot erase it. Passwords and contact names always use the in-app keyboard.",
+    "불러 준 문구로 가입하기" to
+        "Join with a spoken phrase",
+    "이 문구로 가입하기" to
+        "Join with this phrase",
+    "서버를 찾는 중" to
+        "Finding the server",
+    "맞지 않는 단어가 있어요. 불러 준 사람에게 다시 확인해 주세요." to
+        "Some words don't match. Check them again with the person who read them to you.",
+    "이 문구는 쓸 수 없어요. 잘못 들었거나, 이미 썼거나, 24시간이 지났을 수 있어요." to
+        "This phrase can't be used. It may have been misheard, already used, or older than 24 hours.",
+    "이 문구의 서버에 연결하지 못했어요. 문구와 인터넷 연결을 확인해 주세요." to
+        "Couldn't reach the server for this phrase. Check the phrase and your internet connection.",
     "새 메시지 알림" to
         "New message alerts",
     "잠근 동안 메시지가 오면 알려요. 내용과 보낸 사람은 적지 않아요. 켜 두면 알림창에 연결 표시가 늘 떠 있고, 알림이 온 시각이 폰에 남을 수 있어요." to

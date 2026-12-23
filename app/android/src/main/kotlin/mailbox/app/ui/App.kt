@@ -32,7 +32,7 @@ fun App(messenger: Messenger) = AppTheme {
         val stage by messenger.stage.collectAsState()
         when (val s = stage) {
             Stage.Loading -> Unit
-            is Stage.Join -> JoinPage(s.error, messenger::setLanguage, messenger::readInvite)
+            is Stage.Join -> JoinPage(s, messenger::setLanguage, messenger::readInvite, messenger::readPhrase)
             is Stage.NewPassword -> NewPasswordPage(s, messenger::setPassword)
             is Stage.Locked -> LockedPage(s, messenger::tryPassword)
             is Stage.Open -> OpenPages(s.session, messenger::lock, messenger::setLanguage)

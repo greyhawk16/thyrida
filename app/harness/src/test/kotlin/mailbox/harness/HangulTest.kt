@@ -1,5 +1,6 @@
 package mailbox.harness
 
+import mailbox.protocol.Words
 import mailbox.core.Hangul
 import mailbox.core.Passwords
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -37,7 +38,7 @@ class HangulTest {
             'ㄳ' to "ㄱㅅ", 'ㄵ' to "ㄴㅈ", 'ㄶ' to "ㄴㅎ", 'ㄺ' to "ㄹㄱ", 'ㄻ' to "ㄹㅁ", 'ㄼ' to "ㄹㅂ", 'ㄽ' to "ㄹㅅ", 'ㄾ' to "ㄹㅌ",
             'ㄿ' to "ㄹㅍ", 'ㅀ' to "ㄹㅎ", 'ㅄ' to "ㅂㅅ",
         )
-        for (word in Passwords.Words.KOREAN.list) {
+        for (word in Words.KOREAN.list) {
             val keys = word.flatMap { c ->
                 // 글자를 뒤에서부터 지워 친 순서를 되짚는다.
                 val typed = generateSequence("$c") { it.dropLast(1) + Hangul.remove(it.last()) }.takeWhile { it.isNotEmpty() }.toList().asReversed()

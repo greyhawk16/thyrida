@@ -12,6 +12,9 @@ interface Link : AutoCloseable {
     val challenge: ByteArray
     val isOpen: Boolean
 
+    /** 서버가 보인 인증서의 지문. TLS 없이 맺었으면 비어 있다. */
+    val fingerprint: ByteArray get() = ByteArray(0)
+
     /** @throws LinkLost */
     suspend fun request(req: Request): Response
 }

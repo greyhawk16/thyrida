@@ -27,8 +27,13 @@ import mailbox.protocol.Request
 import mailbox.protocol.ServerAddress
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.WATCH_PING
+import mailbox.protocol.ServerPhrase
 import mailbox.protocol.Wire
+import mailbox.protocol.Words
+import mailbox.protocol.hex
+import java.io.IOException
 import java.io.PrintStream
+import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
@@ -109,19 +114,48 @@ fun startServer(core: Core, port: Int, tls: Tls? = null): EmbeddedServer<*, *> =
 
 private const val USAGE = """사용법:
   server run <데이터 폴더> <포트>
-  server invite <데이터 폴더> <IP[:포트]>    24시간 동안 한 번 쓸 수 있는 초대를 만든다"""
+  server invite <데이터 폴더> <IP[:포트]>    24시간 동안 한 번 쓸 수 있는 초대를 만든다
+  server members <데이터 폴더>              가입자 번호를 보여 준다
+  server remove <데이터 폴더> <가입자 번호>   내보내고 그 사람의 서버 조각과 보관함을 지운다"""
 
 fun main(args: Array<String>) {
-    val (command, dir, target) = if (args.size == 3) args else usage()
-    when (command) {
-        "run" -> startServer(Core(Path(dir)), target.toIntOrNull() ?: usage(), Tls.open(Path(dir))).start(wait = true)
-        "invite" -> {
-            val code = ServerInvite(ServerAddress("wss://$target/v1", Tls.open(Path(dir)).fingerprint).toString(), createInvite(Path(dir), System.currentTimeMillis())).encode()
-            // 언어 설정이 없는 터미널에서도 QR이 깨지지 않게 한다.
-            PrintStream(System.out, true, Charsets.UTF_8).println(terminalQr(code) + "\n" + code)
+    // 언어 설정이 없는 터미널에서도 QR과 한글이 깨지지 않게 한다.
+    val out = PrintStream(System.out, true, Charsets.UTF_8)
+    val dir = Path(args.getOrNull(1) ?: usage())
+    val target = args.drop(2).joinToString(" ")
+    when (args[0]) {
+        "run" -> run(dir, target.toIntOrNull() ?: usage())
+        "invite" -> invite(dir, target.ifEmpty { usage() }, out)
+        "members" -> listMembers(dir).forEach { out.println(it.bytes.hex().chunked(4).joinToString(" ")) }
+        "remove" -> {
+            val removed = try {
+                Admin.remove(dir, Admin.parse(target) ?: usage())
+            } catch (_: IOException) {
+                System.err.println("서버가 꺼져 있다. 켠 뒤에 다시 한다.")
+                exitProcess(1)
+            }
+            out.println(if (removed) "지웠다. 되돌릴 수 없다." else "그런 가입자가 없다.")
+            if (!removed) exitProcess(1)
         }
         else -> usage()
     }
+}
+
+private fun run(dir: Path, port: Int) {
+    val tls = Tls.open(dir)
+    val core = Core(dir, fingerprint = tls.fingerprint)
+    Admin.listen(core, dir)
+    startServer(core, port, tls).start(wait = true)
+}
+
+private fun invite(dir: Path, host: String, out: PrintStream) {
+    // 문구에는 포트를 담을 자리가 없어 443번을 쓰는 서버에서만 만든다. QR과 문구는 같은 초대라 둘 중 하나만 쓸 수 있다.
+    val phrase = ServerPhrase.random(host)
+    val address = ServerAddress("wss://$host/v1", Tls.open(dir).fingerprint).toString()
+    val secret = phrase?.secret() ?: randomBytes(Limits.INVITE_SECRET)
+    val code = ServerInvite(address, createInvite(dir, System.currentTimeMillis(), secret)).encode()
+    out.println(terminalQr(code) + "\n" + code)
+    if (phrase != null) for (words in Words.entries) out.println("\n" + phrase.words(words).chunked(3).joinToString("\n") { it.joinToString(" ") })
 }
 
 private fun usage(): Nothing {

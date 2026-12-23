@@ -38,11 +38,12 @@ import mailbox.app.Language
 import mailbox.app.Stage
 import mailbox.app.tr
 import mailbox.core.Passwords
+import mailbox.protocol.ServerPhrase
 
 @Composable
-fun JoinPage(error: String?, onLanguage: (Language) -> Unit, onInvite: (String) -> Unit) = FocusPage(tr("서버 초대 QR을 비춰 주세요")) {
+fun JoinPage(stage: Stage.Join, onLanguage: (Language) -> Unit, onInvite: (String) -> Unit, onPhrase: (ServerPhrase) -> Unit) = FocusPage(tr("서버 초대 QR을 비춰 주세요")) {
     LanguageChoice(onLanguage)
-    ErrorNote(error)
+    ErrorNote(stage.error)
     Scanner(onInvite)
     val code = remember { TextFieldState() }
     var typing by remember { mutableStateOf(false) }
@@ -54,9 +55,27 @@ fun JoinPage(error: String?, onLanguage: (Language) -> Unit, onInvite: (String) 
     } else {
         InlineButton(tr("코드를 직접 넣기")) { typing = true }
     }
+    TypeServerPhrase(stage.busy, onPhrase)
     Note(
         tr("이 앱의 서버는 초대를 보낸 쪽에서 운영해요. 운영자는 대화 내용을 볼 수 없지만, 마음먹고 감시하면 누구와 언제 대화하는지 알 수 있어요. 지난 대화는 암호화되어 그 서버에 보관되고, 서버가 없어지면 함께 사라져요."),
     )
+}
+
+@Composable
+private fun TypeServerPhrase(busy: Boolean, onPhrase: (ServerPhrase) -> Unit) {
+    var typing by remember { mutableStateOf(false) }
+    if (!typing) return InlineButton(tr("불러 준 문구로 가입하기")) { typing = true }
+    val text = remember { TextFieldState() }
+    val words = Passwords.normalize(text.text.toString()).split(" ").filter { it.isNotEmpty() }
+    val phrase = remember(words) { ServerPhrase.parse(words.joinToString(" ")) }
+    Column {
+        PrivateTyping(text) {
+            OutlinedTextField(text, it.fillMaxWidth(), enabled = !busy, label = { Text(tr("문구 ({0}/{1})", words.size, ServerPhrase.WORDS)) })
+        }
+        WordChips(text)
+    }
+    if (words.size >= ServerPhrase.WORDS && phrase == null) ErrorNote(tr("맞지 않는 단어가 있어요. 불러 준 사람에게 다시 확인해 주세요."))
+    WideButton(if (busy) tr("서버를 찾는 중") else tr("이 문구로 가입하기"), phrase != null && !busy) { onPhrase(phrase!!) }
 }
 
 @Composable

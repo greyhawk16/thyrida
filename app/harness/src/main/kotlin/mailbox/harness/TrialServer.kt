@@ -1,5 +1,6 @@
 package mailbox.harness
 
+import mailbox.protocol.Words
 import mailbox.core.Passwords
 import mailbox.core.Phrase
 import mailbox.protocol.ServerInvite
@@ -18,7 +19,7 @@ fun main(args: Array<String>) {
     val core = Core(Path(dir), { start + (System.currentTimeMillis() - start) * SPEED })
     startServer(core, port.toInt()).start()
     Path(invites).writeText(List(8) { ServerInvite("ws://127.0.0.1:$port/v1", core.invite()).encode() }.joinToString(",") + "\n" +
-        List(3) { Phrase.random().words(Passwords.Words.KOREAN).joinToString("_") }.joinToString(","))
+        List(3) { Phrase.random().words(Words.KOREAN).joinToString("_") }.joinToString(","))
     Thread.currentThread().join()
 }
 

@@ -24,8 +24,7 @@ internal fun verifySignature(deviceKey: ByteArray, data: ByteArray, signature: B
 
 private const val INVITE_TABLE = "CREATE TABLE IF NOT EXISTS invite(hash BLOB PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID"
 
-private fun Connection.addInvite(now: Long): ByteArray {
-    val secret = randomBytes(Limits.INVITE_SECRET)
+private fun Connection.addInvite(now: Long, secret: ByteArray = randomBytes(Limits.INVITE_SECRET)): ByteArray {
     run("INSERT INTO invite VALUES(?, ?)", sha256(secret), now + TimeUnit.DAYS.toMillis(1))
     return secret
 }
@@ -34,12 +33,18 @@ private fun Connection.addInvite(now: Long): ByteArray {
  * 서버가 돌고 있을 때 다른 프로세스에서 초대를 만든다.
  * [Members]를 열면 가입 중인 파일을 끊긴 것으로 보고 지울 수 있어, DB만 연다.
  */
-fun createInvite(dir: Path, now: Long): ByteArray {
+fun createInvite(dir: Path, now: Long, secret: ByteArray = randomBytes(Limits.INVITE_SECRET)): ByteArray {
     Files.createDirectories(dir)
     return openSqlite(dir.resolve("members.db")).use {
         it.run(INVITE_TABLE)
-        it.addInvite(now)
+        it.addInvite(now, secret)
     }
+}
+
+/** 서버가 돌고 있을 때 다른 프로세스에서 가입자 번호를 읽는다. */
+fun listMembers(dir: Path): List<Id> {
+    if (!Files.exists(dir.resolve("members.db"))) return emptyList()
+    return openSqlite(dir.resolve("members.db")).use { db -> db.query("SELECT id FROM member") { Id(it.getBytes(1)) } }
 }
 
 /**
@@ -79,6 +84,10 @@ class Members(
 
     @Synchronized
     fun invite(now: Long): ByteArray = db.addInvite(now)
+
+    /** 아직 쓰지 않은 초대의 해시. */
+    @Synchronized
+    fun openInvites(now: Long): List<ByteArray> = db.query("SELECT hash FROM invite WHERE expires > ?", now) { it.getBytes(1) }
 
     @Synchronized
     fun expireInvites(now: Long) {

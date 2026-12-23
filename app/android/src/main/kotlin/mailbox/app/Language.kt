@@ -3,6 +3,7 @@ package mailbox.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import mailbox.protocol.Words
 import mailbox.core.Passwords
 import java.util.Locale
 
@@ -15,14 +16,14 @@ enum class Language(
     val tag: String,
     /** 그 언어를 쓰는 사람이 알아볼 이름. */
     val label: String,
-    val words: Passwords.Words,
+    val words: Words,
     val clock: String,
     val date: String,
     val weekday: String,
     internal val texts: Map<String, String>,
 ) {
-    KOREAN("ko", "한국어", Passwords.Words.KOREAN, "a h:mm", "M월 d일", "M월 d일 EEEE", emptyMap()),
-    ENGLISH("en", "English", Passwords.Words.ENGLISH, "h:mm a", "MMM d", "EEEE, MMMM d", ENGLISH_TEXTS);
+    KOREAN("ko", "한국어", Words.KOREAN, "a h:mm", "M월 d일", "M월 d일 EEEE", emptyMap()),
+    ENGLISH("en", "English", Words.ENGLISH, "h:mm a", "MMM d", "EEEE, MMMM d", ENGLISH_TEXTS);
 
     val locale: Locale get() = Locale.forLanguageTag(tag)
 

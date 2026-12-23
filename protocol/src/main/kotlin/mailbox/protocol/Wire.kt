@@ -63,6 +63,9 @@ sealed interface Request {
      */
     class Watch(val member: Id, val signature: ByteArray) : Request
 
+    /** 문구로 찾아온 앱이 초대를 안다는 증명. 서버도 [Response.Met]으로 증명한다. */
+    class Meet(val proof: ByteArray) : Request
+
     /**
      * 이 연결이 받을 우편함 전체. 부를 때마다 앞의 목록을 대신한다.
      * [alert]면 연결이 끊긴 뒤에도 서버가 이 목록을 메모리에 두고 [Watch]로 온 연결에 새 메시지를 알린다.
@@ -105,6 +108,7 @@ sealed interface Response {
 
     /** 서버가 다시 켜져 어느 우편함을 지켜볼지 모른다. */
     data object NotWatched : Response
+    class Met(val proof: ByteArray) : Response
 
     /** 거절. 이유를 자세히 알리지 않는다. */
     data object Refused : Response
@@ -144,6 +148,7 @@ object Wire {
             is Request.Join -> w.u8(9).blob(r.invite).blob(r.deviceKey).blob(r.verifier).blob(r.signature)
             is Request.Unlock -> w.u8(10).raw(r.attempt.bytes).blob(r.verifier)
             is Request.Watch -> w.u8(11).raw(r.member.bytes).blob(r.signature)
+            is Request.Meet -> w.u8(12).blob(r.proof)
             is Request.VaultRead -> { w.u8(7).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultWrite -> { w.u8(8).raw(r.expected.bytes).raw(r.next.bytes); w.slots(r.slots) }
         }
@@ -170,6 +175,7 @@ object Wire {
             9 -> Request.Join(r.blob(), r.blob(), r.blob(), r.blob())
             10 -> Request.Unlock(Id(r.raw(Limits.ATTEMPT_ID)), r.blob())
             11 -> Request.Watch(Id(r.raw(Limits.MEMBER_ID)), r.blob())
+            12 -> Request.Meet(r.blob())
             else -> throw MalformedException("unknown request")
         }
         r.end()
@@ -195,6 +201,7 @@ object Wire {
             is Response.TooSoon -> w.u8(10).i32(r.waitSeconds)
             Response.Destroyed -> w.u8(11)
             Response.NotWatched -> w.u8(12)
+            is Response.Met -> w.u8(13).blob(r.proof)
         }
         return w.done()
     }
@@ -241,6 +248,7 @@ object Wire {
             10 -> Response.TooSoon(r.i32())
             11 -> Response.Destroyed
             12 -> Response.NotWatched
+            13 -> Response.Met(r.blob())
             else -> throw MalformedException("unknown response")
         }
         r.end()

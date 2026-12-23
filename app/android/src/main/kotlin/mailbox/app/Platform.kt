@@ -27,7 +27,9 @@ interface Platform {
     fun updateAlert()
     fun openDatabase(key: ByteArray): Db
     fun deleteDatabase()
-    suspend fun dial(url: String, listener: LinkListener): Link
+
+    /** [unverified]의 뜻은 [KtorLink.dial]에 있다. */
+    suspend fun dial(url: String, listener: LinkListener, unverified: Boolean = false): Link
 
     /** 메모리에 남은 열쇠와 대화를 덮어쓰고 앱을 끝낸다. */
     fun exit()
@@ -56,7 +58,8 @@ class AndroidPlatform(private val context: Context) : Platform {
 
     override fun openDatabase(key: ByteArray) = CipherDb(database, key)
     override fun deleteDatabase() = CipherDb.delete(database)
-    override suspend fun dial(url: String, listener: LinkListener) = KtorLink.dial(url, listener)
+    override suspend fun dial(url: String, listener: LinkListener, unverified: Boolean) =
+        KtorLink.dial(url, listener, unverified = unverified)
     override fun exit() = try {
         Wipe.wipeAndExit()
     } finally {

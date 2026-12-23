@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -58,7 +59,10 @@ import mailbox.harness.SoftKeys
 import mailbox.harness.testLock
 import mailbox.protocol.Id
 import mailbox.protocol.ServerInvite
+import mailbox.protocol.ServerPhrase
+import mailbox.protocol.Words
 import mailbox.server.Core
+import mailbox.server.createInvite
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,7 +108,7 @@ class ScreenTest {
         }
         override fun openDatabase(key: ByteArray) = JdbcDb(dir.resolve("me.db"), durable = false)
         override fun deleteDatabase() = listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("me.db$it")) }
-        override suspend fun dial(url: String, listener: LinkListener) =
+        override suspend fun dial(url: String, listener: LinkListener, unverified: Boolean) =
             if (reachable) LoopbackLink(core, listener) { if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE }.also(links::add) else throw LinkLost()
         override fun exit() {
             exited = true
@@ -342,6 +346,28 @@ class ScreenTest {
     }
 
     @Test
+    fun spokenPhraseJoins() {
+        start()
+        see("서버 초대 QR")
+        tap("불러 준 문구로 가입하기")
+        val phrase = ServerPhrase.random("10.0.0.1")!!
+        createInvite(dir.resolve("server"), now, phrase.secret())
+        fun type(p: ServerPhrase) {
+            compose.onNode(hasText("문구 (", substring = true) and hasSetTextAction()).performTextReplacement(p.words(Words.KOREAN).joinToString(" "))
+            compose.onNodeWithText("이 문구로 가입하기").performScrollTo().performClick()
+        }
+        type(ServerPhrase.random("10.0.0.1")!!)
+        see("이 문구는 쓸 수 없어요")
+        picture("29-server-phrase")
+        type(phrase)
+        see("비밀번호를 정해")
+        field("비밀번호").performTextInput(PASSWORD)
+        field("한 번 더").performTextInput(PASSWORD)
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("아직 연결한 상대가 없어요")
+    }
+
+    @Test
     fun englishBeforeJoining() {
         start()
         see("서버 초대 QR")
@@ -399,7 +425,7 @@ class ScreenTest {
         tap("English")
         see("한국어")
         picture("10-phrase")
-        val shown = (messenger.stage.value as Stage.Open).session.view.value.invites.single().phrase!!.words(Passwords.Words.KOREAN).joinToString(" ")
+        val shown = (messenger.stage.value as Stage.Open).session.view.value.invites.single().phrase!!.words(Words.KOREAN).joinToString(" ")
         runBlocking { friend.acceptInvite(Phrase.parse(shown)!!.invite(FakePlatform().hash), "나") }
         see("이 초대는 끝났어요")
         compose.onNodeWithContentDescription("뒤로").performClick()
@@ -427,14 +453,14 @@ class ScreenTest {
         tap("상대 추가하기")
         tap("들은 문구 입력하기")
         // 다른 문구를 넣으면 연결되지 않으므로 다시 입력한다.
-        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(Phrase.random().words(Passwords.Words.KOREAN).joinToString(" "))
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(Phrase.random().words(Words.KOREAN).joinToString(" "))
         field("상대 이름").performTextInput("하준")
         tap("연결하기")
         see("상대의 응답을 기다리는 중")
         tap("하준")
         see("문구를 다시 확인하세요")
         tap("문구 다시 입력하기")
-        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(phrase.words(Passwords.Words.ENGLISH).joinToString(" "))
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(phrase.words(Words.ENGLISH).joinToString(" "))
         picture("12-typed")
         tap("연결하기")
         see("하준")

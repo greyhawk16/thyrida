@@ -2,6 +2,7 @@ package mailbox.core
 
 import java.security.SecureRandom
 import java.text.Normalizer
+import mailbox.protocol.Words
 
 /** 비밀번호 제안과 검사. */
 object Passwords {
@@ -11,23 +12,13 @@ object Passwords {
 
     enum class Problem { TOO_SHORT, DIGITS_ONLY, REPEATED, TOO_FEW_WORDS, COMMON }
 
-    /** BIP39 단어 2,048개. 같은 자리의 단어는 언어가 달라도 같은 값이다. */
-    enum class Words(private val file: String) {
-        KOREAN("words-ko.txt"), ENGLISH("words-en.txt");
-
-        val list: List<String> by lazy { lines(file) }
-        internal val set by lazy { list.toHashSet() }
-    }
-
     private val common by lazy { lines("common-passwords.txt").toHashSet() }
     private val random = SecureRandom()
 
     fun suggest(words: Words): String =
         generateSequence { List(WORDS) { words.list[random.nextInt(words.list.size)] }.joinToString(" ") }.first { check(it) == null }
 
-    /** 키보드에 따라 한글이 자모로 풀려 오거나 빈칸이 더 들어가도 같은 비밀번호가 되게 한다. */
-    fun normalize(password: String): String =
-        Normalizer.normalize(password, Normalizer.Form.NFKC).trim().replace(Regex("\\s+"), " ")
+    fun normalize(password: String): String = Words.normalize(password)
 
     /** 쓰면 안 되는 이유. 괜찮으면 null. */
     fun check(password: String): Problem? {

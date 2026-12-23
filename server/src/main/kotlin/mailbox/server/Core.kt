@@ -7,9 +7,11 @@ import mailbox.protocol.Request
 import mailbox.protocol.Response
 import mailbox.protocol.authPayload
 import mailbox.protocol.joinPayload
+import mailbox.protocol.meetProof
 import mailbox.protocol.watchPayload
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** 통신 방식과 무관한 서버 본체. 시험에서는 소켓 없이 바로 부른다. */
@@ -18,6 +20,8 @@ class Core(
     private val clock: () -> Long = System::currentTimeMillis,
     hook: (VaultStep) -> Unit = {},
     destroyHook: (DestroyStep) -> Unit = {},
+    /** 이 서버의 인증서 지문. TLS 없이 시험할 때는 비어 있다. */
+    private val fingerprint: ByteArray = ByteArray(0),
 ) : AutoCloseable {
     val members: Members
     val mailboxes: Mailboxes
@@ -98,12 +102,13 @@ class Core(
                 is Request.Auth -> auth(req)
                 is Request.Join -> join(req)
                 is Request.Watch -> watch(req)
+                is Request.Meet -> meet(req)
                 else -> Response.Refused
             }
             // 기기 키만 가진 잠긴 폰은 비밀번호를 시도할 수만 있다.
             if (!unlocked) return if (req is Request.Unlock) unlock(me, req) else Response.Refused
             return when (req) {
-                is Request.Auth, is Request.Join, is Request.Unlock, is Request.Watch -> Response.Refused
+                is Request.Auth, is Request.Join, is Request.Unlock, is Request.Watch, is Request.Meet -> Response.Refused
                 is Request.Listen -> listen(me, req)
                 is Request.Put -> put(req)
                 is Request.Fetch -> {
@@ -147,6 +152,13 @@ class Core(
             if (req.verifier.size != Limits.VERIFIER || !verifySignature(req.deviceKey, signed, req.signature)) return Response.Refused
             val (id, share) = members.join(req.invite, req.deviceKey, req.verifier, clock()) ?: return Response.Refused
             return Response.Joined(id, share)
+        }
+
+        private fun meet(req: Request.Meet): Response {
+            val invite = members.openInvites(clock()).find {
+                MessageDigest.isEqual(meetProof(it, server = false, challenge, fingerprint), req.proof)
+            } ?: return Response.Refused
+            return Response.Met(meetProof(invite, server = true, challenge, fingerprint))
         }
 
         private fun unlock(me: Id, req: Request.Unlock): Response {

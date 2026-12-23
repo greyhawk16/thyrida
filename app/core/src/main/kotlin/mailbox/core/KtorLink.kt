@@ -49,6 +49,8 @@ class KtorLink private constructor(
 
     override lateinit var challenge: ByteArray
         private set
+    override var fingerprint = ByteArray(0)
+        private set
 
     private fun start() = session.launch {
         try {
@@ -113,12 +115,12 @@ class KtorLink private constructor(
         private val TIMEOUT = 20.seconds
 
         /** 스스로 만든 인증서라 발급자와 이름은 뜻이 없다. 지문이 다르면 끊는다. */
-        private fun OkHttpClient.Builder.pin(address: ServerAddress) {
-            val expected = address.fingerprint ?: return
+        private fun OkHttpClient.Builder.pin(expected: ByteArray?, seen: (ByteArray) -> Unit) {
             val trust = object : X509TrustManager {
                 override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
                     val got = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
-                    if (!MessageDigest.isEqual(got, expected)) throw CertificateException("fingerprint mismatch")
+                    if (expected != null && !MessageDigest.isEqual(got, expected)) throw CertificateException("fingerprint mismatch")
+                    seen(got)
                 }
                 override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = throw CertificateException()
                 override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
@@ -129,13 +131,17 @@ class KtorLink private constructor(
             connectionSpecs(listOf(ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS).tlsVersions(TlsVersion.TLS_1_3).build()))
         }
 
-        /** @throws LinkLost 접속하지 못하면 */
-        suspend fun dial(url: String, listener: LinkListener, ping: Duration = 20.seconds): Link {
+        /**
+         * [unverified]면 지문을 모르는 서버에도 접속한다. 부른 쪽이 [Link.fingerprint]를 확인하기 전에는 아무 비밀도 보내면 안 된다.
+         * @throws LinkLost 접속하지 못하면
+         */
+        suspend fun dial(url: String, listener: LinkListener, ping: Duration = 20.seconds, unverified: Boolean = false): Link {
+            var seen = ByteArray(0)
             val address = ServerAddress.parse(url)
             val client = HttpClient(OkHttp) {
                 engine {
                     config {
-                        pin(address)
+                        if (address.fingerprint != null || unverified) pin(address.fingerprint) { seen = it }
                         pingInterval(ping.toJavaDuration())
                     }
                 }
@@ -143,6 +149,7 @@ class KtorLink private constructor(
             }
             try {
                 val link = withTimeout(TIMEOUT) { KtorLink(client, client.webSocketSession(address.url), listener) }
+                link.fingerprint = seen
                 link.start()
                 val hello = withTimeout(TIMEOUT) { link.hello.await() }
                 if (hello.minClientVersion > Limits.PROTOCOL_VERSION) throw LinkLost()

@@ -2,7 +2,7 @@ package mailbox.harness
 
 import mailbox.core.Passwords
 import mailbox.core.Passwords.Problem
-import mailbox.core.Passwords.Words
+import mailbox.protocol.Words
 import mailbox.core.Phrase
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull

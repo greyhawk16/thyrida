@@ -14,14 +14,16 @@ import mailbox.core.LinkListener
 import mailbox.core.LinkLost
 import mailbox.core.Lock
 import mailbox.core.UnlockResult
+import mailbox.core.meet
 import mailbox.protocol.Id
 import mailbox.protocol.MalformedException
 import mailbox.protocol.ServerInvite
+import mailbox.protocol.ServerPhrase
 
 /** 앱이 지금 있는 큰 단계. 잠금을 풀기 전에는 대화에 관한 것이 아무것도 없다. */
 sealed interface Stage {
     data object Loading : Stage
-    data class Join(val error: String? = null) : Stage
+    data class Join(val error: String? = null, val busy: Boolean = false) : Stage
 
     /** [invite]가 없으면 가입하다 끊긴 것을 잇는다. */
     data class NewPassword(val invite: ServerInvite?, val busy: Boolean = false, val error: String? = null) : Stage
@@ -80,6 +82,21 @@ class Messenger(
             Stage.NewPassword(ServerInvite.decode(text))
         } catch (_: MalformedException) {
             Stage.Join(tr("서버 초대가 아니에요. 서버를 운영하는 사람에게 받은 QR인지 확인해 주세요."))
+        }
+    }
+
+    /** 전화로 들은 문구로 서버를 찾는다. 문구가 맞는 서버인지 확인한 뒤에는 QR로 받은 초대와 같다. */
+    fun readPhrase(phrase: ServerPhrase) {
+        if ((current.value as? Stage.Join)?.busy != false) return
+        current.value = Stage.Join(busy = true)
+        scope.launch {
+            current.value = try {
+                Stage.NewPassword(withContext(io) { meet(phrase) { platform.dial(it, Quiet, unverified = true) } })
+            } catch (_: AccessRefused) {
+                Stage.Join(tr("이 문구는 쓸 수 없어요. 잘못 들었거나, 이미 썼거나, 24시간이 지났을 수 있어요."))
+            } catch (_: LinkLost) {
+                Stage.Join(tr("이 문구의 서버에 연결하지 못했어요. 문구와 인터넷 연결을 확인해 주세요."))
+            }
         }
     }
 
