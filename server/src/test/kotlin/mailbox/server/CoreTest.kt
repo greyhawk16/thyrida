@@ -7,6 +7,7 @@ import mailbox.protocol.Request
 import mailbox.protocol.Response
 import mailbox.protocol.SlotData
 import mailbox.protocol.authPayload
+import mailbox.protocol.hex
 import mailbox.protocol.joinPayload
 import mailbox.protocol.watchPayload
 import org.junit.jupiter.api.AfterEach
@@ -16,12 +17,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
+import java.sql.DriverManager
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 
@@ -223,7 +228,7 @@ class CoreTest {
     }
 
     @Test
-    @DisplayName("7일이 지나면 지우고, 지운 봉투와 우편함 번호는 DB와 WAL 파일에 없다")
+    @DisplayName("7일이 지나면 지우고, 지운 봉투와 우편함 번호는 DB와 저널에 없다")
     fun expiryLeavesNothingInFiles() {
         val a = Client().apply { auth() }
         val box = box()
@@ -235,7 +240,7 @@ class CoreTest {
         now += TimeUnit.DAYS.toMillis(1)
         core.housekeeping()
         assertEquals(0, core.mailboxes.count())
-        for (name in listOf("mail.db", "mail.db-wal")) {
+        for (name in listOf("mail.db", "mail.db-journal")) {
             val bytes = Files.readAllBytes(dir.resolve(name)).toList()
             assertFalse(Collections.indexOfSubList(bytes, box.bytes.toList()) >= 0, name)
             assertFalse(Collections.indexOfSubList(bytes, body.copyOf(64).toList()) >= 0, name)
@@ -243,15 +248,21 @@ class CoreTest {
     }
 
     @Test
-    @DisplayName("내보내면 연결이 끊기고 보관함 파일이 사라진다")
+    @DisplayName("내보내면 연결이 끊기고 그 사람의 자리가 비워진다")
     fun remove() {
         val a = Client().apply { auth() }
-        a.ask(Request.VaultHead)
+        val tag = (a.ask(Request.VaultHead) as Response.Vault).tag
+        val data = randomBytes(Limits.SLOT_SIZE)
+        assertEquals(Response.Ok, a.ask(Request.VaultWrite(tag, Id(randomBytes(Limits.TAG)), listOf(SlotData(9, data)))))
+        assertTrue(onDisk(data.copyOf(64)).isNotEmpty())
+        val vault = core.members.vault(a.member)
         core.remove(a.member)
         assertTrue(a.kicked)
         assertEquals(Response.Refused, a.ask(Request.VaultHead))
         assertTrue(core.members.list().isEmpty())
-        assertEquals(0, Files.list(dir.resolve("vaults")).use { it.count() })
+        assertEquals(emptyList<Path>(), onDisk(data.copyOf(64)))
+        // 지우기 직전에 꺼내 둔 보관함으로도 비운 자리에 쓸 수 없다.
+        assertThrows<IllegalStateException> { vault.write(vault.tag, tag, listOf(SlotData(9, data))) }
     }
 
     @Test
@@ -341,10 +352,8 @@ class CoreTest {
             core = Core(dir, { now })
             assertTrue(core.members.list().isEmpty(), "$stopAt")
             assertFalse(core.members.verify(c.member, authPayload(c.challenge, c.member), c.sign(authPayload(c.challenge, c.member))))
-            Files.walk(dir).use { it.filter(Files::isRegularFile).toList() }.forEach { f ->
-                assertFalse(f.toString().endsWith(".lock") || f.toString().endsWith(".vault"), "$stopAt $f")
-                assertFalse(Collections.indexOfSubList(Files.readAllBytes(f).toList(), share.toList()) >= 0, "$stopAt $f")
-            }
+            assertEquals(emptyList<Path>(), onDisk(share), "$stopAt")
+            Seats(dir.resolve("seats.bin")).use { s -> repeat(Limits.MAX_MEMBERS) { assertFalse(s.lock(it).isUsed(), "$stopAt $it") } }
         }
     }
 
@@ -367,14 +376,84 @@ class CoreTest {
     @DisplayName("내보낸 가입자의 번호는 서버의 어느 파일에도 남지 않는다")
     fun removedMemberLeavesNoNumber() {
         val a = Client().also { it.auth() }
-        fun left() = Files.walk(dir).use { s -> s.toList() }.filter {
-            it.fileName.toString().contains(a.member.toString()) ||
-                Files.isRegularFile(it) && Files.readAllBytes(it).toString(Charsets.ISO_8859_1).contains(a.member.bytes.toString(Charsets.ISO_8859_1))
-        }
-        assertTrue(left().isNotEmpty())
+        assertTrue(onDisk(a.member.bytes).isNotEmpty())
         core.remove(a.member)
         core.housekeeping()
-        assertEquals(emptyList<Path>(), left())
+        assertEquals(emptyList<Path>(), onDisk(a.member.bytes))
         assertTrue(a.kicked)
+    }
+
+    private fun lockBytes(file: Path, seat: Int) =
+        FileChannel.open(file, StandardOpenOption.READ).use { it.readAt(seat * Seats.SEAT, LockFile.SIZE) }
+
+    /** 서버 폴더에서 [data]가 들어 있는 파일. */
+    private fun onDisk(data: ByteArray): List<Path> {
+        val needle = data.toString(Charsets.ISO_8859_1)
+        return Files.walk(dir).use { s -> s.toList() }.filter {
+            Files.isRegularFile(it) && needle in Files.readAllBytes(it).toString(Charsets.ISO_8859_1)
+        }
+    }
+
+    @Test
+    @DisplayName("파일의 이름과 개수로는 가입자를 알 수 없다")
+    fun filesDoNotNameMembers() {
+        fun files() = Files.walk(dir).use { s -> s.filter(Files::isRegularFile).map { dir.relativize(it).toString() }.sorted().toList() }
+        val before = files()
+        repeat(3) { Client().auth() }
+        assertEquals(before, files())
+        assertEquals(listOf("mail.db", "mail.db-journal", "members.db", "members.db-journal", "seats.bin"), before)
+    }
+
+    @Test
+    @DisplayName("0.1.2의 파일을 옮겨도 계정과 보관함이 그대로고, 옛 파일은 남지 않는다. 옮기다 꺼지면 다시 한다")
+    fun movesOldFiles() {
+        stop()
+        Files.walk(dir).use { s -> s.filter(Files::isRegularFile).toList() }.forEach(Files::delete)
+        val (alive, gone) = List(2) { Id(randomBytes(Limits.MEMBER_ID)) }
+        val share = randomBytes(Limits.SHARE)
+        val verifier = randomBytes(Limits.VERIFIER)
+        val slot = randomBytes(Limits.SLOT_SIZE)
+        val tag = Id(randomBytes(Limits.TAG))
+        val secret = randomBytes(Limits.INVITE_SECRET)
+        // 옛 형식은 자리 하나를 세 파일로 나눈 것과 같다.
+        val (locks, vaults) = listOf("locks", "vaults").map { Files.createDirectories(dir.resolve(it)) }
+        val draft = dir.resolve("draft")
+        Seats(draft).use { s ->
+            s.lock(0).create(share, sha256(verifier))
+            VaultFile(s.vault(0), s.journal(0)).let { it.write(it.tag, tag, listOf(SlotData(3, slot))) }
+            s.lock(1).create(share, sha256(verifier))
+            s.lock(1).write(LockFile.Counter(10, activated = true, destroyed = true, ByteArray(32)))
+            for ((seat, id) in listOf(alive, gone).withIndex()) {
+                Files.write(locks.resolve("${id.bytes.hex()}.lock"), lockBytes(draft, seat))
+                Files.write(vaults.resolve("${id.bytes.hex()}.vault"), s.vault(seat).readAt(0, VaultFile.VAULT_SIZE))
+                Files.write(vaults.resolve("${id.bytes.hex()}.journal"), s.journal(seat).readAt(0, VaultFile.JOURNAL_SIZE))
+            }
+        }
+        Files.delete(draft)
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("members.db")}").use { db ->
+            db.query("PRAGMA journal_mode = WAL") { }
+            db.run("CREATE TABLE member(id BLOB PRIMARY KEY, device_key BLOB NOT NULL UNIQUE) WITHOUT ROWID")
+            db.run("CREATE TABLE invite(hash BLOB PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID")
+            for (id in listOf(alive, gone)) db.run("INSERT INTO member VALUES(?, ?)", id.bytes, randomBytes(91))
+            db.run("INSERT INTO invite VALUES(?, ?)", sha256(secret), now + 1000)
+        }
+        // 표를 바꾸기 직전에 꺼진 것과 같다.
+        Seats(dir.resolve("seats.bin")).use { it.lock(5).create(share, sha256(verifier)) }
+
+        core = Core(dir, { now })
+        assertEquals(listOf(alive), core.members.list())
+        assertEquals(1, core.members.openInvites(now).size)
+        val opened = core.members.unlock(alive, Id(randomBytes(16)), verifier, now) as Response.Unlocked
+        assertTrue(share.contentEquals(opened.share))
+        val vault = core.members.vault(alive)
+        assertEquals(tag, vault.tag)
+        assertTrue(slot.contentEquals(vault.read(listOf(3)).single().data))
+        assertFalse(Files.exists(locks) || Files.exists(vaults) || Files.exists(dir.resolve("members.db-wal")))
+        core.housekeeping()
+        assertEquals(emptyList<Path>(), onDisk(gone.bytes))
+        stop()
+        Seats(dir.resolve("seats.bin")).use { s -> assertEquals(1, (0 until Limits.MAX_MEMBERS).count { s.lock(it).isUsed() }) }
+        start()
+        assertEquals(listOf(alive), core.members.list())
     }
 }

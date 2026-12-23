@@ -2,74 +2,65 @@ package mailbox.server
 
 import mailbox.protocol.Id
 import mailbox.protocol.Limits
-import java.nio.channels.FileChannel
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardOpenOption.READ
-import java.nio.file.StandardOpenOption.WRITE
 import java.security.MessageDigest
 
 /** 파기의 단계. 시험에서 이 사이마다 서버를 죽인다. */
-enum class DestroyStep { MARKED, SHARE_WIPED, SHARE_DELETED, VAULT_DELETED, DONE }
+enum class DestroyStep { MARKED, SHARE_WIPED, VAULT_WIPED, MEMBER_DELETED, DONE }
 
 /**
- * 가입자 한 명의 서버 조각과 틀린 횟수. 4 KB 파일을 늘 제자리에서 덮어쓴다.
+ * 가입자 한 명의 서버 조각과 틀린 횟수. 자기 자리의 앞 4 KB를 늘 제자리에서 덮어쓴다.
  *
  * 앞 섹터에는 조각과 확인용 값의 해시를 두고, 자주 바뀌는 횟수는 다른 섹터에 둔다.
  * 횟수를 쓰다가 끊겨도 조각이 깨지지 않게 하기 위해서다.
  */
-internal class LockFile(private val path: Path) {
+internal class LockFile(private val region: Region) {
     class Counter(val failures: Int, val activated: Boolean, val destroyed: Boolean, val lastAttempt: ByteArray)
 
-    fun exists() = Files.exists(path)
-
     fun create(share: ByteArray, verifierHash: ByteArray) {
-        createRandomFile(path, SIZE)
-        FileChannel.open(path, READ, WRITE).use { ch ->
-            ch.writeAt(0, share + verifierHash)
-            ch.writeCounter(Counter(0, activated = false, destroyed = false, ByteArray(HASH)))
-        }
+        replace(share, verifierHash)
+        write(Counter(0, activated = false, destroyed = false, ByteArray(HASH)))
     }
 
-    fun share(): ByteArray = open { it.readAt(0, Limits.SHARE) }
-    fun verifierHash(): ByteArray = open { it.readAt(Limits.SHARE.toLong(), HASH) }
+    /** 가입자가 쓰는 자리인지. 빈 자리는 무작위 값이라 횟수를 읽을 수 없다. */
+    fun isUsed() = runCatching { counter() }.isSuccess
+
+    fun share(): ByteArray = region.readAt(0, Limits.SHARE)
+    fun verifierHash(): ByteArray = region.readAt(Limits.SHARE.toLong(), HASH)
 
     /** 값이 온전하지 않으면 예외. 횟수를 모르는 채로 시도를 받아 주지 않는다. */
-    fun counter(): Counter = open { ch ->
-        val b = ch.readAt(SECTOR, 3 + HASH + HASH)
+    fun counter(): Counter {
+        val b = region.readAt(SECTOR, 3 + HASH + HASH)
         val body = b.copyOf(3 + HASH)
         check(sha256(body).contentEquals(b.copyOfRange(3 + HASH, b.size))) { "bad lock counter" }
-        Counter(b[0].toInt(), b[1].toInt() == 1, b[2].toInt() == 1, b.copyOfRange(3, 3 + HASH))
+        return Counter(b[0].toInt(), b[1].toInt() == 1, b[2].toInt() == 1, b.copyOfRange(3, 3 + HASH))
     }
 
-    /** 읽을 수 없는 파일은 파기한 것으로 보지 않는다. 디스크 오류 때문에 보관함까지 지우면 안 된다. */
+    /** 읽을 수 없는 자리는 파기한 것으로 보지 않는다. 디스크 오류 때문에 보관함까지 지우면 안 된다. */
     fun isDestroyed() = runCatching { counter().destroyed }.getOrDefault(false)
 
     /** 아직 쓰지 않은 가입의 조각과 확인용 값을 바꾼다. 한 섹터 안이라 한 번에 쓰인다. */
-    fun replace(share: ByteArray, verifierHash: ByteArray) = open { ch ->
-        ch.writeAt(0, share + verifierHash)
-        ch.force(true)
+    fun replace(share: ByteArray, verifierHash: ByteArray) {
+        region.writeAt(0, share + verifierHash)
+        region.force()
     }
 
-    fun write(counter: Counter) = open { it.writeCounter(counter) }
-
-    fun wipeShare() = open { ch ->
-        ch.writeAt(0, randomBytes(SECTOR.toInt()))
-        ch.force(true)
+    fun wipeShare() {
+        region.writeAt(0, randomBytes(SECTOR.toInt()))
+        region.force()
     }
 
-    fun delete() {
-        Files.deleteIfExists(path)
-        syncDir(path.parent)
+    fun wipe() = region.wipe()
+
+    fun copyFrom(old: ByteArray) {
+        region.writeAt(0, old)
+        region.force()
     }
 
-    private fun FileChannel.writeCounter(c: Counter) {
+    fun write(c: Counter) {
         val body = byteArrayOf(c.failures.toByte(), if (c.activated) 1 else 0, if (c.destroyed) 1 else 0) + c.lastAttempt
-        writeAt(SECTOR, body + sha256(body))
-        force(true)
+        region.writeAt(SECTOR, body + sha256(body))
+        region.force()
     }
-
-    private fun <T> open(body: (FileChannel) -> T): T = FileChannel.open(path, READ, WRITE).use(body)
 
     companion object {
         const val SIZE = 4096

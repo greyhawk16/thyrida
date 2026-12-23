@@ -19,7 +19,7 @@ import kotlin.io.path.appendText
 fun main(args: Array<String>) {
     val (step, dir, list) = args
     val secrets = Path(list)
-    Core(Path(dir), { now }).use { core -> if (step == "use") use(core, secrets) else destroy(core) }
+    Core(Path(dir), { now }, capacity = 8).use { core -> if (step == "use") use(core, secrets) else destroy(core) }
 }
 
 private var now = System.currentTimeMillis()
@@ -32,7 +32,7 @@ private fun use(core: Core, secrets: Path) {
         val verifier = bytes(Limits.VERIFIER)
         val (member, share) = core.members.join(core.invite(), key.public.encoded, verifier, now)!!
         check(core.members.unlock(member, Id(bytes(16)), verifier, now) is Response.Unlocked)
-        secrets.appendText("share ${share.hex()}\n")
+        secrets.appendText("share ${share.hex()}\nmember ${member.bytes.hex()}\n")
         val vault = core.members.vault(member)
         repeat(50) { i ->
             val slots = listOf(0, 1 + i % 5).map { SlotData(it, bytes(Limits.SLOT_SIZE)) }

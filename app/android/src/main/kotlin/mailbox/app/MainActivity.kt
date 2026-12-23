@@ -46,12 +46,13 @@ class MailboxApp : Application() {
 
 class MainActivity : ComponentActivity() {
     private val messenger get() = (application as MailboxApp).messenger
-    private val timer = Handler(Looper.getMainLooper())
     private val leave = Runnable { lock() }
     private val idle = Runnable { lock() }
 
     private var debugging by mutableStateOf(false)
-    private var rooted by mutableStateOf(false)
+
+    /** 아직 모르면 null. 그동안 아무것도 그리지 않는다. */
+    private var rooted by mutableStateOf<Boolean?>(null)
     private val settings = object : ContentObserver(timer) {
         override fun onChange(selfChange: Boolean) = checkDebugging()
     }
@@ -86,17 +87,19 @@ class MainActivity : ComponentActivity() {
         for (name in DeviceCheck.DEBUGGING) contentResolver.registerContentObserver(Settings.Global.getUriFor(name), false, settings)
         lifecycleScope.launch { rooted = withContext(Dispatchers.IO) { DeviceCheck.rooted() } && !rootAccepted }
         setContent {
+            val rooted = rooted ?: return@setContent
             App(
                 messenger, debugging,
                 { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-                rooted, onAcceptRoot = { rootAccepted = true; rooted = false }, onQuit = ::lock,
+                rooted, onAcceptRoot = { rootAccepted = true; this.rooted = false }, onQuit = ::lock,
             )
         }
     }
 
     override fun onStart() {
         super.onStart()
-        timer.removeCallbacks(leave)
+        shown?.let { timer.removeCallbacks(it.leave) }
+        shown = this
         checkDebugging()
         onUserInteraction()
     }
@@ -107,7 +110,8 @@ class MainActivity : ComponentActivity() {
      */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) timer.postDelayed(leave, LEAVE_MS)
+        // 다시 열면 새 화면이 먼저 나타난 뒤에 이 화면이 멈추기도 한다.
+        if (!isChangingConfigurations && shown === this) timer.postDelayed(leave, LEAVE_MS)
     }
 
     override fun onUserInteraction() {
@@ -131,6 +135,10 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** 앱이 켜져 있는 동안만 기억한다. 화면을 돌리면 [MainActivity]가 새로 만들어진다. */
         var rootAccepted = false
+
+        /** 마지막으로 보인 화면. 뒤로 갔다가 다시 열면 화면이 새로 만들어지므로, 앞의 화면이 건 잠금 예약을 취소하는 데 쓴다. */
+        var shown: MainActivity? = null
+        val timer = Handler(Looper.getMainLooper())
         const val LEAVE_MS = 5_000L
         const val IDLE_MS = 5 * 60_000L
     }

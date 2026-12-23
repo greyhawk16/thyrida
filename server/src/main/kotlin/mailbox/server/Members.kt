@@ -3,7 +3,6 @@ package mailbox.server
 import mailbox.protocol.Id
 import mailbox.protocol.Limits
 import mailbox.protocol.Response
-import mailbox.protocol.hex
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyFactory
@@ -12,7 +11,7 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.sql.Connection
 import java.util.concurrent.TimeUnit
-import kotlin.io.path.name
+import kotlin.random.asKotlinRandom
 
 internal fun verifySignature(deviceKey: ByteArray, data: ByteArray, signature: ByteArray): Boolean = runCatching {
     Signature.getInstance("SHA256withECDSA").run {
@@ -35,7 +34,7 @@ private fun Connection.addInvite(now: Long, secret: ByteArray = randomBytes(Limi
  */
 fun createInvite(dir: Path, now: Long, secret: ByteArray = randomBytes(Limits.INVITE_SECRET)): ByteArray {
     Files.createDirectories(dir)
-    return openSqlite(dir.resolve("members.db")).use {
+    return openShared(dir.resolve("members.db")).use {
         it.run(INVITE_TABLE)
         it.addInvite(now, secret)
     }
@@ -44,42 +43,40 @@ fun createInvite(dir: Path, now: Long, secret: ByteArray = randomBytes(Limits.IN
 /** 서버가 돌고 있을 때 다른 프로세스에서 가입자 번호를 읽는다. */
 fun listMembers(dir: Path): List<Id> {
     if (!Files.exists(dir.resolve("members.db"))) return emptyList()
-    return openSqlite(dir.resolve("members.db")).use { db -> db.query("SELECT id FROM member") { Id(it.getBytes(1)) } }
+    return openShared(dir.resolve("members.db")).use { db -> db.query("SELECT id FROM account") { Id(it.getBytes(1)) } }
 }
 
 /**
- * 가입자. DB에는 무작위 번호와 기기 공개키, 쓰지 않은 초대만 둔다.
- * 지웠을 때 남으면 안 되는 서버 조각과 보관함은 가입자마다 별도 파일에 있다.
+ * 가입자. DB에는 무작위 번호와 기기 공개키, 자리 번호, 쓰지 않은 초대만 둔다.
+ * 지웠을 때 남으면 안 되는 서버 조각과 보관함은 [Seats]의 자기 자리에 있다.
  */
 class Members(
     dir: Path,
     private val hook: (VaultStep) -> Unit,
     private val destroyHook: (DestroyStep) -> Unit = {},
+    capacity: Int = Limits.MAX_MEMBERS,
 ) : AutoCloseable {
-    private val vaultDir = Files.createDirectories(dir.resolve("vaults"))
-    private val lockDir = Files.createDirectories(dir.resolve("locks"))
-    private val db: Connection = openSqlite(dir.resolve("members.db"))
+    private val path = dir.resolve("members.db")
+    private val db: Connection = openSqlite(path)
+    private val seats = Seats(dir.resolve("seats.bin"), capacity)
     private val open = HashMap<Id, VaultFile>()
     private val waits = Waits()
 
     init {
-        db.run("CREATE TABLE IF NOT EXISTS member(id BLOB PRIMARY KEY, device_key BLOB NOT NULL UNIQUE) WITHOUT ROWID")
+        db.run("CREATE TABLE IF NOT EXISTS account(id BLOB PRIMARY KEY, device_key BLOB NOT NULL UNIQUE, seat INTEGER NOT NULL UNIQUE) WITHOUT ROWID")
         db.run(INVITE_TABLE)
+        moveOldFiles(dir, db, seats)
         finishInterrupted()
     }
 
-    private fun lock(id: Id) = LockFile(lockDir.resolve("${id.bytes.hex()}.lock"))
+    private fun seat(id: Id) = db.query("SELECT seat FROM account WHERE id = ?", id.bytes) { it.getInt(1) }.single()
+    private fun lock(id: Id) = seats.lock(seat(id))
+    private fun freeSeats() = (0 until seats.count) - db.query("SELECT seat FROM account") { it.getInt(1) }.toSet()
 
     /** 파기나 가입 도중에 꺼졌으면 마저 정리한다. */
     private fun finishInterrupted() {
-        for (id in list()) {
-            val lock = lock(id)
-            if (!lock.exists() || lock.isDestroyed()) remove(id)
-        }
-        val known = list().map { it.bytes.hex() }.toSet()
-        for (d in listOf(lockDir, vaultDir)) {
-            Files.list(d).use { it.toList() }.filter { it.name.substringBefore('.') !in known }.forEach(::destroyFile)
-        }
+        for (id in list()) if (lock(id).isDestroyed()) remove(id)
+        for (seat in freeSeats()) if (seats.lock(seat).isUsed()) seats.wipe(seat)
     }
 
     @Synchronized
@@ -102,7 +99,7 @@ class Members(
      */
     @Synchronized
     fun join(invite: ByteArray, deviceKey: ByteArray, verifier: ByteArray, now: Long): Pair<Id, ByteArray>? {
-        val known = db.query("SELECT id FROM member WHERE device_key = ?", deviceKey) { Id(it.getBytes(1)) }.firstOrNull()
+        val known = db.query("SELECT id FROM account WHERE device_key = ?", deviceKey) { Id(it.getBytes(1)) }.firstOrNull()
         if (known != null) {
             val lock = lock(known)
             if (lock.counter().activated) return null
@@ -111,38 +108,33 @@ class Members(
             return known to share
         } else {
             val valid = db.query("SELECT 1 FROM invite WHERE hash = ? AND expires > ?", sha256(invite), now) { }.isNotEmpty()
-            if (!valid || list().size >= Limits.MAX_MEMBERS) return null
+            if (!valid) return null
         }
+        val seat = freeSeats().ifEmpty { return null }.random(random.asKotlinRandom())
         val id = Id(randomBytes(Limits.MEMBER_ID))
         val share = randomBytes(Limits.SHARE)
-        VaultFile.create(vaultDir, id.bytes.hex())
-        lock(id).create(share, sha256(verifier))
-        db.autoCommit = false
-        try {
-            db.run("INSERT INTO member VALUES(?, ?)", id.bytes, deviceKey)
+        // 빈 자리의 보관함은 이미 무작위 값이라 따로 만들지 않는다.
+        seats.lock(seat).create(share, sha256(verifier))
+        db.transaction {
+            db.run("INSERT INTO account VALUES(?, ?, ?)", id.bytes, deviceKey, seat)
             db.run("DELETE FROM invite WHERE hash = ?", sha256(invite))
-            db.commit()
-        } finally {
-            db.autoCommit = true
         }
         return id to share
     }
 
     @Synchronized
-    fun contains(member: Id): Boolean = db.query("SELECT 1 FROM member WHERE id = ?", member.bytes) { }.isNotEmpty()
+    fun contains(member: Id): Boolean = db.query("SELECT 1 FROM account WHERE id = ?", member.bytes) { }.isNotEmpty()
 
-    /** 내보낸 가입자의 번호가 WAL 파일에 남지 않도록 비운다. */
+    /** 내보낸 가입자의 번호와 쓴 초대가 저널에 남지 않게 한다. */
     @Synchronized
-    fun truncateWal() {
-        db.query("PRAGMA wal_checkpoint(TRUNCATE)") { }
-    }
+    fun scrub() = db.scrubJournal(path)
 
     @Synchronized
-    fun list(): List<Id> = db.query("SELECT id FROM member") { Id(it.getBytes(1)) }
+    fun list(): List<Id> = db.query("SELECT id FROM account") { Id(it.getBytes(1)) }
 
     @Synchronized
     fun verify(member: Id, payload: ByteArray, signature: ByteArray): Boolean {
-        val key = db.query("SELECT device_key FROM member WHERE id = ?", member.bytes) { it.getBytes(1) }.firstOrNull() ?: return false
+        val key = db.query("SELECT device_key FROM account WHERE id = ?", member.bytes) { it.getBytes(1) }.firstOrNull() ?: return false
         return verifySignature(key, payload, signature)
     }
 
@@ -177,25 +169,30 @@ class Members(
     }
 
     @Synchronized
-    fun vault(member: Id): VaultFile = open.getOrPut(member) { VaultFile.open(vaultDir, member.bytes.hex(), hook) }
+    fun vault(member: Id): VaultFile = open.getOrPut(member) {
+        val seat = seat(member)
+        VaultFile(seats.vault(seat), seats.journal(seat), hook)
+    }
 
     /** 영구 파기. 서버 조각을 가장 먼저 없앤다. 도중에 꺼지면 다음에 켤 때 마저 지운다. */
     @Synchronized
     fun remove(member: Id) {
-        val lock = lock(member)
-        if (lock.exists()) {
-            lock.write(LockFile.Counter(Limits.MAX_FAILURES, activated = true, destroyed = true, ByteArray(32)))
-            destroyHook(DestroyStep.MARKED)
-            lock.wipeShare()
-            destroyHook(DestroyStep.SHARE_WIPED)
-            lock.delete()
-            destroyHook(DestroyStep.SHARE_DELETED)
-        }
+        if (!contains(member)) return
+        val seat = seat(member)
+        val lock = seats.lock(seat)
+        lock.write(LockFile.Counter(Limits.MAX_FAILURES, activated = true, destroyed = true, ByteArray(32)))
+        destroyHook(DestroyStep.MARKED)
+        lock.wipeShare()
+        destroyHook(DestroyStep.SHARE_WIPED)
         open.remove(member)?.close()
-        VaultFile.destroy(vaultDir, member.bytes.hex())
-        destroyHook(DestroyStep.VAULT_DELETED)
-        db.run("DELETE FROM member WHERE id = ?", member.bytes)
+        seats.vault(seat).wipe()
+        seats.journal(seat).wipe()
+        destroyHook(DestroyStep.VAULT_WIPED)
+        db.run("DELETE FROM account WHERE id = ?", member.bytes)
         waits.clear(member)
+        destroyHook(DestroyStep.MEMBER_DELETED)
+        lock.wipe()
+        scrub()
         destroyHook(DestroyStep.DONE)
     }
 
@@ -203,5 +200,6 @@ class Members(
     override fun close() {
         open.values.forEach { it.close() }
         db.close()
+        seats.close()
     }
 }

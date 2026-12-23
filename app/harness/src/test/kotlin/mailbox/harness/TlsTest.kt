@@ -39,7 +39,7 @@ class TlsTest {
         val home = dir.resolve("server")
         val tls = Tls.open(home)
         assertArrayEquals(tls.fingerprint, Tls.open(home).fingerprint)
-        Core(home).use { core ->
+        Core(home, capacity = 8).use { core ->
             val running = startServer(core, PORT, tls).start()
             try {
                 val url = "wss://127.0.0.1:$PORT/v1"
@@ -70,7 +70,7 @@ class TlsTest {
         suspend fun dial(port: Int) = KtorLink.dial("wss://127.0.0.1:$port/v1", NoListener, unverified = true)
         // 가운데에 끼어든 서버. 자기 인증서로 받아 진짜 서버의 증명을 구할 수 있어도 지문이 다르다.
         val fake = Tls.open(dir.resolve("fake"))
-        Core(home, fingerprint = tls.fingerprint).use { core ->
+        Core(home, fingerprint = tls.fingerprint, capacity = 8).use { core ->
             val running = listOf(startServer(core, PORT, tls).start(), startServer(core, PORT + 1, fake).start())
             val admin = Admin.listen(core, home)
             try {

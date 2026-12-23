@@ -47,7 +47,7 @@ class SigKillTest {
         val port = ServerSocket(0).use { it.localPort }
         val server = dir.resolve("server")
         val names = listOf("a", "b")
-        Core(server).use { core -> runBlocking {
+        Core(server, capacity = 8).use { core -> runBlocking {
             for (n in names) {
                 val invite = ServerInvite(ServerAddress("wss://127.0.0.1:$port/v1", Tls.open(server).fingerprint).toString(), core.invite())
                 testLock(dir, n) { LoopbackLink(core, NoListener) }.join(invite, PASSWORD.toCharArray())
@@ -101,7 +101,7 @@ class SigKillTest {
                 runCatching { KeyLedger.describe(bytes) }.onSuccess { keys.record(bytes) }
             }
         }
-        Core(server).use { core ->
+        Core(server, capacity = 8).use { core ->
             var undecryptable = 0
             val events = object : EngineEvents {
                 override fun onUndecryptable(contact: Long) { undecryptable++ }

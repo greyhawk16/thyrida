@@ -93,7 +93,7 @@ class ScreenTest {
 
     private val dir = Files.createTempDirectory("screens")
     private var now = System.currentTimeMillis()
-    private val core = Core(dir.resolve("server"), { now })
+    private val core = Core(dir.resolve("server"), { now }, capacity = 8)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var reachable = true
     @Volatile private var exited = false

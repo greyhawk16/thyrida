@@ -1,6 +1,7 @@
 #!/bin/bash
 # 새 ext4 볼륨에서 서버를 쓴 뒤, 볼륨 전체(빈 공간과 저널 포함)에서 남으면 안 되는 값을 찾는다.
-# 1) 10번 틀려 파기한 가입자의 서버 조각과 보관함  2) 앱에서 지운 대화, 대화 원문, 신원 키, 접속 IP
+# 1) 10번 틀려 파기한 가입자의 서버 조각과 보관함, 가입자 번호
+# 2) 앱에서 지운 대화, 전달한 봉투와 우편함 번호, 대화 원문, 신원 키, 접속 IP
 # Linux의 root 권한이 필요하다. 사용법: sudo app/harness/volume-check.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -52,7 +53,7 @@ after=$(found)
 echo "파기 뒤에 볼륨에서 찾은 것: $after"
 
 [[ $before == share=3/3* ]] || { echo "검색이 제대로 되지 않는다"; exit 1; }
-[[ $after =~ ^share=0/3\ vault=0/300$ ]] || { echo "실패: 파기한 값이 남았다"; exit 1; }
+[[ $after =~ ^share=0/3\ member=0/3\ vault=0/300$ ]] || { echo "실패: 파기한 값이 남았다"; exit 1; }
 
 new_disk
 talk talk
@@ -63,6 +64,6 @@ after=$(found)
 echo "대화를 지운 뒤에 볼륨에서 찾은 것: $after"
 for result in "$before" "$after"; do
     [[ $result =~ live=([0-9]+)/([0-9]+)\  && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || { echo "검색이 제대로 되지 않는다"; exit 1; }
-    [[ $result == *" dead=0/"* && $result == *"identity=0/6 text=0/2 ip=0/1"* ]] || { echo "실패: 남으면 안 되는 값이 남았다"; exit 1; }
+    [[ $result == *" dead=0/"* && $result != *envelope=[1-9]* && $result != *mailbox=[1-9]* && $result == *"identity=0/6 text=0/2 ip=0/1"* ]] || { echo "실패: 남으면 안 되는 값이 남았다"; exit 1; }
 done
-echo "통과 (전달하고 지운 봉투 envelope은 SQLite에 두므로 일부 남을 수 있다)"
+echo "통과"

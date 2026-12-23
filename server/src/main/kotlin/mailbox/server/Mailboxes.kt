@@ -12,7 +12,7 @@ import java.sql.Connection
  * 순번 n은 우편함마다 따로 매긴다. 서버 전체에 순번을 하나로 두면
  * 서로 다른 우편함에 들어온 메시지의 앞뒤가 디스크에 남아 대화 상대를 짐작할 수 있다.
  */
-class Mailboxes(path: Path, private val capacity: Int = Limits.MAILBOX_CAPACITY, private val maxTotal: Long = 2L shl 30) :
+class Mailboxes(private val path: Path, private val capacity: Int = Limits.MAILBOX_CAPACITY, private val maxTotal: Long = 2L shl 30) :
     AutoCloseable {
     private val db: Connection = openSqlite(path)
     private var total: Long
@@ -79,11 +79,9 @@ class Mailboxes(path: Path, private val capacity: Int = Limits.MAILBOX_CAPACITY,
     @Synchronized
     fun count(): Int = db.query("SELECT count(*) FROM mail") { it.getInt(1) }.single()
 
-    /** 지운 번호와 봉투가 WAL 파일에 남지 않도록 비운다. */
+    /** 지운 번호와 봉투가 저널에 남지 않게 한다. */
     @Synchronized
-    fun truncateWal() {
-        db.query("PRAGMA wal_checkpoint(TRUNCATE)") { }
-    }
+    fun scrub() = db.scrubJournal(path)
 
     @Synchronized
     override fun close() = db.close()

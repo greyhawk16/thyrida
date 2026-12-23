@@ -34,16 +34,19 @@ import kotlin.io.path.writeLines
  * - `live`: 지금 보관함에 있어야 하는 칸. 검색이 제대로 되는지 보는 데 쓴다
  * - `dead`: a의 보관함에서 덮어써 없어져야 하는 칸
  * - `text`, `identity`, `ip`: 서버에 한 번도 저장되지 않아야 하는 대화 원문, 신원 키, 접속 IP
- * - `envelope`: 전달하고 지운 봉투. SQLite에 두므로 일부 남을 수 있다
+ * - `envelope`, `mailbox`: 전달하고 지운 봉투와 그 우편함 번호
  */
 fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
     val (step, server, phones, list) = args
     val dir = Files.createDirectories(Path(phones))
     val url = "ws://127.0.0.1:$PORT/v1"
-    Core(Path(server)).use { core ->
+    Core(Path(server), capacity = 8).use { core ->
         val running = startServer(core, PORT).start()
         if (step == "talk") talk(dir, url, core) else delete(dir)
         running.stop(500, 1_000)
+        // 쓴 초대의 제안은 기한까지 남겨 두므로 기한이 지난 것으로 친다.
+        core.mailboxes.expire(Long.MAX_VALUE)
+        core.housekeeping()
     }
     report(dir, Path(list))
 }
@@ -55,7 +58,10 @@ private class Recorder(private val link: Link, private val log: MutableList<Stri
     override suspend fun request(req: Request) = link.request(req).also {
         when (req) {
             is Request.VaultWrite -> req.slots.forEach { log += "slot ${it.slot} ${sample(it.data)}" }
-            is Request.Put -> log += "envelope ${sample(req.body)}"
+            is Request.Put -> {
+                log += "envelope ${sample(req.body)}"
+                log += "mailbox ${req.mailbox.bytes.hex()}"
+            }
             else -> Unit
         }
     }
@@ -121,6 +127,7 @@ private fun report(dir: Path, list: Path) {
     written.map { it[2] }.filter { it != last.getValue(written.first { w -> w[2] == it }[1]) }.takeLast(300).forEach { out += "dead $it" }
     for (name in NAMES) {
         dir.resolve("$name.log").readLines().filter { it.startsWith("envelope ") }.shuffled().take(100).forEach { out += it }
+        dir.resolve("$name.log").readLines().filter { it.startsWith("mailbox ") }.distinct().forEach { out += it }
         val identity = JdbcDb(dir.resolve("$name.db")).use { db ->
             db.query("SELECT v FROM meta WHERE k = 'identity'") { IdentityKeyPair(it.blob(0)) }.single()
         }

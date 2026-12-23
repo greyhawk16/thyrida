@@ -138,7 +138,10 @@ private class Scenario(seed: Int) : AutoCloseable {
         }
     }
 
-    override fun close() = world.close()
+    override fun close() {
+        phones.forEach { it.close() }
+        world.close()
+    }
 
     /** 고장을 만나면 고쳐 놓고 false. */
     private suspend fun attempt(p: Phone, body: suspend () -> Unit): Boolean {

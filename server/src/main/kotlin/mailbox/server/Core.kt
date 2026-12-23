@@ -23,6 +23,8 @@ class Core(
     /** 이 서버의 인증서 지문. TLS 없이 시험할 때는 비어 있다. */
     private val fingerprint: ByteArray = ByteArray(0),
     private val dailyPut: Long = Limits.DAILY_PUT,
+    /** 가입할 수 있는 수. 그만큼의 디스크를 미리 차지하므로 시험에서는 줄인다. 이미 만든 서버에서는 쓰지 않는다. */
+    capacity: Int = Limits.MAX_MEMBERS,
 ) : AutoCloseable {
     val members: Members
     val mailboxes: Mailboxes
@@ -44,7 +46,7 @@ class Core(
 
     init {
         Files.createDirectories(dir)
-        members = Members(dir, hook, destroyHook)
+        members = Members(dir, hook, destroyHook, capacity)
         mailboxes = Mailboxes(dir.resolve("mail.db"))
     }
 
@@ -83,12 +85,12 @@ class Core(
     /** 가입 초대. 비밀은 한 번만 보여 주고 서버에는 해시만 둔다. */
     fun invite(): ByteArray = members.invite(clock())
 
-    /** 만료된 봉투를 지우고 WAL을 비운다. 서버가 짧은 간격으로 부른다. */
+    /** 만료된 봉투를 지우고 저널을 덮는다. 서버가 짧은 간격으로 부른다. */
     fun housekeeping() {
         mailboxes.expire(today())
-        mailboxes.truncateWal()
+        mailboxes.scrub()
         members.expireInvites(clock())
-        members.truncateWal()
+        members.scrub()
     }
 
     override fun close() {

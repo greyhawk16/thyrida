@@ -67,7 +67,7 @@ class World(val dir: Path) : AutoCloseable {
     var core = open()
         private set
 
-    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) }, { onDestroyStep(it) })
+    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) }, { onDestroyStep(it) }, capacity = 20)
 
     fun restartServer() {
         core.close()
@@ -117,6 +117,9 @@ class Phone(val world: World, val name: String) : EngineEvents, Probe {
     }
 
     /** [lingering]이면 서버가 옛 연결이 끊긴 것을 아직 모른다. */
+    /** 회차를 많이 돌릴 때 파일이 쌓이지 않게 한다. */
+    fun close() = db.close()
+
     fun restart(lingering: Boolean = false) {
         link?.let(onLinkEnd)
         if (!lingering) link?.close()

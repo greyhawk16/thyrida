@@ -12,6 +12,7 @@ import mailbox.core.VaultRolledBack
 import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
 import mailbox.protocol.Limits
+import mailbox.server.VaultFile
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -237,7 +238,7 @@ class EngineTest {
         a.open("b")
         a.engine.send(a.id("b"), "하나")
         world.restartServer()
-        val file = world.dir.resolve("server/vaults/${a.member}.vault")
+        val file = world.dir.resolve("server/seats.bin")
         val old = Files.readAllBytes(file)
         a.connect()
         a.engine.send(a.id("b"), "둘")
@@ -250,7 +251,9 @@ class EngineTest {
         assertThrows<VaultRolledBack> { runBlocking { a.connect() } }
         // 표식은 그대로 두고 칸만 되돌린 경우
         world.restartServer()
-        Files.write(file, new.copyOf(Limits.SLOT_SIZE) + old.copyOfRange(Limits.SLOT_SIZE, old.size))
+        val seat = Limits.SLOT_SIZE + VaultFile.JOURNAL_SIZE + VaultFile.VAULT_SIZE
+        val mixed = ByteArray(new.size) { if (it % seat < seat - VaultFile.VAULT_SIZE + Limits.SLOT_SIZE) new[it] else old[it] }
+        Files.write(file, mixed)
         assertThrows<VaultRolledBack> { runBlocking { a.connect() } }
         // 제대로 된 것을 주면 다시 열린다.
         world.restartServer()

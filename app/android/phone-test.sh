@@ -36,5 +36,5 @@ adb reverse "tcp:$PORT" "tcp:$PORT"
 adb shell am instrument -w -r -e class mailbox.app.PhoneTest -e invites "$(head -1 "$work/invites")" \
     mailbox.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$work/result" |
     grep -E '^INSTRUMENTATION_STATUS: (result|stack)=|^OK|^FAILURES|^Tests run|^INSTRUMENTATION_(RESULT|FAILED)|Error|Exception' || true
-echo "파기한 뒤 서버에 남은 잠금 파일: $(ls "$work/server/locks" | wc -l | tr -d ' ')개 (파기하지 않은 가입자 4명 몫은 남는다)"
+echo "파기한 뒤 서버에 남은 가입자: $(java -cp "server/*" mailbox.server.MainKt members "$work/server" 2>/dev/null | wc -l | tr -d " ")명 (파기하지 않은 4명은 남는다)"
 grep -q '^OK' "$work/result"
