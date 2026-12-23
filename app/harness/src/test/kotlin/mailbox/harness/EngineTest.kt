@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import mailbox.core.LinkLost
 import mailbox.core.Status
 import mailbox.core.Step
+import mailbox.core.Verification
 import mailbox.core.VaultRolledBack
 import mailbox.protocol.Limits
 import org.junit.jupiter.api.AfterEach
@@ -299,5 +300,18 @@ class EngineTest {
         repeat(3) { a.engine.sync(); b.engine.sync() }
         assertNull(a.contact("b"))
         assertNotEquals(true, b.contact("a")?.connected)
+    }
+
+    @Test
+    @DisplayName("안전 번호 QR은 상대의 것만 맞는다")
+    fun verificationCodes() = connected {
+        val c = Phone(world, "c")
+        c.connect()
+        link(a, c)
+        assertEquals(Verification.MATCH, a.engine.verify(a.id("b"), b.engine.verificationCode(b.id("a"))!!))
+        assertTrue(a.contact("b")!!.verified)
+        assertEquals(Verification.MISMATCH, a.engine.verify(a.id("c"), b.engine.verificationCode(b.id("a"))!!))
+        assertFalse(a.contact("c")!!.verified)
+        assertEquals(Verification.NOT_A_CODE, a.engine.verify(a.id("c"), "https://example.com"))
     }
 }

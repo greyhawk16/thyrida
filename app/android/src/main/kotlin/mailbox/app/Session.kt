@@ -23,8 +23,10 @@ import mailbox.core.LinkLost
 import mailbox.core.Message
 import mailbox.core.OutboxFull
 import mailbox.core.PendingInvite
+import mailbox.core.Phrase
 import mailbox.core.Status
 import mailbox.core.VaultRolledBack
+import mailbox.core.Verification
 import mailbox.protocol.Id
 import mailbox.protocol.MalformedException
 import mailbox.protocol.hex
@@ -36,6 +38,8 @@ sealed interface Page {
     data object NewInvite : Page
     data class ShowInvite(val id: Long) : Page
     data object ScanInvite : Page
+    data object TypePhrase : Page
+    data class Verify(val contact: Long) : Page
     data object Settings : Page
 }
 
@@ -51,6 +55,8 @@ data class View(
     val invites: List<PendingInvite> = emptyList(),
     val messages: List<Message> = emptyList(),
     val safetyNumber: String? = null,
+    /** 상대가 비추면 안전 번호를 비교해 주는 QR. */
+    val verificationCode: String? = null,
     val notice: String? = null,
 ) {
     val page: Page get() = pages.last()
@@ -170,10 +176,11 @@ class Session(
         state.update { it.copy(pages = it.pages + page) }
         if (page is Page.Chat) act { engine.openConversation(page.contact) }
         if (page is Page.Person) {
-            state.update { it.copy(safetyNumber = null) }
+            state.update { it.copy(safetyNumber = null, verificationCode = null) }
             act {
                 val number = engine.safetyNumber(page.contact)
-                state.update { it.copy(safetyNumber = number) }
+                val code = engine.verificationCode(page.contact)
+                state.update { it.copy(safetyNumber = number, verificationCode = code) }
             }
         }
     }
@@ -216,7 +223,17 @@ class Session(
 
     fun createInvite(name: String) = act {
         val invite = engine.createInvite(name).encode()
-        val id = engine.pendingInvites().find { it.invite?.encode() == invite }?.id
+        show { it.invite?.encode() == invite }
+    }
+
+    fun createPhrase(name: String) = act {
+        val phrase = Phrase.random()
+        engine.createInvite(name, phrase, phrase.invite(platform.hash))
+        show { it.phrase?.toString() == phrase.toString() }
+    }
+
+    private suspend fun show(which: (PendingInvite) -> Boolean) {
+        val id = engine.pendingInvites().find(which)?.id
         refresh()
         state.update { it.copy(pages = listOf(Page.People) + listOfNotNull(id?.let(Page::ShowInvite))) }
     }
@@ -235,6 +252,22 @@ class Session(
     fun acceptInvite(invite: Invite, name: String) {
         home()
         act { engine.acceptInvite(invite, name) }
+    }
+
+    fun acceptPhrase(phrase: Phrase, name: String) {
+        home()
+        act { engine.acceptInvite(phrase.invite(platform.hash), name) }
+    }
+
+    fun verify(contact: Long, code: String) = act {
+        when (engine.verify(contact, code)) {
+            Verification.MATCH -> {
+                back()
+                notify("확인했어요. 상대도 이 폰의 QR을 비추면 서로 확인한 거예요.")
+            }
+            Verification.MISMATCH -> notify("안전 번호가 달라요. 다른 상대의 화면을 비춘 게 아니라면 누군가 중간에 끼어든 거예요. 이 대화를 쓰지 마세요.")
+            Verification.NOT_A_CODE -> notify("확인용 QR이 아니에요. 상대 폰에서 내 이름을 열고 \"QR로 확인하기\"를 눌러 달라고 해 주세요.")
+        }
     }
 
     private fun act(lost: String? = "연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.", body: suspend () -> Unit) {

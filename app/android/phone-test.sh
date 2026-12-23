@@ -33,7 +33,7 @@ for _ in $(seq 100); do [[ -s $work/invites ]] && break; sleep 0.1; done
 adb install -t app.apk
 adb install -t test.apk
 adb reverse "tcp:$PORT" "tcp:$PORT"
-adb shell am instrument -w -r -e invites "$(cat "$work/invites")" \
+adb shell am instrument -w -r -e class mailbox.app.PhoneTest -e invites "$(head -1 "$work/invites")" \
     mailbox.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$work/result" |
     grep -E '^INSTRUMENTATION_STATUS: (result|stack)=|^OK|^FAILURES|^Tests run|^INSTRUMENTATION_(RESULT|FAILED)|Error|Exception' || true
 echo "파기한 뒤 서버에 남은 잠금 파일: $(ls "$work/server/locks" | wc -l | tr -d ' ')개 (파기하지 않은 가입자 4명 몫은 남는다)"

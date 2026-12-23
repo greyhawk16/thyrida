@@ -2,6 +2,7 @@ package mailbox.harness
 
 import mailbox.core.Passwords
 import mailbox.core.Passwords.Problem
+import mailbox.core.Phrase
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -34,5 +35,18 @@ class PasswordsTest {
     fun completesUnfinishedSyllables() {
         assertTrue("가격" in Passwords.complete("우산 가겨"))
         assertEquals(emptyList<String>(), Passwords.complete("우산 "))
+    }
+
+    @Test
+    fun phrasesSurviveReadingAloud() {
+        var caught = 0
+        repeat(2_000) {
+            val phrase = Phrase.random()
+            assertEquals(phrase.toString(), Phrase.parse(phrase.toString()).toString())
+            val wrong = phrase.words.toMutableList().also { w -> w[it % 6] = Passwords.words[(Passwords.words.indexOf(w[it % 6]) + 1 + it) % 2048] }
+            if (wrong != phrase.words && Phrase.parse(wrong.joinToString(" ")) == null) caught++
+        }
+        assertTrue(caught in 1_400..1_600, "$caught")
+        assertNull(Phrase.parse("가격 가격"))
     }
 }

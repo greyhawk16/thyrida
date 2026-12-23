@@ -74,7 +74,7 @@ svg { width: 100%; background: #fff; border-radius: 12px }
 <p>폰을 USB로 연결한 동안만 됩니다. 시험용이라 진짜 대화나 평소 쓰는 비밀번호는 넣지 마세요.</p>
 <main>
 <section><h2>1. 서버 가입</h2>${svg(server)}<p>앱을 처음 열면 나오는 카메라로 비추세요. 한 번만 쓸 수 있습니다.</p></section>
-<section><h2>2. 로봇과 연결</h2>${svg(friend)}<p>가입한 뒤 "상대 추가하기", "카메라 열기"로 비추세요. 보낸 말을 그대로 되돌려 줍니다.</p></section>
+<section><h2>2. 로봇과 연결</h2>${svg(friend)}<p>가입한 뒤 "상대 추가하기", "상대의 QR 비추기"로 비추세요. 보낸 말을 그대로 되돌려 줍니다.</p></section>
 </main></html>
 """.trimIndent()
 

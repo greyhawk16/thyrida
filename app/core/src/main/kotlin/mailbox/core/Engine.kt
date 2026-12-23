@@ -23,6 +23,9 @@ import org.signal.libsignal.protocol.NoSessionException
 import org.signal.libsignal.protocol.UntrustedIdentityException
 import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.ecc.ECPublicKey
+import org.signal.libsignal.protocol.fingerprint.Fingerprint
+import org.signal.libsignal.protocol.fingerprint.FingerprintParsingException
+import org.signal.libsignal.protocol.fingerprint.FingerprintVersionMismatchException
 import org.signal.libsignal.protocol.fingerprint.NumericFingerprintGenerator
 import org.signal.libsignal.protocol.kdf.HKDF
 import org.signal.libsignal.protocol.kem.KEMKeyPair
@@ -36,6 +39,7 @@ import org.signal.libsignal.protocol.state.PreKeyBundle
 import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -487,10 +491,36 @@ class Engine(
 
     /** 두 화면에서 같은 숫자가 보이면 중간에 끼어든 사람이 없다. */
     suspend fun safetyNumber(contact: Long): String? = lock.withLock {
-        val theirs = store.peerIdentity(contact) ?: return@withLock null
+        safety(contact)?.displayableFingerprint?.displayText
+    }
+
+    /** 안전 번호를 눈으로 비교하는 대신 상대가 비추는 QR의 내용. */
+    suspend fun verificationCode(contact: Long): String? = lock.withLock {
+        safety(contact)?.let { Base64.getUrlEncoder().withoutPadding().encodeToString(it.scannableFingerprint.serialized) }
+    }
+
+    /** 상대 화면에서 읽은 [code]가 이 대화의 것인지 확인하고, 맞으면 확인한 상대로 표시한다. */
+    suspend fun verify(contact: Long, code: String): Verification {
+        val result = lock.withLock {
+            val mine = safety(contact)?.scannableFingerprint ?: return@withLock Verification.NOT_A_CODE
+            try {
+                if (mine.compareTo(Base64.getUrlDecoder().decode(code))) Verification.MATCH else Verification.MISMATCH
+            } catch (_: IllegalArgumentException) {
+                Verification.NOT_A_CODE
+            } catch (_: FingerprintParsingException) {
+                Verification.NOT_A_CODE
+            } catch (_: FingerprintVersionMismatchException) {
+                Verification.NOT_A_CODE
+            }
+        }
+        if (result == Verification.MATCH) markVerified(contact)
+        return result
+    }
+
+    private fun safety(contact: Long): Fingerprint? {
+        val theirs = store.peerIdentity(contact) ?: return null
         val mine = store.identity.publicKey
-        NumericFingerprintGenerator(5200).createFor(2, mine.serialize(), mine, theirs.serialize(), theirs)
-            .displayableFingerprint.displayText
+        return NumericFingerprintGenerator(5200).createFor(2, mine.serialize(), mine, theirs.serialize(), theirs)
     }
 
     suspend fun markVerified(contact: Long) = lock.withLock {
@@ -504,8 +534,14 @@ class Engine(
      * 초대를 만든다. 24시간 안에 상대가 [acceptInvite]로 응답해야 한다.
      * 오프라인이면 다음 접속 때 서버에 올린다.
      */
-    suspend fun createInvite(name: String): Invite = lock.withLock {
-        val secret = randomBytes(32)
+    suspend fun createInvite(name: String): Invite = offer(name, randomBytes(32), null)
+
+    /** 문구로 부르는 초대를 만든다. [secret]은 [Phrase.invite]로 미리 계산해 둔 것이다. */
+    suspend fun createInvite(name: String, phrase: Phrase, secret: Invite) {
+        offer(name, secret.secret, phrase)
+    }
+
+    private suspend fun offer(name: String, secret: ByteArray, phrase: Phrase?): Invite = lock.withLock {
         val channel = InviteChannel(secret)
         val number = 1 + random.nextInt(0xffffff - 1)
         val identity = store.identity
@@ -529,9 +565,9 @@ class Engine(
         val fingerprint = fingerprint(identity.publicKey)
         db.tx {
             db.run(
-                "INSERT INTO invite(id, state, secret, created, fingerprint, name, prekey, signed, kyber) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO invite(id, state, secret, created, fingerprint, name, prekey, signed, kyber, phrase) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 number.toLong(), InviteState.OFFERED.name, secret, now, fingerprint, name,
-                pre.serialize(), signed.serialize(), kyber.serialize(),
+                pre.serialize(), signed.serialize(), kyber.serialize(), phrase?.bits,
             )
             store.queue(number.toLong(), channel.toGuest, channel.seal(Kind.OFFER, channel.toGuest, offer))
         }
@@ -547,7 +583,7 @@ class Engine(
             db.tx {
                 db.run(
                     "INSERT INTO invite(id, state, secret, created, fingerprint, name) VALUES(?, ?, ?, ?, ?, ?)",
-                    (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint, name,
+                    (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint ?: ByteArray(0), name,
                 )
             }
             probe.at(Step.INVITE_SAVED)
@@ -557,7 +593,12 @@ class Engine(
 
     suspend fun pendingInvites(): List<PendingInvite> = lock.withLock {
         store.invites().filter { it.state == InviteState.OFFERED || it.state == InviteState.WAITING }.map {
-            PendingInvite(it.id, it.name, it.created, if (it.state == InviteState.OFFERED) Invite(it.secret, it.fingerprint) else null)
+            val mine = it.state == InviteState.OFFERED
+            PendingInvite(
+                it.id, it.name, it.created,
+                invite = if (mine && it.phrase == null) Invite(it.secret, it.fingerprint) else null,
+                phrase = if (mine) it.phrase?.let(Phrase::of) else null,
+            )
         }
     }
 
@@ -638,7 +679,7 @@ class Engine(
         val channel = InviteChannel(row.secret)
         val hello = try {
             val bundle = decodeOffer(payload)
-            if (!fingerprint(bundle.identityKey).contentEquals(row.fingerprint)) return
+            if (row.fingerprint != null && !fingerprint(bundle.identityKey).contentEquals(row.fingerprint)) return
             db.tx {
                 val p = store.addPeer(row.name)
                 val work = SignalWork(db, store, p.id)

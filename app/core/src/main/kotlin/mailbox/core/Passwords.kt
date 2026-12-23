@@ -6,7 +6,7 @@ import java.text.Normalizer
 /** 비밀번호 제안과 검사. */
 object Passwords {
     /** 제안하는 단어 수. 하나 늘 때마다 대입하는 데 2,048배 오래 걸린다. */
-    const val WORDS = 3
+    const val WORDS = 4
     const val MIN_LENGTH = 8
 
     enum class Problem { TOO_SHORT, DIGITS_ONLY, REPEATED, TOO_FEW_WORDS, COMMON }

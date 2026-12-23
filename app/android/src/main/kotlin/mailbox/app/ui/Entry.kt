@@ -61,12 +61,13 @@ fun NewPasswordPage(stage: Stage.NewPassword, onDone: (String) -> Unit) = FocusP
     var suggestion by remember { mutableStateOf(Passwords.suggest()) }
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Text("제안하는 비밀번호", style = MaterialTheme.typography.labelLarge)
+            Text("앱이 뽑은 비밀번호", style = MaterialTheme.typography.labelLarge)
             Text(suggestion, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.headlineSmall)
             InlineButton("다른 단어 보기") { suggestion = Passwords.suggest() }
         }
     }
-    Note("이 단어들을 외워서 쓰거나 직접 정하세요. 잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요.")
+    Text("이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요.")
+    Note("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요.")
     val first = remember { TextFieldState() }
     val second = remember { TextFieldState() }
     val typed = first.text.toString()
@@ -130,7 +131,6 @@ fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage("열 수 없어
  * 보안용 키보드를 쓰면 한글을 넣을 수 없는 폰이 있어 일반 키보드를 쓰고, 추천과 자동 수정만 끈다.
  * 단어 후보는 키보드가 아니라 앱이 보여 준다.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PasswordField(state: TextFieldState, label: String, enabled: Boolean, onDone: (() -> Unit)? = null) {
     var visible by remember { mutableStateOf(false) }
@@ -144,14 +144,20 @@ private fun PasswordField(state: TextFieldState, label: String, enabled: Boolean
             ),
             onKeyboardAction = { default -> if (onDone == null) default() else onDone() },
         )
-        val text = state.text.toString()
-        val words = remember(text) { Passwords.complete(text) }
-        if (enabled && words.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (word in words) {
-                    SuggestionChip({ state.setTextAndPlaceCursorAtEnd(text.dropLast(text.substringAfterLast(' ').length) + word + " ") }, { Text(word) })
-                }
-            }
+        if (enabled) WordChips(state)
+    }
+}
+
+/** 입력하던 단어를 이어 줄 후보. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WordChips(state: TextFieldState) {
+    val text = state.text.toString()
+    val words = remember(text) { Passwords.complete(text) }
+    if (words.isEmpty()) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (word in words) {
+            SuggestionChip({ state.setTextAndPlaceCursorAtEnd(text.dropLast(text.substringAfterLast(' ').length) + word + " ") }, { Text(word) })
         }
     }
 }

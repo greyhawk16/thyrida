@@ -32,6 +32,7 @@ import mailbox.core.Invite
 import mailbox.core.LinkListener
 import mailbox.core.LinkLost
 import mailbox.core.PasswordHash
+import mailbox.core.Phrase
 import mailbox.core.UnlockResult
 import mailbox.harness.JdbcDb
 import mailbox.harness.LoopbackLink
@@ -140,7 +141,7 @@ class ScreenTest {
     private fun meetFriend() {
         val invite = runBlocking { friend.createInvite("나") }
         tap("상대 추가하기")
-        tap("카메라 열기")
+        tap("상대의 QR 비추기")
         scanned = invite.encode()
         tap("시험용 카메라")
         field("상대 이름").performTextInput("지우")
@@ -201,7 +202,6 @@ class ScreenTest {
         tap("상대 추가하기")
         field("상대 이름").performTextInput("민서")
         tap("QR 만들기")
-        compose.onAllNodesWithText("QR 만들기")[1].performClick()
         see("이 QR만 보여")
         picture("8-invite")
         val shown = (messenger.stage.value as Stage.Open).session.view.value.invites.single().invite!!.encode()
@@ -209,6 +209,50 @@ class ScreenTest {
         see("이 초대는 끝났어요")
         compose.onNodeWithContentDescription("뒤로").performClick()
         see("민서")
+    }
+
+    @Test
+    fun phraseConnectsAndQrVerifies() {
+        joinAndOpen()
+        tap("상대 추가하기")
+        field("상대 이름").performTextInput("하준")
+        tap("문구 만들기")
+        see("전화로 불러 주세요")
+        picture("10-phrase")
+        val shown = (messenger.stage.value as Stage.Open).session.view.value.invites.single().phrase!!.toString()
+        runBlocking { friend.acceptInvite(Phrase.parse(shown)!!.invite(FakePlatform().hash), "나") }
+        see("이 초대는 끝났어요")
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        gone("연결을 마무리하는 중")
+        tap("하준")
+        see("상대 확인")
+        tap("상대 확인")
+        see("QR로 확인하기")
+        tap("QR로 확인하기")
+        picture("11-verify")
+        tap("상대의 QR 비추기")
+        scanned = "엉뚱한 QR"
+        tap("시험용 카메라")
+        see("확인용 QR이 아니에요")
+        scanned = runBlocking { friend.verificationCode(friend.contacts().single().id)!! }
+        tap("시험용 카메라")
+        see("확인한 상대예요")
+    }
+
+    @Test
+    fun typedPhraseConnects() {
+        joinAndOpen()
+        val phrase = Phrase.random()
+        runBlocking { friend.createInvite("나", phrase, phrase.invite(FakePlatform().hash)) }
+        tap("상대 추가하기")
+        tap("들은 문구 입력하기")
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performTextInput(phrase.toString())
+        field("상대 이름").performTextInput("하준")
+        picture("12-typed")
+        tap("연결하기")
+        see("하준")
+        gone("연결을 마무리하는 중")
+        compose.waitUntil(5_000) { runBlocking { friend.contacts().singleOrNull()?.connected == true } }
     }
 
     @Test
@@ -234,7 +278,7 @@ class ScreenTest {
         // 요청 하나가 실패해야 끊긴 것을 안다.
         tap("상대 추가하기")
         field("상대 이름").performTextInput("민서")
-        compose.onAllNodesWithText("QR 만들기")[1].performClick()
+        tap("QR 만들기")
         see("대화를 가렸어요")
     }
 

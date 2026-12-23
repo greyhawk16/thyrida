@@ -27,7 +27,9 @@ internal class InviteRow(
     val state: InviteState,
     val secret: ByteArray,
     val created: Long,
-    val fingerprint: ByteArray,
+    /** 문구로 받은 초대면 없다. */
+    val fingerprint: ByteArray?,
+    val phrase: ByteArray?,
     val contact: Long?,
     val helloHash: ByteArray?,
     val name: String,
@@ -43,6 +45,9 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
     init {
         db.tx {
             SCHEMA.forEach { db.run(it) }
+            if (db.query("SELECT 1 FROM pragma_table_info('invite') WHERE name = 'phrase'") { }.isEmpty()) {
+                db.run("ALTER TABLE invite ADD COLUMN phrase BLOB")
+            }
             if (meta("identity") == null) {
                 setMeta("identity", IdentityKeyPair.generate().serialize())
                 setMeta("registration", (1 + random.nextInt(16380)).toString().toByteArray())
@@ -128,10 +133,11 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
     // 초대
 
     fun invites(): List<InviteRow> = db.query(
-        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name FROM invite ORDER BY created, id",
+        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name, phrase FROM invite ORDER BY created, id",
     ) {
         InviteRow(
-            it.long(0), InviteState.valueOf(it.text(1)), it.blob(2), it.long(3), it.blob(4),
+            it.long(0), InviteState.valueOf(it.text(1)), it.blob(2), it.long(3),
+            it.blob(4).takeIf { f -> f.isNotEmpty() }, if (it.isNull(8)) null else it.blob(8),
             if (it.isNull(5)) null else it.long(5), if (it.isNull(6)) null else it.blob(6), it.text(7),
         )
     }

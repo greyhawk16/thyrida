@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -36,7 +38,9 @@ import mailbox.app.R
 import mailbox.app.Session
 import mailbox.app.View
 import mailbox.core.Invite
+import mailbox.core.Passwords
 import mailbox.core.PendingInvite
+import mailbox.core.Phrase
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -57,7 +61,7 @@ fun PeoplePage(view: View, session: Session, onLock: () -> Unit) = PageFrame(
         Box(Modifier.padding(padding)) {
             Centered {
                 Text("아직 연결한 상대가 없어요", style = MaterialTheme.typography.titleMedium)
-                Note("한 사람이 QR을 만들고, 다른 사람이 그 QR을 비추면 연결돼요.")
+                Note("한 사람이 초대를 만들고, 다른 사람이 그 초대를 쓰면 연결돼요.")
                 WideButton("상대 추가하기") { session.go(Page.NewInvite) }
             }
         }
@@ -98,19 +102,22 @@ private fun PersonRow(p: Person, onClick: () -> Unit) {
 
 @Composable
 private fun InviteRow(i: PendingInvite, onClick: () -> Unit) =
-    ListRow(i.name, if (i.invite != null) "상대가 QR을 비추기를 기다리는 중" else "상대의 응답을 기다리는 중", null, 0, onClick)
+    ListRow(i.name, if (i.mine) "상대가 초대를 쓰기를 기다리는 중" else "상대의 응답을 기다리는 중", null, 0, onClick)
 
 @Composable
 fun NewInvitePage(session: Session) = PageFrame("상대 추가", session::back) { padding ->
     var name by remember { mutableStateOf("") }
-    Column(Modifier.padding(padding).padding(24.dp), Arrangement.spacedBy(16.dp)) {
-        Text("QR 만들기", style = MaterialTheme.typography.titleMedium)
-        Note("상대가 이 QR을 비추면 연결돼요. 이름은 내 폰에서만 보여요.")
+    var busy by remember { mutableStateOf(false) }
+    Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        Text("내가 초대하기", style = MaterialTheme.typography.titleMedium)
+        Note("만나서 연결할 때는 QR을, 멀리 있을 때는 전화로 부를 문구를 쓰세요. 이름은 내 폰에서만 보여요.")
         NameField(name) { name = it }
-        WideButton("QR 만들기", name.isNotBlank()) { session.createInvite(name.trim()) }
+        WideButton("QR 만들기", !busy && name.isNotBlank()) { busy = true; session.createInvite(name.trim()) }
+        WideButton("문구 만들기", !busy && name.isNotBlank()) { busy = true; session.createPhrase(name.trim()) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text("상대의 QR 비추기", style = MaterialTheme.typography.titleMedium)
-        WideButton("카메라 열기") { session.go(Page.ScanInvite) }
+        Text("초대받았을 때", style = MaterialTheme.typography.titleMedium)
+        WideButton("상대의 QR 비추기") { session.go(Page.ScanInvite) }
+        WideButton("들은 문구 입력하기") { session.go(Page.TypePhrase) }
     }
 }
 
@@ -125,7 +132,12 @@ fun ShowInvitePage(view: View, session: Session, id: Long) {
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
             when {
                 row == null -> Text("이 초대는 끝났어요. 연결됐으면 대화 목록에 보여요.", style = MaterialTheme.typography.titleMedium)
-                row.invite == null -> Text("상대의 응답을 기다리고 있어요. 상대도 앱을 열어 두어야 해요.")
+                !row.mine -> Text("상대의 응답을 기다리고 있어요. 상대도 앱을 열어야 해요. 문구로 연결했다면 단어를 잘못 들었을 수도 있어요.")
+                row.phrase != null -> {
+                    row.phrase!!.words.chunked(3).forEach { Text(it.joinToString("  "), style = MaterialTheme.typography.headlineSmall) }
+                    Text("전화로 불러 주세요. 문자나 다른 메신저로 보내면 그 기록을 본 사람이 끼어들 수 있어요.")
+                    Note("한 번만 쓸 수 있고 24시간 뒤에 끝나요. 연결한 뒤에는 안전 번호를 꼭 비교하세요.")
+                }
                 else -> {
                     QrCode(row.invite!!.encode())
                     Text("상대에게 이 QR만 보여 주세요. 옆에서 찍은 사람이 먼저 연결할 수 있어요.")
@@ -159,6 +171,41 @@ fun ScanInvitePage(session: Session) = PageFrame("상대의 QR 비추기", sessi
 }
 
 @Composable
+fun TypePhrasePage(session: Session) = PageFrame("들은 문구 입력", session::back) { padding ->
+    val text = remember { TextFieldState() }
+    var name by remember { mutableStateOf("") }
+    val words = Passwords.normalize(text.text.toString()).split(" ").filter { it.isNotEmpty() }
+    val phrase = remember(words) { Phrase.parse(words.joinToString(" ")) }
+    Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        Text("상대가 불러 준 단어 ${Phrase.WORDS}개를 순서대로 넣으세요.")
+        Column {
+            OutlinedTextField(text, Modifier.fillMaxWidth(), label = { Text("문구 (${words.size}/${Phrase.WORDS})") }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+            WordChips(text)
+        }
+        if (words.size >= Phrase.WORDS && phrase == null) ErrorNote("맞지 않는 단어가 있어요. 상대에게 다시 확인해 주세요.")
+        NameField(name) { name = it }
+        WideButton("연결하기", phrase != null && name.isNotBlank()) { session.acceptPhrase(phrase!!, name.trim()) }
+    }
+}
+
+/** 두 사람이 이 화면을 함께 열고 서로의 QR을 비춘다. */
+@Composable
+fun VerifyPage(view: View, session: Session, id: Long) = PageFrame("QR로 확인하기", session::back) { padding ->
+    var scanning by remember { mutableStateOf(false) }
+    Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        if (scanning) {
+            Text("상대 폰의 같은 화면에 있는 QR을 비추세요.")
+            Scanner { session.verify(id, it) }
+            InlineButton("내 QR 보여 주기") { scanning = false }
+        } else {
+            view.verificationCode?.let { QrCode(it) }
+            Text("만나서 서로의 QR을 한 번씩 비추세요. 이 QR은 비밀이 아니라서 다른 사람이 봐도 괜찮아요.")
+            WideButton("상대의 QR 비추기") { scanning = true }
+        }
+    }
+}
+
+@Composable
 fun PersonPage(view: View, session: Session, id: Long) {
     val c = view.person(id)?.contact ?: return
     var turningOn by remember { mutableStateOf(false) }
@@ -179,10 +226,11 @@ fun PersonPage(view: View, session: Session, id: Long) {
             Text("안전 번호", style = MaterialTheme.typography.titleMedium)
             Note(
                 if (c.verified) "확인한 상대예요."
-                else "상대 화면의 번호와 같은지 만나서 또는 전화로 비교하세요. 다르면 누군가 중간에 끼어든 거예요.",
+                else "만났으면 QR로 확인하고, 멀리 있으면 전화로 아래 번호를 비교하세요. 다르면 누군가 중간에 끼어든 거예요.",
             )
+            if (!c.verified && view.verificationCode != null) WideButton("QR로 확인하기") { session.go(Page.Verify(id)) }
             view.safetyNumber?.let { Text(it.chunked(5).chunked(4).joinToString("\n") { row -> row.joinToString("  ") }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium) }
-            if (!c.verified && view.safetyNumber != null) WideButton("번호가 같아요") { session.markVerified(id) }
+            if (!c.verified && view.safetyNumber != null) InlineButton("전화로 비교했고 번호가 같아요") { session.markVerified(id) }
             HorizontalDivider()
             InlineButton("지난 대화 지우기", danger = true) { deleting = true }
         }

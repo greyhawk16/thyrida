@@ -52,6 +52,8 @@ private fun OpenPages(session: Session, onLock: () -> Unit) {
             Page.NewInvite -> NewInvitePage(session)
             is Page.ShowInvite -> ShowInvitePage(view, session, page.id)
             Page.ScanInvite -> ScanInvitePage(session)
+            Page.TypePhrase -> TypePhrasePage(session)
+            is Page.Verify -> VerifyPage(view, session, page.contact)
             Page.Settings -> SettingsPage(session, onLock)
         }
         view.notice?.let { text ->

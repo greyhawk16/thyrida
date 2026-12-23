@@ -49,15 +49,17 @@ class Contact(
     val unsent: Boolean,
 )
 
-/** 상대가 아직 응답하지 않은 초대. [invite]는 내가 만든 것일 때만 있다. */
-class PendingInvite(val id: Long, val name: String, val created: Long, val invite: Invite?)
+/** 상대가 아직 응답하지 않은 초대. 내가 만든 것이면 [invite]와 [phrase] 중 하나가 있다. */
+class PendingInvite(val id: Long, val name: String, val created: Long, val invite: Invite?, val phrase: Phrase?) {
+    val mine: Boolean get() = invite != null || phrase != null
+}
 
 class Conversation(val contact: Long, val lastTime: Long, val unread: Int)
 
-/** QR에 담는 상대 연결 초대. 서버 정보는 넣지 않는다. */
-class Invite(internal val secret: ByteArray, internal val fingerprint: ByteArray) {
+/** 상대 연결 초대. 서버 정보는 넣지 않는다. QR에는 지문이 있고, [Phrase]에서 만든 것에는 없다. */
+class Invite(internal val secret: ByteArray, internal val fingerprint: ByteArray?) {
     fun encode(): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteWriter().u8(1).raw(secret).raw(fingerprint).done())
+        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteWriter().u8(1).raw(secret).raw(fingerprint!!).done())
 
     companion object {
         /** @throws MalformedException 초대가 아니거나 모르는 버전이면 */
@@ -72,6 +74,14 @@ class Invite(internal val secret: ByteArray, internal val fingerprint: ByteArray
             return Invite(r.raw(32), r.raw(32)).also { r.end() }
         }
     }
+}
+
+enum class Verification {
+    MATCH,
+
+    /** 이 상대의 QR이 아니거나, 누군가 두 사람 사이에 끼어들었다. */
+    MISMATCH,
+    NOT_A_CODE,
 }
 
 /** 엔진이 앱에 알리는 일. 엔진 잠금 안에서 부르므로 오래 걸리는 일을 하면 안 된다. */

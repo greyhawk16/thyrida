@@ -69,7 +69,7 @@ dependencies { serverForTrial(project(":app:harness")) }
 tasks.register<Sync>("phoneTestKit") {
     description = "Gradle과 Android SDK가 없는 컴퓨터에서도 폰 시험을 돌릴 수 있게 필요한 파일을 모은다."
     dependsOn("assembleDebug", "assembleDebugAndroidTest")
-    from("phone-test.sh", "try-app.sh")
+    from("phone-test.sh", "try-app.sh", "trio-test.sh")
     from(layout.buildDirectory.file("outputs/apk/debug/android-debug.apk")) { rename { "app.apk" } }
     from(layout.buildDirectory.file("outputs/apk/androidTest/debug/android-debug-androidTest.apk")) { rename { "test.apk" } }
     from(serverForTrial) {
