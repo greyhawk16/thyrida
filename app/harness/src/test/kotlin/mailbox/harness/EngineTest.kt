@@ -9,6 +9,7 @@ import mailbox.protocol.Limits
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -284,5 +285,19 @@ class EngineTest {
                 assertTrue(java.util.Collections.indexOfSubList(Files.readAllBytes(f).toList(), identity) < 0, "$f")
             }
         }
+    }
+
+    @Test
+    @DisplayName("응답이 없는 초대는 다시 볼 수 있고, 거두면 그 초대로 연결할 수 없다")
+    fun cancelledInvite() = runBlocking {
+        listOf(a, b).forEach { it.connect() }
+        val invite = a.engine.createInvite("b")
+        assertEquals(invite.encode(), a.engine.pendingInvites().single().invite!!.encode())
+        a.engine.cancelInvite(a.engine.pendingInvites().single().id)
+        assertTrue(a.engine.pendingInvites().isEmpty())
+        b.engine.acceptInvite(invite, "a")
+        repeat(3) { a.engine.sync(); b.engine.sync() }
+        assertNull(a.contact("b"))
+        assertNotEquals(true, b.contact("a")?.connected)
     }
 }

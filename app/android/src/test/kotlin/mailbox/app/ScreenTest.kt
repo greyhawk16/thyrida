@@ -1,0 +1,257 @@
+package mailbox.app
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import mailbox.app.ui.App
+import mailbox.app.ui.LocalScanner
+import mailbox.app.ui.WideButton
+import mailbox.core.AtomicStateFile
+import mailbox.core.Engine
+import mailbox.core.EngineEvents
+import mailbox.core.Invite
+import mailbox.core.LinkListener
+import mailbox.core.LinkLost
+import mailbox.core.PasswordHash
+import mailbox.core.UnlockResult
+import mailbox.harness.JdbcDb
+import mailbox.harness.LoopbackLink
+import mailbox.harness.NoListener
+import mailbox.harness.PASSWORD
+import mailbox.harness.SoftKeys
+import mailbox.harness.testLock
+import mailbox.protocol.ServerInvite
+import mailbox.server.Core
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.time.Duration
+
+/** 실제 화면과 엔진, 서버를 한 프로세스에서 돌린다. 보안 칩, 카메라, SQLCipher만 다른 것으로 바꿨다. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "ko-w411dp-h891dp-xhdpi", application = android.app.Application::class)
+class ScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val dir = Files.createTempDirectory("screens")
+    private var now = System.currentTimeMillis()
+    private val core = Core(dir.resolve("server"), { now })
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var reachable = true
+    private var exited = false
+    private var scanned = ""
+    private lateinit var messenger: Messenger
+
+    private inner class FakePlatform : Platform {
+        override val keys = SoftKeys(dir.resolve("me.keys"))
+        override val state = AtomicStateFile(dir.resolve("me.lock").toFile())
+        override val hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) }
+        override fun openDatabase(key: ByteArray) = JdbcDb(dir.resolve("me.db"), durable = false)
+        override fun deleteDatabase() = listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("me.db$it")) }
+        override suspend fun dial(url: String, listener: LinkListener) =
+            if (reachable) LoopbackLink(core, listener) { if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE } else throw LinkLost()
+        override fun exit() {
+            exited = true
+        }
+    }
+
+    /** 화면 없는 상대. */
+    private val friend: Engine by lazy {
+        runBlocking {
+            val lock = testLock(dir, "friend") { LoopbackLink(core, NoListener) }
+            lock.join(ServerInvite("test", core.invite()), PASSWORD.toCharArray())
+            val access = (lock.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access
+            Engine(JdbcDb(dir.resolve("friend.db"), durable = false), access, object : EngineEvents {}).also {
+                scope.launch { it.run { l -> LoopbackLink(core, l) } }
+                while (!it.connected) delay(5)
+            }
+        }
+    }
+
+    @After
+    fun close() {
+        scope.cancel()
+        core.close()
+        dir.toFile().deleteRecursively()
+    }
+
+    private fun start(offlineLimitMs: Long = 30_000) {
+        messenger = Messenger(FakePlatform(), scope, offlineLimitMs = offlineLimitMs)
+        compose.setContent {
+            CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger) }
+        }
+    }
+
+    private fun see(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun gone(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
+    private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
+    private fun field(label: String) = compose.onNode(hasText(label) and hasSetTextAction())
+    private fun picture(name: String) {
+        compose.waitForIdle()
+        val file = File("build/screens/$name.png").apply { parentFile!!.mkdirs() }
+        file.outputStream().use { compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun joinAndOpen(offlineLimitMs: Long = 30_000) {
+        start(offlineLimitMs)
+        see("서버 초대 QR")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        field("비밀번호").performTextInput(PASSWORD)
+        field("한 번 더").performTextInput(PASSWORD)
+        picture("2-password")
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("아직 연결한 상대가 없어요")
+    }
+
+    private fun meetFriend() {
+        val invite = runBlocking { friend.createInvite("나") }
+        tap("상대 추가하기")
+        tap("카메라 열기")
+        scanned = invite.encode()
+        tap("시험용 카메라")
+        field("상대 이름").performTextInput("지우")
+        tap("연결하기")
+        see("지우")
+        gone("연결을 마무리하는 중")
+        compose.waitUntil(5_000) { runBlocking { friend.contacts().singleOrNull()?.connected == true } }
+    }
+
+    private fun friendSends(text: String) = runBlocking {
+        val id = friend.contacts().single().id
+        friend.openConversation(id)
+        friend.send(id, text)
+    }
+
+    @Test
+    fun wholeConversation() {
+        joinAndOpen()
+        picture("3-empty")
+        meetFriend()
+        friendSends("안녕, 도착했어?")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1").fetchSemanticsNodes().isNotEmpty() }
+        picture("4-list")
+
+        tap("지우")
+        see("안녕, 도착했어?")
+        field("메시지").performTextInput("응, 방금 도착했어. 역 앞 카페에 있을게.")
+        compose.onNodeWithContentDescription("보내기").performClick()
+        see("받음")
+        assertEquals("응, 방금 도착했어. 역 앞 카페에 있을게.", runBlocking { friend.history(friend.contacts().single().id).last().text })
+
+        tap("상대 확인")
+        see("번호가 같아요")
+        picture("6-person")
+        compose.onNodeWithText("사라지는 메시지").assertExists()
+        compose.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        see("지난 대화도 지울까요?")
+        picture("7-burn")
+        tap("남겨 두고 켜기")
+        gone("상대에게 적용 중")
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        field("메시지").performTextInput("이건 사라져야 해")
+        compose.onNodeWithContentDescription("보내기").performClick()
+        see("저장 안 함 · 받음")
+        picture("5-chat")
+
+        // 닫았다가 열면 사라지는 메시지만 없다.
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("지우").fetchSemanticsNodes().isNotEmpty() }
+        tap("지우")
+        see("방금 도착했어")
+        compose.onNodeWithText("이건 사라져야 해").assertDoesNotExist()
+    }
+
+    @Test
+    fun shownInviteConnects() {
+        joinAndOpen()
+        tap("상대 추가하기")
+        field("상대 이름").performTextInput("민서")
+        tap("QR 만들기")
+        compose.onAllNodesWithText("QR 만들기")[1].performClick()
+        see("이 QR만 보여")
+        picture("8-invite")
+        val shown = (messenger.stage.value as Stage.Open).session.view.value.invites.single().invite!!.encode()
+        runBlocking { friend.acceptInvite(Invite.decode(shown), "나") }
+        see("이 초대는 끝났어요")
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        see("민서")
+    }
+
+    @Test
+    fun offlineHidesAndComesBack() {
+        joinAndOpen()
+        loseServer()
+        picture("9-offline")
+        reachable = true
+        gone("대화를 가렸어요")
+        assertFalse(exited)
+    }
+
+    @Test
+    fun offlineTooLongLocks() {
+        joinAndOpen(offlineLimitMs = 1_500)
+        loseServer()
+        assertFalse(exited)
+        compose.waitUntil(5_000) { exited }
+    }
+
+    private fun loseServer() {
+        reachable = false
+        // 요청 하나가 실패해야 끊긴 것을 안다.
+        tap("상대 추가하기")
+        field("상대 이름").performTextInput("민서")
+        compose.onAllNodesWithText("QR 만들기")[1].performClick()
+        see("대화를 가렸어요")
+    }
+
+    @Test
+    fun wrongPasswordsDestroy() {
+        joinAndOpen()
+        val again = Messenger(FakePlatform(), scope)
+        messenger = again
+        compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        repeat(9) { i ->
+            again.tryPassword("틀린 비밀번호 $i")
+            compose.waitUntil(5_000) { (again.stage.value as? Stage.Locked)?.let { !it.busy && it.error?.contains("${9 - i}번 더") == true } == true }
+            now += 3_600_000
+            ShadowSystemClock.advanceBy(Duration.ofHours(1))
+        }
+        again.tryPassword("틀린 비밀번호")
+        compose.waitUntil(5_000) { again.stage.value == Stage.Destroyed }
+        assertTrue(dir.toFile().list()!!.none { it.startsWith("me.") })
+    }
+}

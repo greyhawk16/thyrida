@@ -11,7 +11,6 @@ import mailbox.protocol.ServerInvite
 import mailbox.protocol.authPayload
 import mailbox.protocol.joinPayload
 import org.signal.libsignal.protocol.kdf.HKDF
-import java.text.Normalizer
 
 /** Argon2id (64 MiB, 3회, 병렬 4), 결과 32바이트. */
 fun interface PasswordHash {
@@ -125,7 +124,7 @@ class Lock(
      * @throws LinkLost 끊기면. [resumeJoin]으로 이어서 한다.
      */
     suspend fun join(invite: ServerInvite, password: CharArray) {
-        require(password.size >= MIN_PASSWORD) { "password too short" }
+        require(Passwords.check(String(password)) == null) { "weak password" }
         check(state() == State.NEW) { "already joined" }
         // 이전에 끝까지 지우지 못한 키가 있어도 새로 시작한다.
         keys.destroy()
@@ -137,7 +136,7 @@ class Lock(
 
     /** 비밀번호가 앞서 넣은 것과 달라도 된다. 아직 아무것도 잠그지 않았다. */
     suspend fun resumeJoin(password: CharArray) {
-        require(password.size >= MIN_PASSWORD) { "password too short" }
+        require(Passwords.check(String(password)) == null) { "weak password" }
         val s = load()!!
         check(s.state == State.JOINING)
         val b = stretch(password, s.salt)
@@ -215,8 +214,7 @@ class Lock(
     }
 
     private fun stretch(password: CharArray, salt: ByteArray): ByteArray {
-        // 키보드에 따라 한글이 자모로 풀려 들어와도 같은 비밀번호가 되게 한다.
-        val bytes = Normalizer.normalize(String(password), Normalizer.Form.NFKC).toByteArray()
+        val bytes = Passwords.normalize(String(password)).toByteArray()
         val a = hash.argon2id(bytes, salt)
         bytes.fill(0)
         return keys.hmac(a).also { a.fill(0) }
@@ -224,6 +222,5 @@ class Lock(
 
     companion object {
         private const val RETRIES = 3
-        const val MIN_PASSWORD = 8
     }
 }

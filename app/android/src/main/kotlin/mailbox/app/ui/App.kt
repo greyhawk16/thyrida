@@ -1,0 +1,78 @@
+package mailbox.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import mailbox.app.Messenger
+import mailbox.app.Page
+import mailbox.app.Session
+import mailbox.app.Stage
+
+@Composable
+fun App(messenger: Messenger) = AppTheme {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        val stage by messenger.stage.collectAsState()
+        when (val s = stage) {
+            Stage.Loading -> Unit
+            is Stage.Join -> JoinPage(s.error, messenger::readInvite)
+            is Stage.NewPassword -> NewPasswordPage(s, messenger::setPassword)
+            is Stage.Locked -> LockedPage(s, messenger::tryPassword)
+            is Stage.Open -> OpenPages(s.session, messenger::lock)
+            Stage.Destroyed -> DestroyedPage(messenger::startOver)
+            is Stage.Unusable -> UnusablePage(s.reason, messenger::wipe)
+        }
+    }
+}
+
+@Composable
+private fun OpenPages(session: Session, onLock: () -> Unit) {
+    val view by session.view.collectAsState()
+    BackHandler(enabled = view.pages.size > 1, onBack = session::back)
+    Box(Modifier.fillMaxSize()) {
+        when (val page = view.page) {
+            Page.People -> PeoplePage(view, session, onLock)
+            is Page.Chat -> ChatPage(view, session, page.contact)
+            is Page.Person -> PersonPage(view, session, page.contact)
+            Page.NewInvite -> NewInvitePage(session)
+            is Page.ShowInvite -> ShowInvitePage(view, session, page.id)
+            Page.ScanInvite -> ScanInvitePage(session)
+            Page.Settings -> SettingsPage(session, onLock)
+        }
+        view.notice?.let { text ->
+            LaunchedEffect(text) {
+                delay(8_000)
+                session.notify(null)
+            }
+            Snackbar(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),
+                action = { TextButton({ session.notify(null) }) { Text("닫기") } },
+            ) { Text(text) }
+        }
+        // 끊기면 원격으로 잠겼는지 알 수 없으므로 대화를 가린다.
+        if (!view.online) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Centered {
+                    CircularProgressIndicator()
+                    Text(if (view.loaded) "연결이 끊겨서 대화를 가렸어요" else "연결하는 중")
+                    Note("30초 안에 연결되지 않으면 앱을 잠가요.")
+                }
+            }
+        }
+    }
+}

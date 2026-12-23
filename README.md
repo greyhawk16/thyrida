@@ -3,7 +3,7 @@
 폰을 압수해 디지털 포렌식을 해도 지난 대화를 복구하지 못하게 하는 것을 목표로 하는 Android 1:1 메신저.
 대화는 암호화해 서버의 보관함에만 두고, 메시지는 주인이 표시되지 않는 우편함으로 전달한다.
 
-> **아직 쓰면 안 된다.** 화면과 TLS가 없다.
+> **아직 쓰면 안 된다.** TLS가 없어 USB로 연결한 시험용 서버에서만 쓸 수 있다. 임시 문구 초대도 아직 없다.
 
 ## 구조
 
@@ -12,10 +12,10 @@
 | `protocol/` | 앱과 서버가 함께 쓰는 통신 형식과 상한 |
 | `server/` | Ktor 서버. 우편함(SQLite)과 보관함(고정 크기 파일) |
 | `app/core/` | 앱의 본체. 순수 Kotlin이라 Android 앱이 그대로 가져다 쓴다 |
-| `app/android/` | Android에만 있는 부분: Keystore, SQLCipher, Argon2id와 실제 폰 시험 |
+| `app/android/` | Android 앱: 화면, Keystore, SQLCipher, Argon2id와 실제 폰 시험 |
 | `app/harness/` | PC에서 엔진을 돌리는 도구와 강제 종료 시험. 앱에는 들어가지 않는다 |
 
-Terraform이 들어갈 `infra/`와 Android 화면은 아직 없다. `app/android`는 Android SDK가 있을 때만(`ANDROID_HOME`이나 `local.properties`) 빌드에 들어간다.
+Terraform이 들어갈 `infra/`는 아직 없다. `app/android`는 Android SDK가 있을 때만(`ANDROID_HOME`이나 `local.properties`) 빌드에 들어간다.
 
 ## 시험
 
@@ -36,6 +36,12 @@ JDK 21 이상이 필요하다.
   `sudo app/harness/volume-check.sh`
 - **`PhoneTest`**: USB로 연결한 폰에서 Argon2id 기준값, 폰 DB 암호화, 잠금 해제 시간, 10번 실패 파기를 시험한다. 시험용 서버는 기다리는 시간을 200배 빠르게 돌린다.
   `./gradlew :app:android:phoneTestKit && app/android/build/phone-test/phone-test.sh`
+
+- **`ScreenTest`**: 실제 화면을 엔진, 서버와 함께 PC에서 돌린다. 보안 칩, 카메라, SQLCipher만 다른 것으로 바꿨다. 화면 그림은 `app/android/build/screens`에 남는다.
+  `./gradlew :app:android:testDebugUnitTest`
+- **`DataUseTest`**: 상대 10명, 메시지 200개, 잠금 해제 20번인 하루의 데이터를 센다. 지금은 약 4.5 MB다.
+
+폰 한 대로 써 보려면 `phoneTestKit`을 만든 뒤 `app/android/build/phone-test/try-app.sh`를 실행한다. 이 컴퓨터에 시험용 서버와 자동으로 답하는 상대를 띄우고 QR을 보여 준다.
 
 `SigKillTest`까지는 프로세스 종료만 시험한다. 정전처럼 OS까지 멈추는 경우는 fsync 순서로 대비했지만 시험하지 않았다.
 
@@ -60,6 +66,8 @@ JDK 21 이상이 필요하다.
 - 서버에 계정이 없다는 응답만으로는 폰을 지우지 않는다. 서버가 잘못됐을 수도 있기 때문이다
 
 갤럭시 A37(Android 16)에서 잰 값: 잠금 해제 전체 0.55초(Argon2id 0.33초, USB로 이은 서버), 키 세 개는 모두 TEE에 있다. StrongBox는 쓸 수 없었다. 10번 틀리는 데 기다려야 하는 시간은 모두 111분이다.
+
+앱은 화면이 꺼지거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 프로세스를 끝낸다. 뒤로 간 앱을 오래 두지 않는 까닭은, Android가 10초쯤 뒤에 앱을 얼리면 화면이 꺼졌다는 알림도 타이머도 받지 못해 열쇠가 메모리에 남기 때문이다.
 
 서버 초대는 `server invite <데이터 폴더> <앱이 접속할 주소>`로 만든다.
 

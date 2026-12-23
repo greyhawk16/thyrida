@@ -1,0 +1,101 @@
+package mailbox.app.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import mailbox.app.R
+
+@Composable
+fun IconAction(@DrawableRes icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) =
+    IconButton(onClick, enabled = enabled) { Icon(painterResource(icon), label) }
+
+/** 뒤로 가기가 있는 화면. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PageFrame(
+    title: String,
+    onBack: (() -> Unit)?,
+    actions: @Composable () -> Unit = {},
+    bottom: @Composable () -> Unit = {},
+    content: @Composable (PaddingValues) -> Unit,
+) = Scaffold(
+    topBar = {
+        TopAppBar(
+            title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { if (onBack != null) IconAction(R.drawable.ic_back, "뒤로", onClick = onBack) },
+            actions = { actions() },
+        )
+    },
+    bottomBar = bottom,
+    content = content,
+)
+
+/** 가입과 잠금처럼 한 가지 일만 하는 화면. */
+@Composable
+fun FocusPage(title: String, content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 40.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
+) {
+    Text(title, style = MaterialTheme.typography.headlineMedium)
+    content()
+}
+
+@Composable
+fun WideButton(text: String, enabled: Boolean = true, onClick: () -> Unit) =
+    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
+
+/** 글 사이에 놓는 버튼. 글과 왼쪽 끝을 맞춘다. */
+@Composable
+fun InlineButton(text: String, danger: Boolean = false, onClick: () -> Unit) = TextButton(onClick, contentPadding = PaddingValues(vertical = 8.dp)) {
+    Text(text, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+fun Note(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+
+@Composable
+fun ErrorNote(text: String?) {
+    if (text != null) Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+fun Confirm(title: String, text: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(title) },
+    text = { Text(text) },
+    confirmButton = {
+        TextButton({ onDismiss(); onConfirm() }) { Text(action, color = MaterialTheme.colorScheme.error) }
+    },
+    dismissButton = { TextButton(onDismiss) { Text("취소") } },
+)
+
+@Composable
+fun Centered(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxSize().padding(32.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally, content,
+)

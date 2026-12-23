@@ -96,6 +96,8 @@ class Phone(val world: World, val name: String) : EngineEvents, Probe {
     private var db = JdbcDb(path, durable = false)
     private var link: LoopbackLink? = null
 
+    /** 연결을 버릴 때 불린다. */
+    var onLinkEnd: (LoopbackLink) -> Unit = {}
     var onStep: (Step) -> Unit = {}
     val shownBurns = mutableListOf<Message>()
     val statuses = HashMap<Id, Status>()
@@ -116,6 +118,7 @@ class Phone(val world: World, val name: String) : EngineEvents, Probe {
 
     /** [lingering]이면 서버가 옛 연결이 끊긴 것을 아직 모른다. */
     fun restart(lingering: Boolean = false) {
+        link?.let(onLinkEnd)
         if (!lingering) link?.close()
         db.close()
         db = JdbcDb(path, durable = false)

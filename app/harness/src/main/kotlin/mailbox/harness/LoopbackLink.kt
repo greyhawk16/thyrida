@@ -26,6 +26,12 @@ class LoopbackLink(core: Core, listener: LinkListener, private val fault: () -> 
     override lateinit var challenge: ByteArray
         private set
 
+    /** 이 연결로 오간 바이트와 프레임 수. 서버가 먼저 보내는 알림은 작아서 세지 않는다. */
+    var traffic = 0L
+        private set
+    var frames = 0L
+        private set
+
     private val session = core.connect(
         push = { p ->
             Wire.decodeFromServer(Wire.encode(p), { push ->
@@ -46,8 +52,11 @@ class LoopbackLink(core: Core, listener: LinkListener, private val fault: () -> 
         if (!isOpen) throw LinkLost()
         val f = fault()
         if (f == Fault.BEFORE) lose()
-        val (_, decoded) = Wire.decodeRequest(Wire.encode(1, req))
+        val sent = Wire.encode(1, req)
+        val (_, decoded) = Wire.decodeRequest(sent)
         val frame = Wire.encode(1, session.handle(decoded))
+        traffic += sent.size + frame.size
+        frames += 2
         if (f == Fault.AFTER) lose()
         var out: Response? = null
         Wire.decodeFromServer(frame, { error("not a response") }) { _, r -> out = r }

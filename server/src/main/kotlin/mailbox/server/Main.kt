@@ -23,6 +23,7 @@ import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.Wire
+import java.io.PrintStream
 import kotlin.io.path.Path
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
@@ -94,7 +95,11 @@ fun main(args: Array<String>) {
     val (command, dir, target) = if (args.size == 3) args else usage()
     when (command) {
         "run" -> startServer(Core(Path(dir)), target.toIntOrNull() ?: usage()).start(wait = true)
-        "invite" -> println(ServerInvite(target, createInvite(Path(dir), System.currentTimeMillis())).encode())
+        "invite" -> {
+            val code = ServerInvite(target, createInvite(Path(dir), System.currentTimeMillis())).encode()
+            // 언어 설정이 없는 터미널에서도 QR이 깨지지 않게 한다.
+            PrintStream(System.out, true, Charsets.UTF_8).println(terminalQr(code) + "\n" + code)
+        }
         else -> usage()
     }
 }

@@ -1,8 +1,11 @@
-plugins { alias(libs.plugins.android.application) }
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
 
 android {
     namespace = "mailbox.app"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "mailbox.app"
@@ -19,6 +22,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+
+    buildFeatures { compose = true }
+
+    testOptions { unitTests.isIncludeAndroidResources = true }
 
     packaging {
         // libsignal의 시험용 라이브러리와 PC용 라이브러리는 앱에 필요 없다.
@@ -38,6 +45,18 @@ dependencies {
     implementation(libs.sqlcipher)
     implementation(libs.androidx.sqlite) // sqlcipher의 클래스를 컴파일할 때 필요하다.
     implementation(libs.argon2)
+    implementation(libs.zxing)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+    debugImplementation(libs.compose.test.manifest)
+    testImplementation(project(":app:harness"))
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.test.junit)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
 }
@@ -50,12 +69,11 @@ dependencies { serverForTrial(project(":app:harness")) }
 tasks.register<Sync>("phoneTestKit") {
     description = "Gradle과 Android SDK가 없는 컴퓨터에서도 폰 시험을 돌릴 수 있게 필요한 파일을 모은다."
     dependsOn("assembleDebug", "assembleDebugAndroidTest")
-    from("phone-test.sh")
+    from("phone-test.sh", "try-app.sh")
     from(layout.buildDirectory.file("outputs/apk/debug/android-debug.apk")) { rename { "app.apk" } }
     from(layout.buildDirectory.file("outputs/apk/androidTest/debug/android-debug-androidTest.apk")) { rename { "test.apk" } }
     from(serverForTrial) {
         into("server")
-        exclude("libsignal-client-*.jar") // 서버는 쓰지 않고, 크기만 176MB다.
     }
     into(layout.buildDirectory.dir("phone-test"))
 }

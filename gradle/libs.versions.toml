@@ -9,6 +9,11 @@ slf4j = "2.0.17"
 agp = "9.5.3"
 sqlcipher = "4.22.0"
 androidx-sqlite = "2.7.1"
+zxing = "3.6.0"
+compose-bom = "2026.12.00"
+activity = "1.13.1"
+camera = "1.7.0"
+robolectric = "4.18.1"
 desugar = "2.1.5"
 argon2 = "1.6.0"
 androidx-test = "1.7.0"
@@ -31,10 +36,21 @@ libsignal-android = { module = "org.signal:libsignal-android", version.ref = "li
 sqlcipher = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
 androidx-sqlite = { module = "androidx.sqlite:sqlite", version.ref = "androidx-sqlite" }
 desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-test-junit = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
+camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
+camera-view = { module = "androidx.camera:camera-view", version.ref = "camera" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 argon2 = { module = "com.lambdapioneer.argon2kt:argon2kt", version.ref = "argon2" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test" }
 androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

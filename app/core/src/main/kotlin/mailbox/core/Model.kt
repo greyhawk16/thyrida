@@ -43,7 +43,14 @@ class Contact(
     val burn: Boolean,
     /** 바꾼 설정을 상대가 아직 확인하지 않았다. */
     val burnPending: Boolean,
+    /** 열지 않은 burn-after-read 메시지가 있다. */
+    val burnWaiting: Boolean,
+    /** [burnWaiting] 때문에 미뤄 둔 메시지가 있다. 대화를 열면 이어서 보낸다. */
+    val unsent: Boolean,
 )
+
+/** 상대가 아직 응답하지 않은 초대. [invite]는 내가 만든 것일 때만 있다. */
+class PendingInvite(val id: Long, val name: String, val created: Long, val invite: Invite?)
 
 class Conversation(val contact: Long, val lastTime: Long, val unread: Int)
 
@@ -69,6 +76,8 @@ class Invite(internal val secret: ByteArray, internal val fingerprint: ByteArray
 
 /** 엔진이 앱에 알리는 일. 엔진 잠금 안에서 부르므로 오래 걸리는 일을 하면 안 된다. */
 interface EngineEvents {
+    /** 연결을 맺고 밀린 일을 끝냈거나, 연결이 끊겼다. */
+    fun onLink(connected: Boolean) {}
     fun onMessage(message: Message) {}
 
     /** 화면에 바로 보여야 한다. 돌아오면 엔진이 메시지 키를 버리므로 다시 받을 수 없다. */

@@ -92,6 +92,7 @@ class Engine(
             probe.at(Step.LINK_READY)
             syncAll()
         }
+        events.onLink(true)
     }
 
     suspend fun disconnect() = lock.withLock { drop() }
@@ -111,6 +112,7 @@ class Engine(
     private fun drop() {
         link?.close()
         link = null
+        events.onLink(false)
         wake.trySend(Unit)
     }
 
@@ -473,7 +475,14 @@ class Engine(
     }
 
     suspend fun contacts(): List<Contact> = lock.withLock {
-        store.peers().map { Contact(it.id, it.name, it.mailbox != null, it.verified, it.burn, it.settingId != null) }
+        val unsent = vault.index.pending.filter { !it.sent }.map { it.contact }.toSet()
+        store.peers().map {
+            val held = it.id in waiting
+            Contact(
+                it.id, it.name, it.mailbox != null, it.verified, it.burn, burnPending = it.settingId != null,
+                burnWaiting = held, unsent = held && (it.id in unsent || it.settingId != null),
+            )
+        }
     }
 
     /** 두 화면에서 같은 숫자가 보이면 중간에 끼어든 사람이 없다. */
@@ -543,6 +552,19 @@ class Engine(
             }
             probe.at(Step.INVITE_SAVED)
         }
+        if (link != null) transmitting { handshake() }
+    }
+
+    suspend fun pendingInvites(): List<PendingInvite> = lock.withLock {
+        store.invites().filter { it.state == InviteState.OFFERED || it.state == InviteState.WAITING }.map {
+            PendingInvite(it.id, it.name, it.created, if (it.state == InviteState.OFFERED) Invite(it.secret, it.fingerprint) else null)
+        }
+    }
+
+    /** 아직 응답이 없는 초대를 거둔다. */
+    suspend fun cancelInvite(id: Long) = lock.withLock {
+        val row = store.invites().find { it.id == id } ?: return@withLock
+        if (row.state == InviteState.OFFERED || row.state == InviteState.WAITING) db.tx { store.removeInvite(id) }
         if (link != null) transmitting { handshake() }
     }
 

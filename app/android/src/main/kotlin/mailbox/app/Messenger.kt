@@ -1,0 +1,152 @@
+package mailbox.app
+
+import android.os.SystemClock
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import mailbox.core.AccessRefused
+import mailbox.core.LinkListener
+import mailbox.core.LinkLost
+import mailbox.core.Lock
+import mailbox.core.UnlockResult
+import mailbox.protocol.Id
+import mailbox.protocol.MalformedException
+import mailbox.protocol.ServerInvite
+
+/** 앱이 지금 있는 큰 단계. 잠금을 풀기 전에는 대화에 관한 것이 아무것도 없다. */
+sealed interface Stage {
+    data object Loading : Stage
+    data class Join(val error: String? = null) : Stage
+
+    /** [invite]가 없으면 가입하다 끊긴 것을 잇는다. */
+    data class NewPassword(val invite: ServerInvite?, val busy: Boolean = false, val error: String? = null) : Stage
+
+    /** [waitUntil]은 [SystemClock.elapsedRealtime] 기준이다. */
+    data class Locked(val busy: Boolean = false, val error: String? = null, val waitUntil: Long = 0) : Stage
+    data class Open(val session: Session) : Stage
+    data object Destroyed : Stage
+
+    /** 서버에 계정이 없거나 이 폰의 키를 쓸 수 없다. 사용자가 확인하고 직접 지운다. */
+    data class Unusable(val reason: String) : Stage
+}
+
+/** 가입, 잠금 해제, 열린 상태를 오가는 앱 전체의 흐름. */
+class Messenger(
+    private val platform: Platform,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val offlineLimitMs: Long = 30_000,
+) {
+    private object Quiet : LinkListener {
+        override fun onNewMail(mailbox: Id) = Unit
+        override fun onClosed() = Unit
+    }
+
+    private val lock = Lock(platform.keys, platform.state, platform.hash, platform::deleteDatabase) { platform.dial(it, Quiet) }
+    private val current = MutableStateFlow<Stage>(Stage.Loading)
+    val stage: StateFlow<Stage> = current.asStateFlow()
+
+    init {
+        scope.launch {
+            current.value = try {
+                when (withContext(io) { lock.state() }) {
+                    Lock.State.NEW -> Stage.Join()
+                    Lock.State.JOINING -> Stage.NewPassword(null)
+                    Lock.State.READY -> Stage.Locked()
+                }
+            } catch (_: Exception) {
+                Stage.Unusable("이 폰의 보안 칩에 있던 키를 쓸 수 없어요. 키가 없으면 이전 대화는 열 수 없어요.")
+            }
+        }
+    }
+
+    fun readInvite(text: String) {
+        current.value = try {
+            Stage.NewPassword(ServerInvite.decode(text))
+        } catch (_: MalformedException) {
+            Stage.Join("서버 초대가 아니에요. 서버를 운영하는 사람에게 받은 QR인지 확인해 주세요.")
+        }
+    }
+
+    fun setPassword(password: String) {
+        val stage = current.value as? Stage.NewPassword ?: return
+        if (stage.busy) return
+        current.value = stage.copy(busy = true, error = null)
+        scope.launch {
+            try {
+                withContext(io) {
+                    val chars = password.toCharArray()
+                    if (stage.invite != null) lock.join(stage.invite, chars) else lock.resumeJoin(chars)
+                }
+                unlock(password)
+            } catch (_: AccessRefused) {
+                current.value = Stage.Join("이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요.")
+            } catch (_: LinkLost) {
+                // 폰에는 이미 가입 중이라고 적혀 있으므로 초대를 다시 읽지 않고 잇는다.
+                current.value = Stage.NewPassword(null, error = NO_SERVER)
+            }
+        }
+    }
+
+    fun tryPassword(password: String) {
+        val stage = current.value as? Stage.Locked ?: return
+        if (stage.busy || SystemClock.elapsedRealtime() < stage.waitUntil) return
+        scope.launch { unlock(password) }
+    }
+
+    private suspend fun unlock(password: String) {
+        current.value = Stage.Locked(busy = true)
+        val result = try {
+            withContext(io) { lock.unlock(password.toCharArray()) }
+        } catch (_: LinkLost) {
+            current.value = Stage.Locked(error = NO_SERVER)
+            return
+        }
+        current.value = when (result) {
+            is UnlockResult.Unlocked -> Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs, ::unusable) })
+            is UnlockResult.Wrong -> Stage.Locked(
+                error = "비밀번호가 달라요. ${result.remaining}번 더 틀리면 모든 대화와 계정이 영구히 지워져요.",
+                waitUntil = after(result.waitSeconds),
+            )
+            is UnlockResult.Wait -> Stage.Locked(waitUntil = after(result.seconds))
+            UnlockResult.Destroyed -> Stage.Destroyed
+            UnlockResult.Missing -> Stage.Unusable(
+                "서버에 이 계정이 없어요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요.",
+            )
+        }
+    }
+
+    private fun after(seconds: Int) = if (seconds == 0) 0 else SystemClock.elapsedRealtime() + seconds * 1000L
+
+    private fun unusable(reason: String) {
+        current.value = Stage.Unusable(reason)
+    }
+
+    /** 이 폰의 키와 DB를 지우고 처음으로 돌아간다. */
+    fun wipe() {
+        scope.launch {
+            withContext(io) { lock.wipe() }
+            current.value = Stage.Join()
+        }
+    }
+
+    fun startOver() {
+        current.value = Stage.Join()
+    }
+
+    /** 다시 비밀번호를 넣어야 하는 상태로 만든다. 열려 있지 않으면 아무것도 하지 않는다. */
+    fun lock() {
+        val open = current.value as? Stage.Open ?: return
+        open.session.forget()
+        platform.exit()
+    }
+
+    private companion object {
+        const val NO_SERVER = "서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요."
+    }
+}

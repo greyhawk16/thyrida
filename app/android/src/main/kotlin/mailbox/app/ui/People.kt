@@ -1,0 +1,233 @@
+package mailbox.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import mailbox.app.Page
+import mailbox.app.Person
+import mailbox.app.R
+import mailbox.app.Session
+import mailbox.app.View
+import mailbox.core.Invite
+import mailbox.core.PendingInvite
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Composable
+fun PeoplePage(view: View, session: Session, onLock: () -> Unit) = PageFrame(
+    title = "대화",
+    onBack = null,
+    actions = {
+        TextButton(onLock) { Text("잠그기") }
+        IconAction(R.drawable.ic_add, "상대 추가") { session.go(Page.NewInvite) }
+        IconAction(R.drawable.ic_settings, "설정") { session.go(Page.Settings) }
+    },
+) { padding ->
+    if (view.people.isEmpty() && view.invites.isEmpty()) {
+        Box(Modifier.padding(padding)) {
+            Centered {
+                Text("아직 연결한 상대가 없어요", style = MaterialTheme.typography.titleMedium)
+                Note("한 사람이 QR을 만들고, 다른 사람이 그 QR을 비추면 연결돼요.")
+                WideButton("상대 추가하기") { session.go(Page.NewInvite) }
+            }
+        }
+    } else {
+        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+            items(view.people, { "p${it.contact.id}" }) { PersonRow(it) { session.go(Page.Chat(it.contact.id)) } }
+            items(view.invites, { "i${it.id}" }) { InviteRow(it) { session.go(Page.ShowInvite(it.id)) } }
+        }
+    }
+}
+
+@Composable
+private fun ListRow(title: String, subtitle: String, trailing: String?, badge: Int, onClick: () -> Unit) = Column(Modifier.clickable(onClick = onClick)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotEmpty()) Note(subtitle)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            if (trailing != null) Text(trailing, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            if (badge > 0) Badge(containerColor = MaterialTheme.colorScheme.primary) { Text("$badge") }
+        }
+    }
+    HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun PersonRow(p: Person, onClick: () -> Unit) {
+    val c = p.contact
+    val notes = listOfNotNull(
+        "연결을 마무리하는 중".takeIf { !c.connected },
+        "사라지는 메시지가 왔어요".takeIf { c.burnWaiting },
+        "보내지 못한 메시지 있음. 대화를 열면 보내요".takeIf { c.unsent },
+        "확인하지 않은 상대".takeIf { !c.verified },
+    )
+    ListRow(c.name, notes.joinToString(" · "), p.lastTime?.let(::shortTime), p.unread, onClick)
+}
+
+@Composable
+private fun InviteRow(i: PendingInvite, onClick: () -> Unit) =
+    ListRow(i.name, if (i.invite != null) "상대가 QR을 비추기를 기다리는 중" else "상대의 응답을 기다리는 중", null, 0, onClick)
+
+@Composable
+fun NewInvitePage(session: Session) = PageFrame("상대 추가", session::back) { padding ->
+    var name by remember { mutableStateOf("") }
+    Column(Modifier.padding(padding).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        Text("QR 만들기", style = MaterialTheme.typography.titleMedium)
+        Note("상대가 이 QR을 비추면 연결돼요. 이름은 내 폰에서만 보여요.")
+        NameField(name) { name = it }
+        WideButton("QR 만들기", name.isNotBlank()) { session.createInvite(name.trim()) }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Text("상대의 QR 비추기", style = MaterialTheme.typography.titleMedium)
+        WideButton("카메라 열기") { session.go(Page.ScanInvite) }
+    }
+}
+
+@Composable
+private fun NameField(name: String, onChange: (String) -> Unit) =
+    OutlinedTextField(name, { onChange(it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("상대 이름") }, singleLine = true)
+
+@Composable
+fun ShowInvitePage(view: View, session: Session, id: Long) {
+    val row = view.invites.find { it.id == id }
+    PageFrame(row?.name ?: "초대", session::back) { padding ->
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+            when {
+                row == null -> Text("이 초대는 끝났어요. 연결됐으면 대화 목록에 보여요.", style = MaterialTheme.typography.titleMedium)
+                row.invite == null -> Text("상대의 응답을 기다리고 있어요. 상대도 앱을 열어 두어야 해요.")
+                else -> {
+                    QrCode(row.invite!!.encode())
+                    Text("상대에게 이 QR만 보여 주세요. 옆에서 찍은 사람이 먼저 연결할 수 있어요.")
+                    Note("한 번만 쓸 수 있고 24시간 뒤에 끝나요. 앱이 잠겨도 초대는 남아 있어요.")
+                }
+            }
+            if (row != null) InlineButton("초대 거두기", danger = true) { session.cancelInvite(id) }
+        }
+    }
+}
+
+@Composable
+fun ScanInvitePage(session: Session) = PageFrame("상대의 QR 비추기", session::back) { padding ->
+    var invite by remember { mutableStateOf<Invite?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var name by remember { mutableStateOf("") }
+    Column(Modifier.padding(padding).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        val found = invite
+        if (found == null) {
+            ErrorNote(error)
+            Scanner { text ->
+                invite = session.readInvite(text)
+                error = if (invite == null) "상대 초대 QR이 아니에요." else null
+            }
+        } else {
+            Text("QR을 읽었어요. 이 상대를 뭐라고 부를까요?")
+            NameField(name) { name = it }
+            WideButton("연결하기", name.isNotBlank()) { session.acceptInvite(found, name.trim()) }
+        }
+    }
+}
+
+@Composable
+fun PersonPage(view: View, session: Session, id: Long) {
+    val c = view.person(id)?.contact ?: return
+    var turningOn by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    PageFrame(c.name, session::back) { padding ->
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("사라지는 메시지", style = MaterialTheme.typography.titleMedium)
+                    Note(
+                        if (c.burnPending) "상대에게 적용 중이에요. 그동안 상대가 보낸 메시지는 서버에 남아요."
+                        else "켜면 이 뒤로 주고받는 메시지는 어디에도 저장하지 않고, 대화를 닫으면 사라져요.",
+                    )
+                }
+                Switch(c.burn, { if (it) turningOn = true else session.setBurn(id, false) }, enabled = c.connected)
+            }
+            HorizontalDivider()
+            Text("안전 번호", style = MaterialTheme.typography.titleMedium)
+            Note(
+                if (c.verified) "확인한 상대예요."
+                else "상대 화면의 번호와 같은지 만나서 또는 전화로 비교하세요. 다르면 누군가 중간에 끼어든 거예요.",
+            )
+            view.safetyNumber?.let { Text(it.chunked(5).chunked(4).joinToString("\n") { row -> row.joinToString("  ") }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium) }
+            if (!c.verified && view.safetyNumber != null) WideButton("번호가 같아요") { session.markVerified(id) }
+            HorizontalDivider()
+            InlineButton("지난 대화 지우기", danger = true) { deleting = true }
+        }
+    }
+    if (turningOn) {
+        TurnOnBurn({ turningOn = false }) { deleteFirst -> session.setBurn(id, true, deleteFirst) }
+    }
+    if (deleting) {
+        Confirm("지난 대화를 지울까요?", "내 보관함에 있는 ${c.name}님과의 대화를 덮어써서 지워요. 되돌릴 수 없어요. 상대의 보관함에 있는 대화는 지워지지 않아요.", "지우기", { deleting = false }) {
+            session.deleteConversation(id)
+        }
+    }
+}
+
+@Composable
+private fun TurnOnBurn(onDismiss: () -> Unit, onChoose: (deleteFirst: Boolean) -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("지난 대화도 지울까요?") },
+    text = { Text("사라지는 메시지는 지금부터 주고받는 것에만 적용돼요. 이미 저장된 대화는 지우지 않으면 내 보관함에 남아요.") },
+    confirmButton = {
+        TextButton({ onDismiss(); onChoose(true) }) { Text("지우고 켜기", color = MaterialTheme.colorScheme.error) }
+    },
+    dismissButton = { TextButton({ onDismiss(); onChoose(false) }) { Text("남겨 두고 켜기") } },
+)
+
+@Composable
+fun SettingsPage(session: Session, onLock: () -> Unit) = PageFrame("설정", session::back) { padding ->
+    Column(Modifier.padding(padding).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        Text("내 가입자 번호", style = MaterialTheme.typography.titleMedium)
+        Text(session.memberNumber.chunked(4).chunked(4).joinToString("\n") { it.joinToString(" ") }, fontFamily = FontFamily.Monospace)
+        Note("종이에 적어 다른 곳에 두세요. 폰을 잃어버렸을 때 서버를 운영하는 사람에게 이 번호를 알려 주면, 서버에서 내 열쇠와 대화를 지울 수 있어요.")
+        HorizontalDivider()
+        Text("자동 잠금", style = MaterialTheme.typography.titleMedium)
+        Note("화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요.")
+        WideButton("지금 잠그기", onClick = onLock)
+    }
+}
+
+private val zone: ZoneId get() = ZoneId.systemDefault()
+
+fun clockTime(ms: Long): String = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN).format(Instant.ofEpochMilli(ms).atZone(zone))
+
+fun day(ms: Long): String = DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN).format(Instant.ofEpochMilli(ms).atZone(zone))
+
+private fun shortTime(ms: Long): String {
+    val at = Instant.ofEpochMilli(ms).atZone(zone)
+    return if (at.toLocalDate() == LocalDate.now(zone)) clockTime(ms) else DateTimeFormatter.ofPattern("M월 d일", Locale.KOREAN).format(at)
+}

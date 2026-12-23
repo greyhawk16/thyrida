@@ -1,0 +1,252 @@
+package mailbox.app
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
+import mailbox.core.Access
+import mailbox.core.AccessRefused
+import mailbox.core.Contact
+import mailbox.core.Engine
+import mailbox.core.EngineEvents
+import mailbox.core.Invite
+import mailbox.core.LinkLost
+import mailbox.core.Message
+import mailbox.core.OutboxFull
+import mailbox.core.PendingInvite
+import mailbox.core.Status
+import mailbox.core.VaultRolledBack
+import mailbox.protocol.Id
+import mailbox.protocol.MalformedException
+import mailbox.protocol.hex
+
+sealed interface Page {
+    data object People : Page
+    data class Chat(val contact: Long) : Page
+    data class Person(val contact: Long) : Page
+    data object NewInvite : Page
+    data class ShowInvite(val id: Long) : Page
+    data object ScanInvite : Page
+    data object Settings : Page
+}
+
+class Person(val contact: Contact, val lastTime: Long?, val unread: Int)
+
+/** 잠금이 풀린 동안의 화면 내용. 메모리에만 있다. */
+data class View(
+    val online: Boolean = false,
+    /** 처음 연결해 목록을 받기 전에는 비어 있는 것과 구별한다. */
+    val loaded: Boolean = false,
+    val pages: List<Page> = listOf(Page.People),
+    val people: List<Person> = emptyList(),
+    val invites: List<PendingInvite> = emptyList(),
+    val messages: List<Message> = emptyList(),
+    val safetyNumber: String? = null,
+    val notice: String? = null,
+) {
+    val page: Page get() = pages.last()
+    fun person(id: Long): Person? = people.find { it.contact.id == id }
+}
+
+/** 잠금이 풀린 동안의 엔진과 화면 사이. 엔진이 알리면 필요한 것을 다시 읽어 [view]에 담는다. */
+class Session(
+    private val platform: Platform,
+    private val access: Access,
+    parent: CoroutineScope,
+    private val io: CoroutineDispatcher,
+    private val offlineLimitMs: Long,
+    private val unusable: (String) -> Unit,
+) : EngineEvents {
+    private val scope = parent + SupervisorJob(parent.coroutineContext[Job])
+    val memberNumber: String = access.member.bytes.hex()
+    private val state = MutableStateFlow(View())
+    val view: StateFlow<View> = state.asStateFlow()
+
+    private val stale = Channel<Unit>(Channel.CONFLATED)
+    private var deadline: Job? = null
+    private val engine = Engine(platform.openDatabase(access.databaseKey), access, this)
+
+    init {
+        startDeadline()
+        scope.launch(io) { for (x in stale) refresh() }
+        scope.launch(io) {
+            try {
+                engine.run { platform.dial(access.url, it) }
+            } catch (_: AccessRefused) {
+                end("서버가 이 계정을 더는 받아 주지 않아요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요.")
+            } catch (_: VaultRolledBack) {
+                end("서버가 예전 대화 보관함을 돌려줬어요. 서버가 백업에서 복구됐거나 누군가 고쳤을 수 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요.")
+            }
+        }
+    }
+
+    fun forget() = access.forget()
+
+    private fun end(reason: String) {
+        forget()
+        unusable(reason)
+        scope.cancel()
+    }
+
+    // 엔진이 알리는 일. 엔진 잠금 안에서 불리므로 다시 읽을 것이 있다는 표시만 남긴다.
+
+    override fun onLink(connected: Boolean) {
+        state.update { it.copy(online = connected) }
+        if (connected) {
+            deadline?.cancel()
+            deadline = null
+        } else {
+            startDeadline()
+        }
+        stale.trySend(Unit)
+    }
+
+    /** 제한 시간 안에 다시 연결되지 않으면 잠근다. 원격 파기한 폰이 서버만 피해 열린 채로 있지 못하게 한다. */
+    private fun startDeadline() {
+        if (deadline?.isActive == true) return
+        deadline = scope.launch {
+            delay(offlineLimitMs)
+            forget()
+            platform.exit()
+        }
+    }
+
+    override fun onMessage(message: Message) = mark()
+    override fun onBurnWaiting(contact: Long) = mark()
+    override fun onStatus(contact: Long, message: Id, status: Status) = mark()
+    override fun onContactChanged(contact: Long) = mark()
+
+    /** 돌아가면 엔진이 메시지 키를 버린다. 그래서 다른 것과 달리 바로 화면에 넣는다. */
+    override fun onBurnMessage(message: Message) {
+        state.update { if (it.chat == message.contact) it.copy(messages = it.messages + message) else it }
+        mark()
+    }
+
+    override fun onInviteConflict(contact: Long) {
+        notify("같은 초대에 두 사람이 응답해서 연결을 취소했어요. 다른 사람이 QR을 봤을 수 있어요. 새 초대를 만들어 주세요.")
+        state.update { v -> v.copy(pages = v.pages.filter { it != Page.Chat(contact) && it != Page.Person(contact) }) }
+        mark()
+    }
+
+    override fun onUndecryptable(contact: Long) = notify("받은 메시지 하나를 풀 수 없어서 버렸어요. 상대에게 다시 보내 달라고 해 주세요.")
+    override fun onUpdateNeeded() = notify("상대가 더 새로운 앱으로 보낸 메시지가 있어요. 앱을 업데이트하면 보여요.")
+
+    private fun mark() {
+        stale.trySend(Unit)
+    }
+
+    private suspend fun refresh() {
+        val times = engine.conversations().associateBy { it.contact }
+        val people = engine.contacts()
+            .map { c -> Person(c, times[c.id]?.lastTime, times[c.id]?.unread ?: 0) }
+            .sortedByDescending { it.lastTime ?: Long.MAX_VALUE }
+        val invites = engine.pendingInvites()
+        val chat = state.value.chat
+        val messages = if (chat == null) emptyList() else (engine.history(chat) + engine.burnMessages(chat)).sortedBy { it.time }
+        state.update {
+            it.copy(
+                loaded = it.loaded || it.online, people = people, invites = invites,
+                messages = if (it.chat == chat) messages else it.messages,
+            )
+        }
+    }
+
+    private val View.chat: Long? get() = pages.firstNotNullOfOrNull { (it as? Page.Chat)?.contact }
+
+    // 화면이 시키는 일
+
+    fun notify(text: String?) = state.update { it.copy(notice = text) }
+
+    fun go(page: Page) {
+        state.update { it.copy(pages = it.pages + page) }
+        if (page is Page.Chat) act { engine.openConversation(page.contact) }
+        if (page is Page.Person) {
+            state.update { it.copy(safetyNumber = null) }
+            act {
+                val number = engine.safetyNumber(page.contact)
+                state.update { it.copy(safetyNumber = number) }
+            }
+        }
+    }
+
+    fun back() {
+        val leaving = state.value.page
+        if (state.value.pages.size == 1) return
+        state.update { it.copy(pages = it.pages.dropLast(1), messages = if (leaving is Page.Chat) emptyList() else it.messages) }
+        if (leaving is Page.Chat) act { engine.closeConversation(leaving.contact) }
+    }
+
+    private fun home() {
+        while (state.value.pages.size > 1) back()
+    }
+
+    /** 보관함에 들어갔으면 [done]에 true를 준다. 그 전에 끊기면 false이고, 화면은 입력한 글을 지우지 않는다. */
+    fun send(contact: Long, text: String, done: (Boolean) -> Unit) = act("연결이 끊겨서 보냈는지 알 수 없어요. 다시 연결되면 대화에 있는지 확인해 주세요.") {
+        var stored = false
+        try {
+            engine.send(contact, text)
+            stored = true
+        } finally {
+            done(stored)
+        }
+    }
+
+    fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act {
+        if (deleteFirst) engine.deleteConversation(contact)
+        engine.setBurn(contact, on)
+    }
+
+    fun deleteConversation(contact: Long) = act("연결이 끊겼어요. 다시 연결되면 이어서 지워요.") {
+        engine.deleteConversation(contact)
+        notify("서버에서 삭제됨")
+    }
+
+    fun loadOlder() = act { engine.loadOlder() }
+
+    fun markVerified(contact: Long) = act { engine.markVerified(contact) }
+
+    fun createInvite(name: String) = act {
+        val invite = engine.createInvite(name).encode()
+        val id = engine.pendingInvites().find { it.invite?.encode() == invite }?.id
+        refresh()
+        state.update { it.copy(pages = listOf(Page.People) + listOfNotNull(id?.let(Page::ShowInvite))) }
+    }
+
+    fun cancelInvite(id: Long) {
+        back()
+        act { engine.cancelInvite(id) }
+    }
+
+    fun readInvite(text: String): Invite? = try {
+        Invite.decode(text)
+    } catch (_: MalformedException) {
+        null
+    }
+
+    fun acceptInvite(invite: Invite, name: String) {
+        home()
+        act { engine.acceptInvite(invite, name) }
+    }
+
+    private fun act(lost: String? = "연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.", body: suspend () -> Unit) {
+        scope.launch(io) {
+            try {
+                body()
+            } catch (_: LinkLost) {
+                notify(lost)
+            } catch (_: OutboxFull) {
+                notify("보내지 못한 메시지가 너무 많아요. 연결을 확인해 주세요.")
+            }
+            mark()
+        }
+    }
+}

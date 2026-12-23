@@ -1,0 +1,134 @@
+package mailbox.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import mailbox.app.Page
+import mailbox.app.R
+import mailbox.app.Session
+import mailbox.app.View
+import mailbox.core.Engine
+import mailbox.core.Message
+import mailbox.core.Status
+
+@Composable
+fun ChatPage(view: View, session: Session, id: Long) {
+    val c = view.person(id)?.contact ?: return
+    PageFrame(
+        title = c.name,
+        onBack = session::back,
+        actions = { TextButton({ session.go(Page.Person(id)) }) { Text(if (c.verified) "정보" else "상대 확인") } },
+        bottom = {
+            Column(Modifier.background(MaterialTheme.colorScheme.background).navigationBarsPadding().imePadding()) {
+                if (c.burn) {
+                    Text(
+                        if (c.burnPending) "사라지는 메시지 · 상대에게 적용 중" else "사라지는 메시지 · 대화를 닫으면 없어져요",
+                        Modifier.fillMaxWidth().padding(top = 6.dp), MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+                    )
+                }
+                if (c.connected) Composer(session, id) else Note("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요.")
+            }
+        },
+    ) { padding ->
+        val list = rememberLazyListState()
+        val newest = view.messages.lastOrNull()
+        // 새 메시지가 오거나 보내면 맨 아래로 간다. 이전 대화를 보고 있을 때 받은 것은 따라가지 않는다.
+        LaunchedEffect(newest?.id) { if (newest?.outgoing == true || list.firstVisibleItemIndex <= 1) list.scrollToItem(0) }
+        val atTop by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == list.layoutInfo.totalItemsCount - 1 } }
+        LaunchedEffect(atTop, view.messages.size) { if (atTop && view.messages.isNotEmpty()) session.loadOlder() }
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp), list, reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
+        ) {
+            val shown = view.messages.asReversed()
+            itemsIndexed(shown, { _, m -> m.id.toString() }) { i, m ->
+                Column {
+                    if (i == shown.lastIndex || day(shown[i + 1].time) != day(m.time)) {
+                        Text(
+                            day(m.time), Modifier.fillMaxWidth().padding(vertical = 12.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+                        )
+                    }
+                    Bubble(m)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(m: Message) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
+        // 글을 선택하거나 복사하는 기능은 일부러 넣지 않았다. 클립보드는 다른 앱도 볼 수 있다.
+        Text(
+            m.text,
+            Modifier.widthIn(max = 300.dp)
+                .background(if (m.outgoing) colors.primaryContainer else colors.secondaryContainer, RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            if (m.outgoing) colors.onPrimaryContainer else colors.onSecondaryContainer,
+        )
+        val status = when (m.status) {
+            Status.RECEIVED -> null
+            Status.SENDING -> "보내는 중"
+            Status.SENT -> "보냄"
+            Status.DELIVERED -> "받음"
+            Status.UNCONFIRMED -> "전송 확인 불가"
+        }
+        Text(
+            listOfNotNull("저장 안 함".takeIf { m.burn }, status, clockTime(m.time)).joinToString(" · "),
+            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            if (m.status == Status.UNCONFIRMED) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+private fun Composer(session: Session, contact: Long) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom,
+) {
+    var text by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    val tooLong = text.toByteArray().size > Engine.MAX_TEXT
+    OutlinedTextField(
+        text, { text = it }, Modifier.weight(1f), placeholder = { Text("메시지") }, maxLines = 5, shape = RoundedCornerShape(24.dp),
+        isError = tooLong, supportingText = if (tooLong) ({ Text("너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요.") }) else null,
+    )
+    FilledIconButton({
+        sending = true
+        session.send(contact, text) { stored ->
+            sending = false
+            if (stored) text = ""
+        }
+    }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), "보내기") }
+}
