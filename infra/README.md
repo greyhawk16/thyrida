@@ -15,13 +15,31 @@ AWS 서울 리전에 서버 한 대를 만든다. 명령은 모두 내 컴퓨터
 - [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 이상
 
+Mac에서 Homebrew를 쓰면 한 번에 설치할 수 있다. 끝나면 새 터미널 창에서 버전을 본다.
+
+```
+brew install awscli
+brew install --cask session-manager-plugin
+brew install hashicorp/tap/terraform
+aws --version && session-manager-plugin --version && terraform version
+```
+
 ## 1. 배포용 계정 만들기
 
 루트 사용자는 이 단계에서만 쓴다. 루트에 MFA가 걸려 있어야 하고, 루트의 액세스 키는 만들지 않는다.
 
 1. AWS 콘솔의 **IAM → 정책 → 정책 생성 → JSON**에 [`deploy-policy.json`](deploy-policy.json)의 내용을 붙여 넣고, 이름을 `mailbox-deploy`로 한다.
 2. **IAM → 사용자 → 사용자 생성**에서 `mailbox-deploy`를 만들고 콘솔 접속을 허용한다. 권한은 "직접 정책 연결"로 `mailbox-deploy`와 `SignInLocalDevelopmentAccess` 두 개만 준다.
-3. 이 사용자로 로그인해 MFA를 등록한다. 액세스 키는 만들지 않는다.
+3. 이 사용자로 로그인해 오른쪽 위 계정 이름 → **보안 자격 증명**에서 MFA를 등록한다. 액세스 키는 만들지 않는다. 배포할 때는 `aws login`으로 잠깐만 권한을 받는다.
+
+관리자 권한(`AdministratorAccess`)이나 `PowerUserAccess`는 주지 않는다. 앞의 것은 계정 전체를 바꿀 수 있고, 뒤의 것은 넓은데도 서버의 역할을 만들지 못해 배포가 실패한다. `deploy-policy.json`이 주는 권한은 이렇다.
+
+| 권한 | 쓰는 곳 |
+| --- | --- |
+| EC2 만들기 | 서버, 디스크, 고정 IP, 전용 네트워크, 방화벽 |
+| EC2 바꾸기와 지우기 | `Project=mailbox` 태그가 붙은 것만 |
+| IAM 역할 | 이름이 `mailbox-`로 시작하는 역할만. 붙일 수 있는 정책은 Session Manager 접속용 하나뿐이다 |
+| Session Manager | 태그가 붙은 서버에 접속하기. SSH 키와 22번 포트는 쓰지 않는다 |
 
 이 계정은 `Project=mailbox` 태그가 붙은 것만 지우거나 접속할 수 있고, 서울 리전 밖에는 아무것도 만들지 못한다. 다른 리전에 만들려면 `deploy-policy.json`의 `ap-northeast-2`를 모두 바꾸고 `terraform apply`에 `-var region=<리전>`을 더한다.
 
