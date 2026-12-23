@@ -1,0 +1,71 @@
+#!/bin/bash
+# 에뮬레이터에서 진짜 앱으로 대화하고 잠근 뒤, 메모리와 저장장치 전체에서 대화, 비밀번호, 열쇠를 찾는다.
+# `./gradlew :app:android:phoneTestKit`이 만든 폴더 안에서 실행한다. adb와 JDK 21 이상이 필요하다.
+# `adb root`가 되는 에뮬레이터(google_apis 이미지)만 쓴다. 실제 폰은 쓰지 않는다.
+# 사용법: ./forensic-test.sh <emulator-포트> <AVD 폴더(.avd)> [결과 폴더] [앱 APK]
+set -euo pipefail
+device=$1
+avd=$(cd "$2" && pwd)
+out=${3:-$(mktemp -d)}
+apk=${4:-app.apk}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+cd "$(dirname "$0")"
+PORT=18084
+[[ $device == emulator-* ]] || { echo "에뮬레이터에서만 돌린다"; exit 1; }
+phone() { adb -s "$device" "$@"; }
+search() { java -cp "server/*" mailbox.harness.NeedleSearchKt "$out/needles" "$@"; }
+
+phone root >/dev/null
+phone wait-for-device
+[[ $(phone shell id -u | tr -d '\r') == 0 ]] || { echo "adb root가 안 되는 이미지다"; exit 1; }
+# 압축된 스왑에 들어간 메모리는 검색에 걸리지 않는다.
+phone shell 'for z in $(tail -n +2 /proc/swaps | cut -d" " -f1); do swapoff $z; done; tail -n +2 /proc/swaps'
+phone shell 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon true'
+phone uninstall mailbox.app >/dev/null 2>&1 || true
+phone install -r -t "$apk"
+phone install -r -t test.apk
+phone reverse "tcp:$PORT" "tcp:$PORT"
+
+rm -rf "$out/robot" "$out/needles" "$out/invites" "$out/result"
+java -cp "server/*" mailbox.harness.ForensicRobotKt "$out/robot" "$PORT" "$out/invites" "$out/needles" >"$out/robot.log" 2>&1 &
+robot=$!
+trap 'kill "$robot" 2>/dev/null || true' EXIT
+for _ in $(seq 200); do [[ -s $out/invites ]] && break; sleep 0.1; done
+[[ -s $out/invites ]] || { cat "$out/robot.log"; exit 1; }
+
+phone shell am instrument -w -r -e class mailbox.app.ForensicTest -e forensic 1 -e invite "$(sed -n 1p "$out/invites")" \
+    -e friend "$(sed -n 2p "$out/invites")" mailbox.app.test/androidx.test.runner.AndroidJUnitRunner >"$out/result" 2>&1 &
+for _ in $(seq 200); do grep -q 'stage=ready' "$out/result" && break; sleep 1; done
+grep -q 'stage=ready' "$out/result" || { cat "$out/result" "$out/robot.log"; exit 1; }
+
+# 가상 폰의 메모리 전체를 떠서 찾는다.
+memory() {
+    phone emu avd snapshot save "$1" >/dev/null
+    local ram
+    for ram in "$avd/snapshots/$1"/ram.img "$avd/snapshots/$1"/ram.bin; do [[ -s $ram ]] && break; done
+    search "$ram" 2>"$out/$1.where" | tee "$out/$1"
+    phone emu avd snapshot delete "$1" >/dev/null
+}
+
+echo "== 대화를 열어 둔 상태의 메모리 (여기서는 나와야 검색이 되는 것이다)"
+memory open
+phone shell input keyevent KEYCODE_POWER
+for _ in $(seq 100); do [[ -z $(phone shell pidof mailbox.app || true) ]] && break; sleep 0.1; done
+[[ -z $(phone shell pidof mailbox.app || true) ]] || { echo "화면을 껐는데 앱이 끝나지 않았다"; exit 1; }
+echo "== 잠근 직후의 메모리"
+memory locked
+echo "== 저장장치의 모든 파일"
+phone exec-out 'sync; tar -cf - /data /metadata /cache 2>/dev/null; true' | search - 2>"$out/files.where" | tee "$out/files"
+echo "== 시스템 기록과 상태"
+phone exec-out 'logcat -b all -d; dumpsys 2>/dev/null; true' | search - 2>"$out/logs.where" | tee "$out/logs"
+sleep 60
+echo "== 잠그고 1분이 지난 메모리"
+memory later
+
+found() { grep -Eq '=[1-9][0-9]*/' "$out/$1"; }
+grep -Eq 'normal-received=[1-9]' "$out/open" || { echo "검색이 제대로 되지 않는다"; exit 1; }
+failed=0
+for step in locked later files logs; do if found "$step"; then echo "실패: $step 에서 나왔다. 자리는 $out/$step.where"; failed=1; fi; done
+[[ $failed == 0 ]] && echo "통과"
+exit $failed

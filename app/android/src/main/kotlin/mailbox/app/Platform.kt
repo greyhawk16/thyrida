@@ -21,7 +21,7 @@ interface Platform {
     fun deleteDatabase()
     suspend fun dial(url: String, listener: LinkListener): Link
 
-    /** 앱을 끝낸다. 메모리에 남은 열쇠와 대화를 버리는 가장 확실한 방법이다. */
+    /** 메모리에 남은 열쇠와 대화를 덮어쓰고 앱을 끝낸다. */
     fun exit()
 }
 
@@ -35,5 +35,9 @@ class AndroidPlatform(context: Context) : Platform {
     override fun openDatabase(key: ByteArray) = CipherDb(database, key)
     override fun deleteDatabase() = CipherDb.delete(database)
     override suspend fun dial(url: String, listener: LinkListener) = KtorLink.dial(url, listener)
-    override fun exit() = Process.killProcess(Process.myPid())
+    override fun exit() = try {
+        Wipe.wipeAndExit()
+    } finally {
+        Process.killProcess(Process.myPid())
+    }
 }
