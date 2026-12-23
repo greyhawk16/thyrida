@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mailbox.core.AccessRefused
 import mailbox.core.AtomicStateFile
 import mailbox.core.Access
@@ -155,16 +156,24 @@ class PhoneTest {
         }
         val (a, b) = people.map { it.second }
         b.acceptInvite(a.createInvite("나"), "가")
-        repeat(4) { a.sync(); b.sync() }
+        // 새 메일이 왔다는 알림은 응답과 따로 오므로, 정해진 횟수가 아니라 결과가 나올 때까지 맞춘다.
+        suspend fun until(done: suspend () -> Boolean) = withTimeout(20_000) {
+            while (!done()) {
+                a.sync()
+                b.sync()
+                delay(20)
+            }
+        }
+        until { listOf(a, b).all { it.contacts().singleOrNull()?.connected == true } }
         val text = "실제 폰에서 보낸 메시지"
         val answer = "답장"
         val (toB, toA) = listOf(a, b).map { it.contacts().single().id }
         a.openConversation(toB)
-        a.send(toB, text)
-        b.sync()
         b.openConversation(toA)
+        a.send(toB, text)
+        until { b.history(toA).size == 1 }
         b.send(toA, answer)
-        a.sync()
+        until { a.history(toB).size == 2 }
         assertEquals(listOf(text, answer), a.history(toB).map { it.text })
         assertEquals(listOf(text, answer), b.history(toA).map { it.text })
         a.disconnect()
