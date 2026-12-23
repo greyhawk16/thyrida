@@ -43,6 +43,8 @@ class Contact(
     val burn: Boolean,
     /** 바꾼 설정을 상대가 아직 확인하지 않았다. */
     val burnPending: Boolean,
+    /** 켜져 있던 burn-after-read를 상대가 껐다. [Engine.confirmBurnStopped]를 부르거나 다시 켜야 보낼 수 있다. */
+    val burnStopped: Boolean,
     /** 열지 않은 burn-after-read 메시지가 있다. */
     val burnWaiting: Boolean,
     /** [burnWaiting] 때문에 미뤄 둔 메시지가 있다. 대화를 열면 이어서 보낸다. */
@@ -137,6 +139,9 @@ interface EngineEvents {
 
 /** 서버가 준 보관함이 마지막으로 쓴 것과 다르다. 서버가 예전 내용을 돌려줬거나 고쳤다. */
 class VaultRolledBack(message: String) : Exception(message)
+
+/** 상대가 burn-after-read를 꺼서 이제 저장된다는 것을 사용자가 아직 확인하지 않았다. */
+class BurnStopped : Exception("peer turned burn-after-read off")
 
 /** "보내는 중"인 메시지가 너무 많다. */
 class OutboxFull : Exception("too many unsent messages")

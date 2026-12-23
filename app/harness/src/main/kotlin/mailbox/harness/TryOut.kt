@@ -68,6 +68,7 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
         delay(700)
         // 방금 연결한 상대면 아직 대화를 열지 않았을 수 있다.
         robot.openConversation(m.contact)
+        if (robot.contacts().any { it.id == m.contact && it.burnStopped }) robot.confirmBurnStopped(m.contact)
         robot.send(m.contact, if (m.burn) "저장하지 않고 받았어: ${m.text}" else "받았어: ${m.text}")
     }
 }

@@ -56,7 +56,8 @@ fun ChatPage(view: View, session: Session, id: Long) {
                         style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
                     )
                 }
-                if (c.connected) Composer(session, id) else Note("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요.")
+                if (c.burnStopped) BurnStoppedBar(session, id)
+                if (c.connected) Composer(session, id, blocked = c.burnStopped) else Note("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요.")
             }
         },
     ) { padding ->
@@ -113,8 +114,23 @@ private fun Bubble(m: Message) {
     }
 }
 
+/** 저장되는 줄 모르고 보내지 않도록, 확인하거나 다시 켤 때까지 전송을 막는다. */
 @Composable
-private fun Composer(session: Session, contact: Long) = Row(
+private fun BurnStoppedBar(session: Session, contact: Long) = Column(
+    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 10.dp),
+) {
+    Text(
+        "상대가 사라지는 메시지를 껐어요. 이제부터 주고받는 메시지는 두 사람의 보관함에 저장돼요.",
+        color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(Modifier.fillMaxWidth(), Arrangement.End) {
+        TextButton({ session.confirmBurnStopped(contact) }) { Text("저장돼도 괜찮아요") }
+        TextButton({ session.setBurn(contact, true) }) { Text("다시 켜기") }
+    }
+}
+
+@Composable
+private fun Composer(session: Session, contact: Long, blocked: Boolean) = Row(
     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom,
 ) {
     var text by remember { mutableStateOf("") }
@@ -130,5 +146,5 @@ private fun Composer(session: Session, contact: Long) = Row(
             sending = false
             if (stored) text = ""
         }
-    }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), "보내기") }
+    }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), "보내기") }
 }

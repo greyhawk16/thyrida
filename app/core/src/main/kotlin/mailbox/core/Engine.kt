@@ -288,7 +288,7 @@ class Engine(
             db.tx {
                 work.save()
                 store.markReceived(p.id, env.id, clock())
-                if (accept) store.setBurn(p.id, on, rev, null)
+                if (accept) store.setBurn(p.id, on, rev, null, stopped = !on && (p.burn || p.burnStopped))
             }
             probe.at(Step.SETTING_SAVED)
             if (accept) events.onContactChanged(p.id)
@@ -340,6 +340,7 @@ class Engine(
      * 메시지를 보낸다. 대화가 열려 있어야 한다.
      *
      * 돌아왔으면 일반 메시지는 보관함에 있고, 전송이 끊겼더라도 다음 접속 때 이어서 보낸다.
+     * 사라질 줄 알고 쓴 글이 저장되지 않도록, 상대가 burn을 껐으면 확인할 때까지 [BurnStopped]가 난다.
      * [LinkLost]가 나면 보관함에 썼는지 알 수 없다. 다시 접속한 뒤 [history]로 확인한다.
      */
     suspend fun send(contact: Long, text: String): Id = online {
@@ -348,6 +349,8 @@ class Engine(
         check(contact in burns) { "conversation is not open" }
         drain(contact)
         val p = store.peer(contact)?.takeIf { it.mailbox != null } ?: error("not connected yet")
+        // 화면을 그린 뒤, 바로 위 drain에서 꺼졌을 수도 있다.
+        if (p.burnStopped) return@online null
         val id = randomId(Envelope.ID_SIZE)
         val now = clock()
         if (p.burn) {
@@ -359,7 +362,7 @@ class Engine(
             transmitting { flushOutbox(contact) }
         }
         id
-    }
+    } ?: throw BurnStopped() // online 안에서 던지면 연결을 끊는다.
 
     /** 이미 보관함에 쓴 뒤라 끊겨도 실패가 아니다. */
     private inline fun transmitting(body: () -> Unit) = try {
@@ -503,6 +506,12 @@ class Engine(
         }
     }
 
+    /** 이제부터 메시지가 저장된다는 것을 사용자가 확인했다. */
+    suspend fun confirmBurnStopped(contact: Long) = lock.withLock {
+        db.tx { store.burnStopSeen(contact) }
+        events.onContactChanged(contact)
+    }
+
     suspend fun contacts(): List<Contact> = lock.withLock {
         val unsent = vault.index.pending.filter { !it.sent }.map { it.contact }.toSet()
         val peers = store.peers()
@@ -512,7 +521,7 @@ class Engine(
             val held = it.id in waiting
             Contact(
                 it.id, it.name, it.mailbox != null, it.verified, it.burn, burnPending = it.settingId != null,
-                burnWaiting = held, unsent = held && (it.id in unsent || it.settingId != null),
+                burnStopped = it.burnStopped, burnWaiting = held, unsent = held && (it.id in unsent || it.settingId != null),
                 sameAs = identities[it.id]?.let { key -> peers.filter { o -> o.id != it.id && identities[o.id] == key }.map(Peer::name) }.orEmpty(),
             )
         }

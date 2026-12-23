@@ -18,6 +18,8 @@ internal class Peer(
     /** 상대가 아직 확인하지 않은 설정 변경의 고유 번호. */
     val settingId: Id?,
     val settingSentAt: Long?,
+    /** 상대가 burn-after-read를 껐고, 사용자가 아직 확인하지 않았다. */
+    val burnStopped: Boolean,
 )
 
 internal enum class InviteState { OFFERED, JOINED, WAITING, GREETED, DONE }
@@ -45,9 +47,8 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
     init {
         db.tx {
             SCHEMA.forEach { db.run(it) }
-            if (db.query("SELECT 1 FROM pragma_table_info('invite') WHERE name = 'phrase'") { }.isEmpty()) {
-                db.run("ALTER TABLE invite ADD COLUMN phrase BLOB")
-            }
+            addColumn("invite", "phrase", "BLOB")
+            addColumn("contact", "burn_stopped", "INTEGER NOT NULL DEFAULT 0")
             if (meta("identity") == null) {
                 setMeta("identity", IdentityKeyPair.generate().serialize())
                 setMeta("registration", (1 + random.nextInt(16380)).toString().toByteArray())
@@ -55,6 +56,13 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
         }
         identity = IdentityKeyPair(meta("identity"))
         registrationId = String(meta("registration")!!).toInt()
+    }
+
+    /** 예전 버전이 만든 표에 열을 더한다. */
+    private fun addColumn(table: String, name: String, type: String) {
+        if (db.query("SELECT 1 FROM pragma_table_info('$table') WHERE name = '$name'") { }.isEmpty()) {
+            db.run("ALTER TABLE $table ADD COLUMN $name $type")
+        }
     }
 
     fun meta(key: String): ByteArray? = db.query("SELECT v FROM meta WHERE k = ?", key) { it.blob(0) }.firstOrNull()
@@ -68,7 +76,7 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
     fun peer(id: Long): Peer? = selectPeers("WHERE id = ?", id).firstOrNull()
 
     private fun selectPeers(where: String, vararg args: Any?) = db.query(
-        """SELECT id, my_mailbox, my_key, mailbox, key, name, verified, burn, burn_rev, setting_id, setting_sent_at
+        """SELECT id, my_mailbox, my_key, mailbox, key, name, verified, burn, burn_rev, setting_id, setting_sent_at, burn_stopped
            FROM contact $where ORDER BY id""",
         *args,
     ) {
@@ -76,7 +84,7 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
             it.long(0), Id(it.blob(1)), it.blob(2),
             if (it.isNull(3)) null else Id(it.blob(3)), if (it.isNull(4)) null else it.blob(4),
             it.text(5), it.long(6) != 0L, it.long(7) != 0L, it.long(8),
-            if (it.isNull(9)) null else Id(it.blob(9)), if (it.isNull(10)) null else it.long(10),
+            if (it.isNull(9)) null else Id(it.blob(9)), if (it.isNull(10)) null else it.long(10), it.long(11) != 0L,
         )
     }
 
@@ -100,11 +108,13 @@ internal class LocalStore(val db: Db, val vaultKey: ByteArray) {
 
     fun setVerified(id: Long) = db.run("UPDATE contact SET verified = 1 WHERE id = ?", id)
 
-    /** 새 설정. [settingId]가 있으면 상대에게 알려야 한다. */
-    fun setBurn(id: Long, on: Boolean, rev: Long, settingId: Id?) = db.run(
-        "UPDATE contact SET burn = ?, burn_rev = ?, setting_id = ?, setting_sent_at = NULL WHERE id = ?",
-        if (on) 1L else 0L, rev, settingId?.bytes, id,
+    /** 새 설정. [settingId]가 있으면 상대에게 알려야 한다. [stopped]면 사용자가 확인할 때까지 보내지 않는다. */
+    fun setBurn(id: Long, on: Boolean, rev: Long, settingId: Id?, stopped: Boolean = false) = db.run(
+        "UPDATE contact SET burn = ?, burn_rev = ?, setting_id = ?, setting_sent_at = NULL, burn_stopped = ? WHERE id = ?",
+        if (on) 1L else 0L, rev, settingId?.bytes, if (stopped) 1L else 0L, id,
     )
+
+    fun burnStopSeen(id: Long) = db.run("UPDATE contact SET burn_stopped = 0 WHERE id = ?", id)
 
     fun settingSent(id: Long, now: Long) = db.run("UPDATE contact SET setting_sent_at = ? WHERE id = ?", now, id)
     fun settingConfirmed(id: Long) = db.run("UPDATE contact SET setting_id = NULL, setting_sent_at = NULL WHERE id = ?", id)

@@ -94,6 +94,7 @@ private fun PersonRow(p: Person, onClick: () -> Unit) {
     val c = p.contact
     val notes = listOfNotNull(
         "연결을 마무리하는 중".takeIf { !c.connected },
+        "상대가 사라지는 메시지를 껐어요".takeIf { c.burnStopped },
         "사라지는 메시지가 왔어요".takeIf { c.burnWaiting },
         "보내지 못한 메시지 있음. 대화를 열면 보내요".takeIf { c.unsent },
         c.sameAs.firstOrNull()?.let { "${it}님과 같은 사람" },

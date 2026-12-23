@@ -3,6 +3,7 @@ package mailbox.harness
 import kotlinx.coroutines.runBlocking
 import mailbox.core.Invite
 import mailbox.core.LinkLost
+import mailbox.core.BurnStopped
 import mailbox.core.OutboxFull
 import mailbox.core.Status
 import mailbox.core.Step
@@ -200,6 +201,11 @@ private class Scenario(seed: Int) : AutoCloseable {
             p.engine.send(c.id, s.text)
         } catch (_: OutboxFull) {
             sent.remove(s.text)
+            return
+        } catch (_: BurnStopped) {
+            // 보내지 않았으므로 어디에도 나타나면 안 된다.
+            sent.remove(s.text)
+            p.engine.confirmBurnStopped(c.id)
             return
         }
         s.accepted = true

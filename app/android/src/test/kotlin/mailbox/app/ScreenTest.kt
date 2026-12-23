@@ -3,6 +3,7 @@ package mailbox.app
 import android.graphics.Bitmap
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -231,6 +232,32 @@ class ScreenTest {
         gone("같은 사람")
         compose.onNodeWithText("지우 새것").assertExists()
         compose.onNodeWithText("지우").assertDoesNotExist()
+    }
+
+    @Test
+    fun friendStopsBurn() {
+        joinAndOpen()
+        meetFriend()
+        val id = runBlocking { friend.contacts().single().id.also { friend.openConversation(it); friend.setBurn(it, true) } }
+        tap("지우")
+        see("대화를 닫으면 없어져요")
+        field("메시지").performTextInput("비밀 얘기")
+        runBlocking { friend.setBurn(id, false) }
+        see("상대가 사라지는 메시지를 껐어요")
+        picture("17-stopped")
+        compose.onNodeWithContentDescription("보내기").assertIsNotEnabled()
+        tap("다시 켜기")
+        gone("상대가 사라지는 메시지를 껐어요")
+        // 쓰던 글은 그대로 남아 있다.
+        compose.onNodeWithContentDescription("보내기").performClick()
+        see("저장 안 함 · 받음")
+        runBlocking { friend.setBurn(id, false) }
+        see("상대가 사라지는 메시지를 껐어요")
+        tap("저장돼도 괜찮아요")
+        gone("상대가 사라지는 메시지를 껐어요")
+        field("메시지").performTextInput("이건 저장돼")
+        compose.onNodeWithContentDescription("보내기").performClick()
+        compose.waitUntil(5_000) { runBlocking { friend.history(id).map { it.text } == listOf("이건 저장돼") } }
     }
 
     @Test

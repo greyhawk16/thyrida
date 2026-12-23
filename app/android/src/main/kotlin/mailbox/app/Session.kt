@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import mailbox.core.Access
 import mailbox.core.AccessRefused
+import mailbox.core.BurnStopped
 import mailbox.core.Contact
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
@@ -208,6 +209,8 @@ class Session(
         try {
             engine.send(contact, text)
             stored = true
+        } catch (_: BurnStopped) {
+            // 화면에 알림이 뜨고, 쓰던 글은 입력창에 남는다.
         } finally {
             done(stored)
         }
@@ -217,6 +220,8 @@ class Session(
         if (deleteFirst) engine.deleteConversation(contact)
         engine.setBurn(contact, on)
     }
+
+    fun confirmBurnStopped(contact: Long) = act { engine.confirmBurnStopped(contact) }
 
     fun deleteConversation(contact: Long) = act("연결이 끊겼어요. 다시 연결되면 이어서 지워요.") {
         engine.deleteConversation(contact)

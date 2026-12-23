@@ -1,6 +1,7 @@
 package mailbox.harness
 
 import kotlinx.coroutines.runBlocking
+import mailbox.core.BurnStopped
 import mailbox.core.InviteCheck
 import mailbox.core.LinkLost
 import mailbox.core.Status
@@ -393,6 +394,45 @@ class EngineTest {
             assertTrue(a.engine.contacts().isEmpty() && a.engine.conversations().isEmpty(), step.name)
             b.engine.removeContact(b.id("a"))
         }
+    }
+
+    @Test
+    @DisplayName("상대가 burn을 끄면 확인하거나 다시 켤 때까지 보내지 않는다")
+    fun stoppedBurnBlocksSending() = connected {
+        a.open("b")
+        b.open("a")
+        a.engine.setBurn(a.id("b"), true)
+        b.engine.sync()
+        b.engine.setBurn(b.id("a"), false)
+        assertFalse(b.contact("a")!!.burnStopped)
+        // 아직 꺼진 줄 모르고 보내도, 보내기 직전에 알게 되어 저장하지 않는다.
+        assertTrue(a.contact("b")!!.burn)
+        assertThrows<BurnStopped> { runBlocking { a.engine.send(a.id("b"), "비밀") } }
+        assertTrue(a.engine.connected)
+        assertTrue(a.contact("b")!!.burnStopped)
+        a.restart()
+        a.connect()
+        a.open("b")
+        assertThrows<BurnStopped> { runBlocking { a.engine.send(a.id("b"), "비밀") } }
+        assertTrue(a.texts("b").isEmpty() && a.engine.burnMessages(a.id("b")).isEmpty())
+
+        a.engine.confirmBurnStopped(a.id("b"))
+        a.engine.send(a.id("b"), "저장돼도 돼")
+        assertEquals(listOf("저장돼도 돼"), a.texts("b"))
+
+        a.engine.setBurn(a.id("b"), true)
+        b.engine.sync()
+        b.engine.setBurn(b.id("a"), false)
+        a.engine.sync()
+        assertTrue(a.contact("b")!!.burnStopped)
+        a.engine.setBurn(a.id("b"), true)
+        assertFalse(a.contact("b")!!.burnStopped)
+        a.engine.send(a.id("b"), "다시 비밀")
+        assertEquals("다시 비밀", a.engine.burnMessages(a.id("b")).single().text)
+        assertEquals(listOf("저장돼도 돼"), a.texts("b"))
+        b.engine.sync()
+        // 켜는 쪽은 막지 않는다.
+        assertFalse(b.contact("a")!!.burnStopped)
     }
 
     @Test
