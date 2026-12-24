@@ -1,5 +1,5 @@
 # infra/VERSION을 바꿔 올리면 서버를 시험하고 이미지를 ghcr.io에 올린다. msgctl update가 받는 이미지다.
-name: 서버 이미지
+name: Server image
 on:
   push:
     branches: [main]
@@ -18,7 +18,7 @@ jobs:
           java-version: 21
       # 서버만 만들므로 Android 모듈은 뺀다.
       - run: env -u ANDROID_HOME ./gradlew :protocol:test :server:test :server:installDist
-      - name: 이미지를 만들어 올린다
+      - name: Build and push the image
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -26,7 +26,7 @@ jobs:
           # 이미 만든 서버가 이 이름에서 받으므로 저장소 이름이 바뀌어도 그대로 둔다.
           image=ghcr.io/greyhawk16/mailbox-messenger:$version
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "$version 버전이 이미 있다"; exit; fi
+          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "Version $version already exists."; exit; fi
           # 러너의 Docker로 올리면 러너에 미리 있던 남의 이미지 층을 끌어다 써서 ghcr.io가 거절한다.
           docker buildx create --use --driver docker-container
           docker buildx build --push --provenance=false -f infra/Dockerfile --build-arg "VERSION=$version" \
