@@ -31,7 +31,7 @@ healthy() {
 # 처음 만든 서버는 몇 분 동안 이미지를 내려받는다.
 installed() {
     docker inspect "$NAME" >/dev/null 2>&1 && return
-    echo "서버 프로그램이 아직 없다. 처음 설치하는 중이면 몇 분 뒤에 다시 한다. 오래 걸리면 다음을 본다:"
+    echo "The server is not installed yet. If this is a new server, try again in a few minutes. If it takes longer, check:"
     echo "  sudo tail -30 /var/log/cloud-init-output.log"
     exit 1
 }
@@ -43,47 +43,49 @@ case "${1:-}" in
     invite) server invite /data "$ADDRESS" ;;
     members) server members /data ;;
     remove)
-        [[ $# -ge 2 ]] || { echo "사용법: msgctl remove <가입자 번호>"; exit 2; }
+        [[ $# -ge 2 ]] || { echo "Usage: msgctl remove <member number>"; exit 2; }
         shift
-        echo "가입자 $* 를 내보내고 서버에 있는 열쇠 조각과 대화를 지운다. 되돌릴 수 없다."
-        read -rp "계속하려면 yes를 입력: " answer
-        [[ $answer == yes ]] || { echo "그만뒀다."; exit 1; }
+        echo "This removes member $* and erases their key share and messages from the server. It cannot be undone."
+        read -rp "Type yes to continue: " answer
+        [[ $answer == yes ]] || { echo "Cancelled."; exit 1; }
         server remove /data "$@"
         ;;
     status)
-        echo "버전: $(version "$NAME")"
-        echo "상태: $(docker inspect -f '{{.State.Status}}, {{.State.StartedAt}}부터, 다시 켜진 횟수 {{.RestartCount}}' "$NAME")"
-        echo "가입자: $(server members /data | wc -l)명"
-        df -h /data | awk 'NR == 2 { print "디스크: " $3 " 사용, " $4 " 남음" }'
-        echo "최근 오류:"
+        echo "Version: $(version "$NAME")"
+        echo "State: $(docker inspect -f '{{.State.Status}} since {{.State.StartedAt}}, restarts: {{.RestartCount}}' "$NAME")"
+        echo "Members: $(server members /data | wc -l)"
+        df -h /data | awk 'NR == 2 { print "Disk: " $3 " used, " $4 " free" }'
+        echo "Recent errors:"
         docker logs --tail 20 "$NAME" 2>&1 | sed 's/^/  /'
         ;;
     update)
-        [[ $# == 2 ]] || { echo "사용법: msgctl update <버전>"; exit 2; }
+        [[ $# == 2 ]] || { echo "Usage: msgctl update <version>"; exit 2; }
         before=$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null || true)
         docker pull "$IMAGE:$2"
         start "$IMAGE:$2" || true # 켜지지 않으면 아래에서 되돌린다.
         if healthy; then
-            echo "$2 버전으로 바꿨다."
+            echo "Updated to version $2."
             docker image prune -af >/dev/null
+            # 이 명령도 이미지에 든 것으로 바꾼다. 도는 중인 파일을 덮지 않게 새 파일로 받아 이름을 바꾼다. 0.1.7까지는 들어 있지 않다.
+            docker cp -q "$NAME:/app/msgctl" "$0.new" 2>/dev/null && chmod 755 "$0.new" && mv "$0.new" "$0" || true
         elif [[ -n $before ]]; then
-            echo "새 버전이 켜지지 않아 이전 버전으로 되돌린다."
+            echo "The new version did not start. Going back to the previous version."
             docker logs --tail 20 "$NAME" 2>&1 || true
             start "$before"
-            healthy || echo "이전 버전도 켜지지 않는다. msgctl status를 확인한다."
+            healthy || echo "The previous version did not start either. Check msgctl status."
             exit 1
         else
-            echo "서버가 켜지지 않는다. msgctl status를 확인한다."
+            echo "The server did not start. Check msgctl status."
             exit 1
         fi
         ;;
     *)
         cat <<'HELP'
-msgctl invite            가입 초대를 QR과 문구로 보여 준다. 24시간 동안 한 번 쓸 수 있다
-msgctl members           가입자 번호를 보여 준다
-msgctl remove <번호>     내보내고 그 사람의 열쇠 조각과 대화를 지운다
-msgctl status            버전, 디스크, 최근 오류를 보여 준다
-msgctl update <버전>     새 버전으로 바꾼다. 켜지지 않으면 되돌린다
+msgctl invite            Show a server invite as a QR code and as words. It works once, within 24 hours
+msgctl members           List member numbers
+msgctl remove <number>   Remove a member and erase their key share and messages
+msgctl status            Show the version, members, disk use, and recent errors
+msgctl update <version>  Install another version. Goes back if it does not start
 HELP
         exit 2
         ;;

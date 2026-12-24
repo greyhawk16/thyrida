@@ -177,6 +177,6 @@ output "address" {
 }
 
 output "connect" {
-  description = "서버에 접속하는 명령. 접속한 뒤 msgctl을 쓴다."
+  description = "Command to connect to the server. Then use msgctl."
   value       = "aws ssm start-session --region ${var.region} --target ${aws_instance.server.id}"
 }

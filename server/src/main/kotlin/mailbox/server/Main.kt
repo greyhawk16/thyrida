@@ -126,11 +126,11 @@ fun startServer(core: Core, port: Int, tls: Tls? = null, gate: Gate = Gate()): E
     }
 }
 
-private const val USAGE = """사용법:
-  server run <데이터 폴더> <포트>
-  server invite <데이터 폴더> <IP[:포트]>    24시간 동안 한 번 쓸 수 있는 초대를 만든다
-  server members <데이터 폴더>              가입자 번호를 보여 준다
-  server remove <데이터 폴더> <가입자 번호>   내보내고 그 사람의 서버 조각과 보관함을 지운다"""
+private const val USAGE = """Usage:
+  server run <data folder> <port>
+  server invite <data folder> <IP[:port]>        Create an invite that works once, within 24 hours
+  server members <data folder>                   List member numbers
+  server remove <data folder> <member number>    Remove a member and erase their key share and vault"""
 
 fun main(args: Array<String>) {
     // 언어 설정이 없는 터미널에서도 QR과 한글이 깨지지 않게 한다.
@@ -145,10 +145,10 @@ fun main(args: Array<String>) {
             val removed = try {
                 Admin.remove(dir, Admin.parse(target) ?: usage())
             } catch (_: IOException) {
-                System.err.println("서버가 꺼져 있다. 켠 뒤에 다시 한다.")
+                System.err.println("The server is not running. Start it and try again.")
                 exitProcess(1)
             }
-            out.println(if (removed) "지웠다. 되돌릴 수 없다." else "그런 가입자가 없다.")
+            out.println(if (removed) "Removed. This cannot be undone." else "No such member.")
             if (!removed) exitProcess(1)
         }
         else -> usage()
