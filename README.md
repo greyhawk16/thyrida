@@ -14,6 +14,8 @@ If you know software or security, read the [technical document](TECHNICAL.md). T
 
 > **Do not use it for real conversations yet.** It is still being tested.
 
+The test app is on the [releases page](https://github.com/greyhawk16/thyrida/releases). You need an invite from someone who runs a server to use it.
+
 ## In short
 
 Thyrida is an Android messenger for one-to-one text chats. Only invited people can join, and strangers cannot look you up and message you. Past chats are not kept on your phone. They are encrypted and left with the server. That makes it hard for someone who finds your phone to get at your chats, and the person running the server cannot read them either. In return, 10 wrong passwords erase your chats for good. Instead of using a messaging company's servers, you rent a small server for your own group. It is a bit like renting a room by the month: the person who runs it pays about US$15 a month.
