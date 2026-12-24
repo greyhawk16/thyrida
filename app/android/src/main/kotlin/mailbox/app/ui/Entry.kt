@@ -42,7 +42,9 @@ import mailbox.protocol.ServerPhrase
 
 /** 아직 어느 언어를 쓸지 모르므로 두 언어로 묻는다. */
 @Composable
-fun LanguagePage(onChoose: (Language) -> Unit) = FocusPage("언어 · Language") {
+fun LanguagePage(onChoose: (Language) -> Unit) = FocusPage("Thyrida") {
+    Note("한국어로는 ‘티리다’라고 읽어요.")
+    Text("언어 · Language", style = MaterialTheme.typography.titleMedium)
     for (language in Language.entries) WideButton(language.label) { onChoose(language) }
 }
 

@@ -345,6 +345,8 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         Text(tr("자동 잠금"), style = MaterialTheme.typography.titleMedium)
         Note(tr("화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요."))
         WideButton(tr("지금 잠그기"), onClick = onLock)
+        HorizontalDivider()
+        Note(tr("Thyrida는 ‘티리다’라고 읽어요."))
     }
 }
 

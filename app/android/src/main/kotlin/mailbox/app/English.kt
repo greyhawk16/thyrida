@@ -44,6 +44,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "This is not a server invite. Make sure you got this QR code from the person who runs the server.",
     "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요." to
         "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one.",
+    "Thyrida는 ‘티리다’라고 읽어요." to
+        "Thyrida is pronounced “tee-ree-da”.",
     "비밀번호가 달라요." to
         "Wrong password.",
     "비밀번호를 {0}번 틀렸어요. {1}번 더 틀리면 모든 대화와 계정이 영구히 지워져요." to
