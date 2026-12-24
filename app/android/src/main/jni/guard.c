@@ -3,7 +3,9 @@
 // GC는 살아 있는 객체를 새 자리로 옮기고 옛 자리를 통째로 돌려준다. 커널은 그 페이지를 다시 내줄 때에야 지우므로
 // 대화와 열쇠가 빈 메모리에 남고, 잠글 때는 이미 이 앱의 것이 아니라서 찾아 지울 수 없다.
 //
-// ART가 부르는 madvise, munmap, mremap의 주소를 이 파일의 함수로 바꾼다. ART의 모양이 달라 바꿀 곳이 없으면 그대로 둔다.
+// 끝난 스레드의 스택도 그렇다. 암호 함수가 쓰던 열쇠가 스택에 남는데, libc는 스택을 지우지 않고 돌려준다.
+//
+// ART가 부르는 madvise, munmap, mremap, pthread_create의 주소를 이 파일의 함수로 바꾼다. ART의 모양이 달라 바꿀 곳이 없으면 그대로 둔다.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <elf.h>
@@ -12,15 +14,22 @@
 #include <jni.h>
 #include <link.h>
 #include <malloc.h>
+#include <pthread.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
 #define BATCH 512
 #define ZEROS (64 << 10)
+// 스택을 지우는 동안 그 스택에서 도는 함수가 쓰는 크기보다 커야 한다.
+#define STACK_IN_USE (32 << 10)
+// 마지막 시스템 호출이 돌아올 주소를 둘 자리.
+#define STACK_KEEP 256
 
 static int pagemap = -1;
 static int memory = -1;
@@ -74,10 +83,51 @@ static void *guarded_mremap(void *at, size_t size, size_t new_size, int flags, v
     return mremap(at, size, new_size, flags, to);
 }
 
+struct start { void *(*run)(void *); void *arg; };
+
+// 이 스레드가 쓰고 난 스택을 지운다. 지금 쓰는 자리보다 아래만 지우므로 돌아가는 데에는 지장이 없다. 스택의 끝을 돌려준다.
+static __attribute__((noinline)) uintptr_t zero_stack(void) {
+    pthread_attr_t attr;
+    void *base = NULL;
+    size_t size = 0;
+    if (pthread_getattr_np(pthread_self(), &attr) != 0) return UINTPTR_MAX;
+    pthread_attr_getstack(&attr, &base, &size);
+    pthread_attr_destroy(&attr);
+    const uintptr_t from = (uintptr_t)base, here = (uintptr_t)__builtin_frame_address(0);
+    if (from == 0 || here <= from || here - from > size) return UINTPTR_MAX;
+    const uintptr_t deep = here - from > STACK_IN_USE ? (here - STACK_IN_USE) / page * page : from;
+    if (deep > from) zero_present(from, deep - from);
+    return from;
+}
+
+static void *run_and_zero(void *given) {
+    const struct start start = *(struct start *)given;
+    free(given);
+    void *result = start.run(start.arg);
+    const uintptr_t from = zero_stack();
+    // 위에서 지우지 못한 얕은 자리. 지우는 함수의 스택도 여기에 있으므로 시스템 호출 하나로 끝낸다.
+    const uintptr_t to = (uintptr_t)__builtin_alloca(STACK_KEEP) - STACK_KEEP;
+    if (to <= from) return result;
+    const size_t n = to - from < STACK_IN_USE + page ? to - from : STACK_IN_USE + page;
+    const struct iovec zero = {(void *)zeros, n}, shallow = {(void *)(to - n), n};
+    syscall(SYS_process_vm_writev, getpid(), &zero, 1L, &shallow, 1L, 0L);
+    return result;
+}
+
+static int guarded_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *arg) {
+    struct start *start = malloc(sizeof(*start));
+    if (start == NULL) return pthread_create(thread, attr, run, arg);
+    *start = (struct start){run, arg};
+    const int result = pthread_create(thread, attr, run_and_zero, start);
+    if (result != 0) free(start);
+    return result;
+}
+
 static void *replacement(const char *name) {
     if (strcmp(name, "madvise") == 0) return (void *)guarded_madvise;
     if (strcmp(name, "munmap") == 0) return (void *)guarded_munmap;
     if (strcmp(name, "mremap") == 0) return (void *)guarded_mremap;
+    if (strcmp(name, "pthread_create") == 0) return (void *)guarded_pthread_create;
     return NULL;
 }
 
