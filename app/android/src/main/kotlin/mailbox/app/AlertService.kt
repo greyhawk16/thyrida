@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.PowerManager
@@ -69,9 +70,13 @@ class AlertService : Service() {
     private var known = false
     private var closed = CompletableDeferred<Unit>()
 
-    /** 마지막으로 봤을 때 연결 표시를 숨겨 두었다. 숨긴 동안 띄운 알림은 Android가 버리므로, 다시 허용하면 새로 띄워야 보인다. */
-    private var hidden = false
-    private fun isHidden() = notifications.getNotificationChannel(STATUS).importance == NotificationManager.IMPORTANCE_NONE
+    /** 폰 설정에서 숨긴 알림은 Android가 버린다. 다시 허용해도 되살려 주지 않으므로 그때 새로 띄운다. */
+    private val allowedAgain = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getStringExtra(NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID) == MESSAGE) return
+            if (!intent.getBooleanExtra(NotificationManager.EXTRA_BLOCKED_STATE, false)) say(text)
+        }
+    }
 
     /** 앱을 한 번 열어 달라고 알렸다. [CHECK_MS]마다 다시 연결하므로, 열 때까지 한 번만 알린다. */
     private var asked = false
@@ -86,7 +91,9 @@ class AlertService : Service() {
         super.onCreate()
         followLanguage()
         startForeground(STATUS_ID, status())
-        hidden = isHidden()
+        val unblocked = IntentFilter(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+        unblocked.addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
+        registerReceiver(allowedAgain, unblocked, RECEIVER_NOT_EXPORTED)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         val lock = Lock(platform.keys, platform.state, platform.hash, platform::deleteDatabase) { KtorLink.dial(it, Listener(closed), WATCH_PING) }
         scope.launch { listen(lock) }
@@ -104,10 +111,7 @@ class AlertService : Service() {
         val before = Language.current
         followLanguage()
         // 바뀌지 않았는데 다시 띄우면 밀어서 지운 연결 표시가 되살아난다.
-        val wasHidden = hidden
-        hidden = isHidden()
         if (Language.current != before) say(text)
-        if (wasHidden && !hidden) startForeground(STATUS_ID, status())
         // 폰이 잠들면 앱 안의 시계도 멈춰 끊긴 것을 모를 수 있으므로 알람으로 깨어나 확인한다.
         getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
             AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + CHECK_MS, alarm(this),
@@ -150,7 +154,7 @@ class AlertService : Service() {
                 val reopen = { tr("앱을 한 번 열면 새 메시지를 알려 드려요") }
                 say(if (known) ({ tr("새 메시지를 기다리고 있어요") }) else reopen)
                 // 연결 표시를 숨겼으면 알림이 멈춘 것을 달리 알 수 없다.
-                val hidden = isHidden()
+                val hidden = notifications.getNotificationChannel(STATUS).importance == NotificationManager.IMPORTANCE_NONE
                 if (!known && hidden && !asked) notifications.notify(MESSAGE_ID, build(MESSAGE, reopen()).setAutoCancel(true).build())
                 asked = !known && (asked || hidden)
                 awake.release()
@@ -214,6 +218,7 @@ class AlertService : Service() {
     override fun onDestroy() {
         getSystemService(AlarmManager::class.java).cancel(alarm(this))
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
+        unregisterReceiver(allowedAgain)
         scope.cancel()
         link.also { link = null }?.close()
         awake.release()

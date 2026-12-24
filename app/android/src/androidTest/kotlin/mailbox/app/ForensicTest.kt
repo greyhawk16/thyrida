@@ -51,8 +51,9 @@ class ForensicTest {
 
     private suspend fun talk(invite: String, friend: String) {
         val messenger = app.messenger
-        until { messenger.stage.value is Stage.Join }
+        until { messenger.stage.value == Stage.ChooseLanguage }
         instrumentation.runOnMainSync { messenger.setLanguage(Language.KOREAN) }
+        until { messenger.stage.value is Stage.Join }
         messenger.readInvite(invite)
         until { messenger.stage.value is Stage.NewPassword }
         val password = String(CharArray(20) { 'a' + SecureRandom().nextInt(26) })
