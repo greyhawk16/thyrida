@@ -1,4 +1,4 @@
-rootProject.name = "mailbox-messenger"
+rootProject.name = "thyrida"
 
 pluginManagement {
     repositories {

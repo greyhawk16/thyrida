@@ -46,8 +46,8 @@ aws --version && session-manager-plugin --version && terraform version
 ## 2. 서버 만들기
 
 ```
-git clone https://github.com/greyhawk16/mailbox-messenger
-cd mailbox-messenger/infra
+git clone https://github.com/greyhawk16/thyrida
+cd thyrida/infra
 aws login --profile mailbox --region ap-northeast-2
 eval "$(aws configure export-credentials --profile mailbox --format env)"
 aws sts get-caller-identity --query Arn

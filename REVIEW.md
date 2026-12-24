@@ -43,4 +43,4 @@ PR마다 저절로 도는 검사는 없다. `.github/workflows/server-image.yml`
 
 ## 근거 / Source
 
-PR 0건 / 0 PRs · `greyhawk16/mailbox-messenger` 열린 PR 전체와 최근 30일 안에 업데이트된 닫힌 PR / all open PRs and closed PRs updated in the last 30 days
+PR 0건 / 0 PRs · `greyhawk16/thyrida` 열린 PR 전체와 최근 30일 안에 업데이트된 닫힌 PR / all open PRs and closed PRs updated in the last 30 days

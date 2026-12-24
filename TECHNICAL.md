@@ -1,4 +1,4 @@
-# mailbox-messenger 기술 문서
+# 티리다(Thyrida) 기술 문서
 
 처음 듣는 사람을 위한 설명은 [README](README.md)에 있다.
 
