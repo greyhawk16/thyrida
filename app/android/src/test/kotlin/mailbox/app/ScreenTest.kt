@@ -106,11 +106,14 @@ class ScreenTest {
     private lateinit var back: OnBackPressedDispatcher
     private lateinit var messenger: Messenger
 
+    /** 처음 설치한 폰은 null. */
+    private var chosenLanguage: String? = "ko"
+
     private inner class FakePlatform : Platform {
         override val keys = SoftKeys(dir.resolve("me.keys"))
         override val state = AtomicStateFile(dir.resolve("me.lock").toFile())
         override val hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) }
-        override var language: String? = null
+        override var language: String? = chosenLanguage
         override var alert = false
         override fun updateAlert() {
             alertUpdates += alert
@@ -445,12 +448,21 @@ class ScreenTest {
     }
 
     @Test
-    fun englishBeforeJoining() {
-        start()
-        see("서버 초대 QR")
-        picture("23-join")
+    fun firstRunAsksLanguage() {
+        chosenLanguage = null
+        messenger = Messenger(FakePlatform(), scope)
+        var debugging by mutableStateOf(true)
+        compose.setContent {
+            CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger, debugging) }
+        }
+        see("언어 · Language")
+        picture("32-language")
         tap("English")
+        // 뒤에 나오는 경고도 고른 언어로 나온다.
+        see("Turn off USB debugging")
+        debugging = false
         see("Scan your server invite")
+        picture("23-join")
         scanned = ServerInvite("test", core.invite()).encode()
         tap("시험용 카메라")
         see("Suggested password")
@@ -694,8 +706,12 @@ class ScreenTest {
         messenger = again
         compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
         repeat(9) { i ->
+            val before = again.stage.value
             again.tryPassword("틀린 비밀번호 $i")
-            compose.waitUntil(5_000) { (again.stage.value as? Stage.Locked)?.let { !it.busy && it.error?.contains("${9 - i}번 더") == true } == true }
+            // 5번째부터 틀린 횟수와 남은 횟수를 보여 준다.
+            val expected = if (i < 4) "비밀번호가 달라요." else "비밀번호를 ${i + 1}번 틀렸어요. ${9 - i}번 더 틀리면 모든 대화와 계정이 영구히 지워져요."
+            compose.waitUntil(5_000) { (again.stage.value as? Stage.Locked)?.let { it !== before && !it.busy } == true }
+            assertEquals(expected, (again.stage.value as Stage.Locked).error)
             now += 3_600_000
             ShadowSystemClock.advanceBy(Duration.ofHours(1))
         }

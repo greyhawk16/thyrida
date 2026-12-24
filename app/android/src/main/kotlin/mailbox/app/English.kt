@@ -44,8 +44,10 @@ internal val ENGLISH_TEXTS = mapOf(
         "This is not a server invite. Make sure you got this QR code from the person who runs the server.",
     "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요." to
         "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one.",
-    "비밀번호가 달라요. {0}번 더 틀리면 모든 대화와 계정이 영구히 지워져요." to
-        "Wrong password. Attempts left before all messages and your account are permanently erased: {0}.",
+    "비밀번호가 달라요." to
+        "Wrong password.",
+    "비밀번호를 {0}번 틀렸어요. {1}번 더 틀리면 모든 대화와 계정이 영구히 지워져요." to
+        "Wrong passwords so far: {0}. Attempts left before all messages and your account are permanently erased: {1}.",
     "서버에 이 계정이 없어요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요." to
         "This account is not on the server. It may have been erased remotely, or the server may have a problem. Check with the person who runs the server first.",
     "서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요." to

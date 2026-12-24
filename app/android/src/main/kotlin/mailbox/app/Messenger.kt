@@ -16,6 +16,7 @@ import mailbox.core.Lock
 import mailbox.core.UnlockResult
 import mailbox.core.meet
 import mailbox.protocol.Id
+import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.ServerPhrase
@@ -23,6 +24,9 @@ import mailbox.protocol.ServerPhrase
 /** 앱이 지금 있는 큰 단계. 잠금을 풀기 전에는 대화에 관한 것이 아무것도 없다. */
 sealed interface Stage {
     data object Loading : Stage
+
+    /** 처음 설치해서 아직 언어를 고르지 않았다. */
+    data object ChooseLanguage : Stage
     data class Join(val error: String? = null, val busy: Boolean = false) : Stage
 
     /** [invite]가 없으면 가입하다 끊긴 것을 잇는다. */
@@ -52,6 +56,7 @@ class Messenger(
     fun setLanguage(language: Language) {
         platform.language = language.tag
         Language.current = language
+        current.compareAndSet(Stage.ChooseLanguage, Stage.Join())
         // 알림은 다른 프로세스에서 띄우므로 바뀐 것을 알려야 한다.
         platform.updateAlert()
     }
@@ -69,7 +74,7 @@ class Messenger(
         scope.launch {
             current.value = try {
                 when (withContext(io) { lock.state() }) {
-                    Lock.State.NEW -> Stage.Join()
+                    Lock.State.NEW -> if (platform.language == null) Stage.ChooseLanguage else Stage.Join()
                     Lock.State.JOINING -> Stage.NewPassword(null)
                     Lock.State.READY -> Stage.Locked()
                 }
@@ -139,7 +144,7 @@ class Messenger(
         current.value = when (result) {
             is UnlockResult.Unlocked -> Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs) })
             is UnlockResult.Wrong -> Stage.Locked(
-                error = tr("비밀번호가 달라요. {0}번 더 틀리면 모든 대화와 계정이 영구히 지워져요.", result.remaining),
+                error = wrong(result.remaining),
                 waitUntil = after(result.waitSeconds),
             )
             is UnlockResult.Wait -> Stage.Locked(waitUntil = after(result.seconds))
@@ -151,6 +156,13 @@ class Messenger(
                 tr("서버에 이 계정이 없어요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."),
             )
         }
+    }
+
+    /** 몇 번 틀린 것은 흔하므로 [COUNT_FROM]번째부터 지워질 때까지 남은 횟수를 알린다. */
+    private fun wrong(remaining: Int): String {
+        val failures = Limits.MAX_FAILURES - remaining
+        if (failures < COUNT_FROM) return tr("비밀번호가 달라요.")
+        return tr("비밀번호를 {0}번 틀렸어요. {1}번 더 틀리면 모든 대화와 계정이 영구히 지워져요.", failures, remaining)
     }
 
     private fun after(seconds: Int) = if (seconds == 0) 0 else SystemClock.elapsedRealtime() + seconds * 1000L
@@ -180,6 +192,7 @@ class Messenger(
     }
 
     private companion object {
+        const val COUNT_FROM = 5
         val NO_SERVER get() = tr("서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.")
     }
 }

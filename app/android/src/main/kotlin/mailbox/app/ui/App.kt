@@ -33,10 +33,12 @@ fun App(
 ) = AppTheme {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { KeyboardArea {
         val stage by messenger.stage.collectAsState()
+        // 뒤에 나오는 경고도 고른 언어로 보여 주도록 가장 먼저 묻는다.
+        if (stage == Stage.ChooseLanguage) return@KeyboardArea LanguagePage(messenger::setLanguage)
         if (debugging) return@KeyboardArea DebuggingPage(onDebugSettings)
         if (rooted) return@KeyboardArea RootedPage(onAcceptRoot, onQuit)
         when (val s = stage) {
-            Stage.Loading -> Unit
+            Stage.Loading, Stage.ChooseLanguage -> Unit
             is Stage.Join -> JoinPage(s, messenger::setLanguage, messenger::readInvite, messenger::readPhrase)
             is Stage.NewPassword -> NewPasswordPage(s, messenger::setPassword)
             is Stage.Locked -> LockedPage(s, messenger::tryPassword)

@@ -40,6 +40,12 @@ import mailbox.app.tr
 import mailbox.core.Passwords
 import mailbox.protocol.ServerPhrase
 
+/** 아직 어느 언어를 쓸지 모르므로 두 언어로 묻는다. */
+@Composable
+fun LanguagePage(onChoose: (Language) -> Unit) = FocusPage("언어 · Language") {
+    for (language in Language.entries) WideButton(language.label) { onChoose(language) }
+}
+
 @Composable
 fun JoinPage(stage: Stage.Join, onLanguage: (Language) -> Unit, onInvite: (String) -> Unit, onPhrase: (ServerPhrase) -> Unit) = FocusPage(tr("서버 초대 QR을 비춰 주세요")) {
     LanguageChoice(onLanguage)
