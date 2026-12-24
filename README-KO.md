@@ -147,22 +147,25 @@
 
 ## 사용한 기술
 
-| 분야 | 기술 | 쓰는 곳 |
-| --- | --- | --- |
-| Language | Kotlin | 안드로이드 앱, 서버, 둘이 함께 쓰는 통신 형식, 시험 |
-| | Bash Script | 서버 관리 명령 `msgctl`, 서버 설치, 폰 시험을 돌리는 스크립트 |
-| | Python | 서버 디스크 전체에 지워졌어야 할 값이 남았는지 찾는 시험 스크립트 |
-| App | Android | 앱(안드로이드 12 이상)과 폰의 열쇠 저장소(Keystore) |
-| | Jetpack Compose | 앱의 모든 화면 |
-| Server | Ktor | 암호로 잠긴 메시지를 맡는 서버와, 앱이 서버에 접속하는 부분 |
-| Encryption | libsignal | 두 폰 사이의 종단간 암호화 |
-| Database | SQLite | 서버의 우편함과 폰에 두는 앱 데이터(SQLCipher로 암호화) |
-| Build | Gradle | 앱과 서버를 빌드하고 시험을 돌리기 |
-| Container Platform | Docker | 서버를 이미지로 묶고 실행하기 |
-| Cloud Platform | AWS | 서버가 돌아가는 컴퓨터, 디스크, 고정 주소 |
-| IaC | Terraform | AWS에 필요한 것을 모두 만들고 없애기 |
-| AI | Claude | 설계 계획, 설계 검토, 문서 쓰기 |
-| | Claude Code | 코드 작성과 시험 |
+<table>
+<thead><tr><th>분야</th><th>기술</th><th>쓰는 곳</th></tr></thead>
+<tbody>
+<tr><td rowspan="3">Language</td><td>Kotlin</td><td>안드로이드 앱, 서버, 둘이 함께 쓰는 통신 형식, 시험</td></tr>
+<tr><td>Bash Script</td><td>서버 관리 명령 <code>msgctl</code>, 서버 설치, 폰 시험을 돌리는 스크립트</td></tr>
+<tr><td>Python</td><td>서버 디스크 전체에 지워졌어야 할 값이 남았는지 찾는 시험 스크립트</td></tr>
+<tr><td rowspan="2">App</td><td>Android</td><td>앱(안드로이드 12 이상)과 폰의 열쇠 저장소(Keystore)</td></tr>
+<tr><td>Jetpack Compose</td><td>앱의 모든 화면</td></tr>
+<tr><td>Server</td><td>Ktor</td><td>암호로 잠긴 메시지를 맡는 서버와, 앱이 서버에 접속하는 부분</td></tr>
+<tr><td>Encryption</td><td>libsignal</td><td>두 폰 사이의 종단간 암호화</td></tr>
+<tr><td>Database</td><td>SQLite</td><td>서버의 우편함과 폰에 두는 앱 데이터(SQLCipher로 암호화)</td></tr>
+<tr><td>Build</td><td>Gradle</td><td>앱과 서버를 빌드하고 시험을 돌리기</td></tr>
+<tr><td>Container Platform</td><td>Docker</td><td>서버를 이미지로 묶고 실행하기</td></tr>
+<tr><td>Cloud Platform</td><td>AWS</td><td>서버가 돌아가는 컴퓨터, 디스크, 고정 주소</td></tr>
+<tr><td>IaC</td><td>Terraform</td><td>AWS에 필요한 것을 모두 만들고 없애기</td></tr>
+<tr><td rowspan="2">AI</td><td>Claude</td><td>설계 계획, 설계 검토, 문서 쓰기</td></tr>
+<tr><td>Claude Code</td><td>코드 작성과 시험</td></tr>
+</tbody>
+</table>
 
 ## 라이선스
 

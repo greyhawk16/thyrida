@@ -147,22 +147,25 @@ Thyrida is still being tested. In tests on Android 17 virtual phones, a key or a
 
 ## Tech stack
 
-| Area | Technology | Where it is used |
-| --- | --- | --- |
-| Language | Kotlin | The Android app, the server, the wire formats they share, and the tests |
-| | Bash Script | The server admin command `msgctl`, the server setup, and scripts that run the phone tests |
-| | Python | A test script that searches the server's whole disk for data that should have been erased |
-| App | Android | The app itself (Android 12 or later), including the phone's Keystore |
-| | Jetpack Compose | Every screen of the app |
-| Server | Ktor | The server that holds encrypted messages, and the app's connection to it |
-| Encryption | libsignal | End-to-end encryption between two phones |
-| Database | SQLite | The server's mailboxes, and the app's data on the phone (encrypted with SQLCipher) |
-| Build | Gradle | Building the app and the server, and running the tests |
-| Container Platform | Docker | Packaging the server and running it |
-| Cloud Platform | AWS | The machine, disk and fixed address the server runs on |
-| IaC | Terraform | Creating and removing everything on AWS |
-| AI | Claude | Planning the design, reviewing it, and writing the documents |
-| | Claude Code | Writing the code and running the tests |
+<table>
+<thead><tr><th>Area</th><th>Technology</th><th>Where it is used</th></tr></thead>
+<tbody>
+<tr><td rowspan="3">Language</td><td>Kotlin</td><td>The Android app, the server, the wire formats they share, and the tests</td></tr>
+<tr><td>Bash Script</td><td>The server admin command <code>msgctl</code>, the server setup, and scripts that run the phone tests</td></tr>
+<tr><td>Python</td><td>A test script that searches the server's whole disk for data that should have been erased</td></tr>
+<tr><td rowspan="2">App</td><td>Android</td><td>The app itself (Android 12 or later), including the phone's Keystore</td></tr>
+<tr><td>Jetpack Compose</td><td>Every screen of the app</td></tr>
+<tr><td>Server</td><td>Ktor</td><td>The server that holds encrypted messages, and the app's connection to it</td></tr>
+<tr><td>Encryption</td><td>libsignal</td><td>End-to-end encryption between two phones</td></tr>
+<tr><td>Database</td><td>SQLite</td><td>The server's mailboxes, and the app's data on the phone (encrypted with SQLCipher)</td></tr>
+<tr><td>Build</td><td>Gradle</td><td>Building the app and the server, and running the tests</td></tr>
+<tr><td>Container Platform</td><td>Docker</td><td>Packaging the server and running it</td></tr>
+<tr><td>Cloud Platform</td><td>AWS</td><td>The machine, disk and fixed address the server runs on</td></tr>
+<tr><td>IaC</td><td>Terraform</td><td>Creating and removing everything on AWS</td></tr>
+<tr><td rowspan="2">AI</td><td>Claude</td><td>Planning the design, reviewing it, and writing the documents</td></tr>
+<tr><td>Claude Code</td><td>Writing the code and running the tests</td></tr>
+</tbody>
+</table>
 
 ## License
 
