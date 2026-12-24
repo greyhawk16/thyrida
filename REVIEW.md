@@ -5,7 +5,7 @@ Review rules for this repository. PR Review Lite's Codex review reads this file 
 
 ## 규칙 / Rules
 
-초안이다. 규칙마다 뒤에 있는 커밋이나 파일이 근거다. 이 저장소는 아직 PR 없이 `app`에 바로 커밋하므로, 있었던 일은 아래 표가 아니라 규칙에 적는다.
+초안이다. 규칙마다 뒤에 있는 커밋이나 파일이 근거다. 이 저장소는 아직 PR 없이 `main`에 바로 커밋하므로, 있었던 일은 아래 표가 아니라 규칙에 적는다.
 
 - **R-01** · `server/`, `app/core/`, `app/android/src/main/` · 비밀번호, 열쇠, 초대, 대화, 가입자와 우편함 번호, IP를 로그와 예외 메시지에 넣지 않는다. 라이브러리가 스스로 남기는 로그도 본다. 사용자가 부른 `server invite`, `server members`의 출력만 예외다. Netty가 접속 실패한 IP를 남긴 적이 있다(`d19671e`). · 확인: `LogTest`, 바뀐 줄에서 `Log.`, `println`, `printStackTrace` 검색
 - **R-02** · `app/android/src/main/kotlin/mailbox/app/ui/` · 글 칸은 모두 `PrivateTyping`으로 감싼다. 비밀번호 칸은 `secret = true`로 하고 단어 후보를 보여 주지 않는다. 감싸지 않은 비밀번호가 자동 완성을 거쳐 `system_server`에 남은 적이 있다(`99e1971`, `a6eca7e`). · 확인: `grep -rn 'TextField(' app/android/src/main`의 결과마다 바로 위에 `PrivateTyping`이 있는지, `ScreenTest.passwordUsesOwnKeyboard`
