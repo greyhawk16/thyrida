@@ -24,6 +24,8 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+#include "registers.h"
+
 #define BATCH 512
 #define ZEROS (64 << 10)
 // 스택을 지우는 동안 그 스택에서 도는 함수가 쓰는 크기보다 커야 한다.
@@ -104,6 +106,7 @@ static void *run_and_zero(void *given) {
     const struct start start = *(struct start *)given;
     free(given);
     void *result = start.run(start.arg);
+    zero_vectors();
     const uintptr_t from = zero_stack();
     // 위에서 지우지 못한 얕은 자리. 지우는 함수의 스택도 여기에 있으므로 시스템 호출 하나로 끝낸다.
     const uintptr_t to = (uintptr_t)__builtin_alloca(STACK_KEEP) - STACK_KEEP;

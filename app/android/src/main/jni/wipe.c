@@ -3,7 +3,7 @@
 // 리눅스는 끝난 프로세스의 메모리를 다른 곳에 내줄 때에야 지운다. 그냥 끝내면 대화와 열쇠가
 // 빈 메모리에 남고, 바로 메모리를 뜨면 나온다. JVM 안에서는 이미 복사된 문자열을 지울 수 없다.
 //
-// 1. 다른 스레드를 신호 처리기 안에 세운다. 덮어쓴 메모리를 건드려 죽는 스레드도 같은 곳에 세운다.
+// 1. 다른 스레드를 신호 처리기 안에 세우고 레지스터를 비운다. 덮어쓴 메모리를 건드려 죽는 스레드도 같은 곳에 세운다.
 // 2. 구역마다 실제로 쓰인 페이지만 덮어쓴다. 예약만 한 구역까지 쓰면 메모리가 모자란다.
 // 3. 빈 메모리를 받아 지운다. GC와 malloc이 잠그기 전에 돌려준 페이지에도 대화와 열쇠가 있는데,
 //    그 페이지는 이미 이 앱의 것이 아니라서 2로는 지울 수 없다. 커널은 페이지를 내줄 때 0으로 채운다.
@@ -28,6 +28,8 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "registers.h"
 
 #define PARK_SIGNAL (SIGRTMAX - 3)
 #define LIMIT_SECONDS 5
@@ -102,7 +104,23 @@ static struct {
 static void park(int signal) {
     (void)signal;
     __atomic_add_fetch(&parked, 1, __ATOMIC_SEQ_CST);
+    // 스택을 쓰지 않고 쉰다. 돌아가면 신호 때문에 스택에 적힌 옛 레지스터가 되살아나므로 돌아가지 않는다.
+    // 일반 레지스터도 쉬는 동안 커널의 스택에 적힌다. x18은 Android가 따로 쓰므로 둔다.
+#if defined(__aarch64__)
+    zero_vectors();
+    __asm__ volatile(
+        ".irp n, 1,2,3,4,5,6,7,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28\n"
+        "mov x\\n, #0\n"
+        ".endr\n"
+        "mov x8, %0\n"
+        "1: mov x0, #0\n"
+        "svc #0\n"
+        "b 1b\n"
+        : : "i"(SYS_ppoll));
+    __builtin_unreachable();
+#else
     for (;;) call(SYS_ppoll, 0, 0, 0, 0);
+#endif
 }
 
 static void on_signal(int signal, void (*handler)(int)) {
@@ -272,6 +290,7 @@ static void take_table_share(void) {
 // CPU마다 하나씩 붙어서 함께 받는다. CPU가 따로 쥐고 있는 페이지는 그 CPU에서만 나오고,
 // 혼자 받으면 커널이 캐시를 비워 채우는 속도를 넘지 못해 남겨 둔 페이지까지 가지 못한다.
 static void *help(void *number) {
+    zero_vectors(); // 새 스레드는 만든 스레드의 레지스터를 물려받는다.
     const uint64_t mask = 1ULL << (long)number;
     call(SYS_sched_setaffinity, 0, sizeof(mask), (long)&mask, 0);
     state.helpers[(long)number] = (struct helper){(pid_t)syscall(SYS_gettid), (uintptr_t)&mask};
@@ -392,6 +411,7 @@ static void wipe_maps(int pagemap, size_t page, int closed, const char *here) {
 }
 
 static void *wipe(void *unused) {
+    zero_vectors();
     char here = 0;
     const size_t page = (size_t)sysconf(_SC_PAGESIZE);
     const pid_t pid = getpid();
