@@ -106,7 +106,8 @@ class AlertService : Service() {
         // 바뀌지 않았는데 다시 띄우면 밀어서 지운 연결 표시가 되살아난다.
         val wasHidden = hidden
         hidden = isHidden()
-        if (Language.current != before || wasHidden && !hidden) say(text)
+        if (Language.current != before) say(text)
+        if (wasHidden && !hidden) startForeground(STATUS_ID, status())
         // 폰이 잠들면 앱 안의 시계도 멈춰 끊긴 것을 모를 수 있으므로 알람으로 깨어나 확인한다.
         getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
             AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + CHECK_MS, alarm(this),
