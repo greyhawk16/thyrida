@@ -1,156 +1,159 @@
-# Thyrida 기술 문서
+# Thyrida technical document
 
-처음 듣는 사람을 위한 설명은 [README](README.md)에 있다.
+English | [한국어](TECHNICAL-KO.md)
 
-원하는 사람끼리만 대화하기 위한 Android 1:1 프라이버시 메신저. 초대받은 사람만 서버에 가입하고, QR이나 문구를 주고받은 상대와만 연결된다.
-폰을 잃어버려도 지난 대화가 드러나지 않도록, 대화는 암호화해 서버의 보관함에 둔다. 메시지는 주인이 표시되지 않는 우편함으로 전달한다.
+If you are new to Thyrida, start with the [README](README.md).
 
-> **아직 진짜 대화에 쓰면 안 된다.** 시험 중이고, 밖의 전문가에게 보안 검토를 받은 적이 없다.
+An Android 1:1 privacy messenger for talking only with the people you choose. Only invited people can join a server, and you connect only with people you exchanged a QR code or phrase with.
+To keep past chats from being exposed when a phone is lost, they are encrypted and stored in a vault on the server. Messages are delivered through mailboxes that do not show their owner.
 
-## 구조
+> **Do not use it for real conversations yet.** It is still being tested, and no outside expert has reviewed its security.
 
-| 폴더 | 내용 |
+## Layout
+
+| Folder | Contents |
 | --- | --- |
-| `protocol/` | 앱과 서버가 함께 쓰는 통신 형식과 상한 |
-| `server/` | Ktor 서버. 우편함(SQLite)과 보관함(미리 만들어 둔 파일 하나) |
-| `app/core/` | 앱의 본체. 순수 Kotlin이라 Android 앱이 그대로 가져다 쓴다 |
-| `app/android/` | Android 앱: 화면, Keystore, SQLCipher, Argon2id와 실제 폰 시험 |
-| `infra/` | 서버를 AWS에 올리는 Terraform, 서버 관리 명령 `msgctl` |
-| `app/harness/` | PC에서 엔진을 돌리는 도구와 강제 종료 시험. 앱에는 들어가지 않는다 |
+| `protocol/` | Wire formats and limits shared by the app and the server |
+| `server/` | Ktor server. Mailboxes (SQLite) and vaults (one preallocated file) |
+| `app/core/` | The core of the app. Pure Kotlin, used as is by the Android app |
+| `app/android/` | The Android app: screens, Keystore, SQLCipher, Argon2id, and tests on real phones |
+| `infra/` | Terraform that puts the server on AWS, and the server admin command `msgctl` |
+| `app/harness/` | Tools that run the engine on a PC, and kill tests. Not included in the app |
 
-서버를 만드는 방법은 [`infra/README.md`](infra/README.md)에 있다. `app/android`는 Android SDK가 있을 때만(`ANDROID_HOME`이나 `local.properties`) 빌드에 들어간다.
+To set up a server, see [`infra/README.md`](infra/README.md) (in Korean). `app/android` is part of the build only when the Android SDK is present (`ANDROID_HOME` or `local.properties`).
 
-## 시험
+Code comments and commit messages are in Korean.
 
-JDK 21 이상이 필요하다.
+## Tests
+
+You need JDK 21 or later.
 
 ```
 ./gradlew test
 ```
 
-통과 기준은 "모든 단계 사이에서 강제 종료해도 일반 메시지의 유실과 중복, 메시지 키 재사용이 없다"이다. 두 가지 방법으로 확인한다.
+The bar is: “killing the process between any two steps never loses or duplicates a regular message and never reuses a message key.” Two tests check this.
 
-- **`KillFuzzTest`**: 폰 세 대와 서버를 한 프로세스에서 돌리며 `Step`의 모든 지점, 서버의 보관함 쓰기 도중, 요청과 응답 사이에서 무작위로 끊는다. 실패하면 시드가 나온다. libsignal의 키는 매번 무작위라 완전히 똑같이 재현되지는 않는다.
+- **`KillFuzzTest`**: runs three phones and a server in one process and cuts them off at random: at every point in `Step`, in the middle of a vault write on the server, and between request and response. On failure it prints the seed. libsignal's keys are random every time, so a run cannot be reproduced exactly.
   `./gradlew :app:harness:test --tests '*KillFuzz*' -Dfuzz.runs=3000 -Dfuzz.seed=1`
-- **`SigKillTest`**: 앱 두 개와 서버를 실제 프로세스로 띄워 소켓으로 대화시키며 `kill -9`로 죽인다.
+- **`SigKillTest`**: starts two apps and a server as real processes, has them talk over sockets, and kills them with `kill -9`.
   `./gradlew :app:harness:test --tests '*SigKill*' -Dsigkill.seconds=300`
 
-- **`volume-check.sh`**: 새 ext4 볼륨에서 서버를 쓰고 파기한 뒤, 볼륨 전체에서 서버 조각, 가입자 번호, 덮어쓴 보관함 내용을 찾는다. 이어서 엔진 세 개를 대화시키고, 지운 대화의 보관함 칸, 전달한 봉투와 우편함 번호, 대화 원문, 신원 키, 접속 IP도 찾는다. Linux root가 필요하다.
+The other tests:
+
+- **`volume-check.sh`**: uses the server on a new ext4 volume, destroys an account, then searches the whole volume for the server share, the member number and the overwritten vault contents. It then has three engines talk to each other and searches for the vault slots of deleted chats, delivered envelopes and mailbox numbers, message plaintext, identity keys and client IPs. Needs Linux root.
   `sudo app/harness/volume-check.sh`
-- **`PhoneTest`**: USB로 연결한 폰에서 Argon2id 기준값, 폰 DB 암호화, 잠금 해제 시간, 10번 실패 파기를 시험한다. 시험용 서버는 기다리는 시간을 200배 빠르게 돌린다.
+- **`PhoneTest`**: on a phone connected over USB, tests Argon2id reference values, encryption of the phone's database, unlock time, and destruction after 10 failures. The test server runs its waiting times 200 times faster.
   `./gradlew :app:android:phoneTestKit && app/android/build/phone-test/phone-test.sh`
-
-- **`ScreenTest`**: 실제 화면을 엔진, 서버와 함께 PC에서 돌린다. 보안 칩, 카메라, SQLCipher만 다른 것으로 바꿨다. 화면 그림은 `app/android/build/screens`에 남는다.
+- **`ScreenTest`**: runs the real screens on a PC with the engine and the server. Only the security chip, the camera and SQLCipher are replaced. Screenshots go to `app/android/build/screens`.
   `./gradlew :app:android:testTrialUnitTest`
-- **`DataUseTest`**: 상대 10명, 메시지 200개, 잠금 해제 20번인 하루의 데이터를 센다. 지금은 약 4.5 MB다.
+- **`DataUseTest`**: counts the data used in a day with 10 contacts, 200 messages and 20 unlocks. Currently about 4.5 MB.
+- **`TrioTest`**: installs the same app on three emulators, connects them with phrases and has them talk to each other. Run it with `trio-test.sh`.
+- **`forensic-test.sh`**: holds a conversation with the real app on an emulator, turns the screen off, then searches all memory and storage for messages, passwords and keys. Needs a google_apis image, where `adb root` works.
 
-- **`TrioTest`**: 에뮬레이터 세 대에 같은 앱을 설치하고 문구로 연결해 서로 대화시킨다. `trio-test.sh`로 돌린다.
+To try the app with a single phone, build `phoneTestKit` and run `app/android/build/phone-test/try-app.sh`. It starts a test server and an automatic contact on your computer and shows a QR code.
 
-- **`forensic-test.sh`**: 에뮬레이터에서 진짜 앱으로 대화하고 화면을 끈 뒤, 메모리와 저장장치 전체에서 대화, 비밀번호, 열쇠를 찾는다. `adb root`가 되는 google_apis 이미지가 필요하다.
+`KillFuzzTest` and `SigKillTest` only test the process being killed. The fsync order is designed for cases where the OS stops too, such as a power cut, but this has not been tested.
 
-폰 한 대로 써 보려면 `phoneTestKit`을 만든 뒤 `app/android/build/phone-test/try-app.sh`를 실행한다. 이 컴퓨터에 시험용 서버와 자동으로 답하는 상대를 띄우고 QR을 보여 준다.
+## Orders that must hold
 
-`SigKillTest`까지는 프로세스 종료만 시험한다. 정전처럼 OS까지 멈추는 경우는 fsync 순서로 대비했지만 시험하지 않았다.
+Changing these orders loses messages or uses a message key twice. Check them whenever you change `Engine.kt`.
 
-## 지켜야 하는 순서
+- **Regular receive:** open the envelope → decrypt → vault → save the session and the received number together → confirm “Delivered” → delete from the mailbox
+- **Regular send:** catch up on receiving → vault and outbox → encrypt → save the session → send → “Sent”
+- **Burn-after-read receive:** decrypt when the chat is opened → screen → save → confirm “Delivered” → delete. If the app is killed partway, a message may be shown once more
+- **Burn-after-read send:** catch up on receiving → encrypt → save the session → send. If the app is killed before sending, the message is gone
+- **When the contact turned burn-after-read off:** nothing is sent until the user confirms or turns it back on. This also holds when the app only learns of it while catching up just before sending
+- **Automatic resend:** if there are unopened burn-after-read messages, resending waits until that chat is opened. libsignal keeps keys for only the 5 most recent receiving chains
 
-순서를 바꾸면 메시지를 잃거나 메시지 키를 두 번 쓴다. `Engine.kt`를 고칠 때 확인한다.
+Before writing to the vault, the app records the new marker and slot number in the phone's database. So if the response is lost, it can tell on the next connection whether the write happened, and if the server returns old contents it throws `VaultRolledBack`.
 
-- **일반 받기:** 봉투 열기 → 복호화 → 보관함 → 세션과 받은 번호를 한 번에 저장 → "받음" 확인 → 우편함에서 삭제
-- **일반 보내기:** 밀린 받기 → 보관함과 전송 대기 목록 → 암호화 → 세션 저장 → 전송 → "보냄"
-- **burn-after-read 받기:** 대화를 열 때 복호화 → 화면 → 저장 → "받음" 확인 → 삭제. 도중에 종료되면 한 번 더 보일 수 있다
-- **burn-after-read 보내기:** 밀린 받기 → 암호화 → 세션 저장 → 전송. 전송 전에 종료되면 사라진다
-- **상대가 burn-after-read를 껐을 때:** 사용자가 확인하거나 다시 켤 때까지 보내지 않는다. 보내기 직전의 밀린 받기에서 꺼진 것을 알아도 마찬가지다
-- **자동 재전송:** 열지 않은 burn-after-read 메시지가 있으면 그 대화를 열 때까지 미룬다. libsignal이 최근 수신 체인 5개의 키만 두기 때문이다
+**Deleting a contact:** the chat in the vault → what is left in my mailbox → the name and keys in the phone's database. If this is interrupted, the contact is still there and can be deleted again. The contact is not told. For a used invite, only a hash without a name is kept for 24 hours, so that the app recognizes the same QR code if it is scanned again.
 
-보관함에 쓰기 전에는 새 표식과 칸 번호를 폰 DB에 적는다. 그래서 응답이 끊겨도 다음 접속 때 쓰였는지 알 수 있고, 서버가 예전 내용을 주면 `VaultRolledBack`이 난다.
+## Locking and destruction
 
-**상대를 지울 때:** 보관함의 대화 → 내 우편함에 남은 것 → 폰 DB의 이름과 열쇠. 도중에 꺼지면 연락처가 남으므로 다시 지울 수 있다. 상대에게는 알리지 않는다. 다 쓴 초대는 이름 없이 해시만 24시간 남겨, 같은 QR을 다시 비추면 알아본다.
+- Opening takes all three of the password, the phone's security chip and the server share. The order of the computation is in `Lock.kt`
+- **Checking:** the failure count is raised on disk first, and only then is the password compared. The other way round, cutting the power right after the comparison would get around the limit
+- **Destruction on the server:** mark for destruction → overwrite the server share → overwrite the vault → delete the member. If interrupted, it finishes at the next start
+- **Destruction on the phone:** Keystore keys → database → lock file. If interrupted, the files that remain cannot be opened
+- A response saying that the account does not exist on the server is not enough to erase the phone, because the server itself may be wrong
 
-## 잠금과 파기
+Measured on a Galaxy A37 (Android 16): 0.55 s for a full unlock (0.33 s of it Argon2id, with a server connected over USB), and all three keys are in the TEE. StrongBox was not available. The waiting times on the way to 10 wrong passwords add up to 111 minutes.
 
-- 열려면 비밀번호, 폰의 보안 칩, 서버 조각이 모두 필요하다. 계산 순서는 `Lock.kt`에 있다
-- **확인:** 틀린 횟수를 디스크에 먼저 올린 뒤 비교한다. 거꾸로 하면 비교 직후 전원을 끊어 횟수 제한을 피할 수 있다
-- **서버 파기:** 파기 표시 → 서버 조각 덮어쓰기 → 보관함 덮어쓰기 → 가입자 삭제. 도중에 꺼지면 다시 켤 때 마저 한다
-- **폰 파기:** Keystore 키 → DB → 잠금 파일. 도중에 꺼져도 남은 파일을 열 수 없다
-- 서버에 계정이 없다는 응답만으로는 폰을 지우지 않는다. 서버가 잘못됐을 수도 있기 때문이다
+The app ends its process when the screen turns off, 5 seconds after switching to another app, or after 5 minutes without a touch. It does not stay in the background for long because Android freezes an app after about 10 seconds. A frozen app gets neither the screen-off event nor its timers, so its keys would stay in memory.
 
-갤럭시 A37(Android 16)에서 잰 값: 잠금 해제 전체 0.55초(Argon2id 0.33초, USB로 이은 서버), 키 세 개는 모두 TEE에 있다. StrongBox는 쓸 수 없었다. 10번 틀리는 데 기다려야 하는 시간은 모두 111분이다.
+Ending the process alone leaves the memory contents in place until something else reuses the memory. So just before it ends, `wipe.c` overwrites the app's memory with zeros. It cannot do this after a crash or a forced stop.
 
-앱은 화면이 꺼지거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 프로세스를 끝낸다. 뒤로 간 앱을 오래 두지 않는 까닭은, Android가 10초쯤 뒤에 앱을 얼리면 화면이 꺼졌다는 알림도 타이머도 받지 못해 열쇠가 메모리에 남기 때문이다.
+Always install the `release` build (`mailbox.apk`) on a phone. With a debug build, a computer connected over USB can read the app's files and memory through `run-as`, without root. Tests use the `trial` build (`app.apk`), which differs from `release` only in that it connects to test servers without TLS and skips the debugging checks. Neither is debuggable, so they cannot open their own `pagemap` and `mem`. `guard.c` and `wipe.c` turn on `PR_SET_DUMPABLE` only for the moment of opening them.
 
-프로세스를 끝내기만 하면 메모리의 내용은 다른 곳에 다시 쓰일 때까지 남는다. 그래서 끝내기 직전에 `wipe.c`가 앱의 메모리를 0으로 덮어쓴다. 비정상 종료나 강제 종료 때는 덮어쓰지 못한다.
+The app does not open while USB or wireless debugging is on, and locks if either is turned on while it is open. If the phone looks rooted, or the security chip reports an unlocked bootloader, the app warns at every start and opens only if the user accepts. If the user declines, it quits. Root can fool these checks (`DeviceCheck.kt`), so no other protection is dropped in reliance on them.
 
-폰에는 반드시 `release` 빌드(`mailbox.apk`)를 설치한다. 디버그 빌드는 USB로 이은 컴퓨터가 루트 없이 `run-as`로 앱의 파일과 메모리를 읽을 수 있다. 시험은 `trial` 빌드(`app.apk`)로 하며, TLS가 없는 시험용 서버에 접속하고 디버깅 검사를 끈 것만 `release`와 다르다. 둘 다 디버깅할 수 없는 앱이라 자기 `pagemap`과 `mem`을 열지 못하므로, `guard.c`와 `wipe.c`는 여는 순간에만 `PR_SET_DUMPABLE`을 켠다.
+Keys that are held for a long time are masked by `Secret` with 64 KB of random data and spread over several pages. A single page that the kernel moved and left behind is not enough to recover a key. Three keys are masked: the database key, the vault key and the password proof given to the server. The identity key and the per-contact ratchet state are held directly by libsignal and SQLite, so they cannot be masked. They are overwritten at lock.
 
-USB 디버깅이나 무선 디버깅이 켜져 있으면 앱을 열 수 없고, 열어 둔 사이에 켜지면 잠근다. 루팅된 것 같거나 보안 칩이 부트로더가 풀렸다고 답하면, 켤 때마다 경고하고 사용자가 괜찮다고 해야 열린다. 거부하면 끝낸다. 루트 권한이 있으면 이 검사를 속일 수 있으므로(`DeviceCheck.kt`), 여기에 기대어 다른 보호를 빼지 않는다.
+**Stacks of finished threads:** when an idle thread ends, libc returns its stack to the kernel without clearing it. Keys used by crypto functions can remain there. So `guard.c` clears the used part of the stack when a thread created by ART ends. This does not cover threads that were not created through ART (Argon2's worker threads).
 
-오래 들고 있는 열쇠는 `Secret`이 64 KB짜리 무작위 값으로 가려 여러 페이지에 나눠 둔다. 커널이 옮기고 남긴 페이지 하나로는 열쇠를 되돌릴 수 없다. 가리는 것은 데이터베이스, 보관함, 서버에 내는 비밀번호 증명의 세 열쇠다. 신원 키와 상대별 암호 상태는 libsignal과 SQLite가 그대로 들고 있어 가리지 못하며, 잠글 때 덮어쓴다.
+**Registers saved by the kernel:** functions that copy text or decrypt load 32 bytes at a time into vector registers, and when a thread goes idle the kernel saves those values in its own memory (`task_struct`). This memory is not cleared when the thread ends. With app32, after reopening the app, viewing a chat and locking, 16 of the 24 characters of a received message remained there and disappeared within a minute. The app cannot reach that memory. So since app33, each thread zeroes its registers at lock before it goes idle, which makes the kernel overwrite the saved values with zeros (`registers.h`). Threads that end while the app is in use do the same.
 
-**끝난 스레드의 스택:** 쉬던 스레드가 끝나면 libc는 그 스택을 지우지 않고 커널에 돌려준다. 암호 함수가 쓰던 열쇠가 거기 남을 수 있다. 그래서 `guard.c`는 ART가 만드는 스레드가 끝날 때 쓰고 난 스택을 먼저 지운다. ART를 거치지 않고 만든 스레드(Argon2의 계산 스레드)에는 적용되지 않는다.
+**Last touches:** Android keeps the coordinates of the last few touches in system_server's memory. The keys of the in-app keyboard are always in the same place, so a memory dump taken right after locking reveals the last two or three keys pressed. The app cannot erase this. Further touches on the screen push it out.
 
-**커널이 저장한 레지스터:** 글을 복사하거나 암호를 푸는 함수는 벡터 레지스터에 32바이트씩 싣고, 스레드가 쉴 때 커널은 그 값을 자기 메모리(`task_struct`)에 저장한다. 이 메모리는 스레드가 끝나도 지워지지 않는다. app32에서 앱을 다시 열어 대화를 본 뒤 잠그자, 받은 글 24글자 중 16글자가 거기 남아 1분 안에 사라졌다. 앱은 그 자리에 닿을 수 없으므로, app33부터 잠글 때 스레드마다 레지스터를 0으로 만든 뒤 쉬게 해 커널이 0을 덮어 저장하게 한다(`registers.h`). 앱을 쓰는 동안 끝나는 스레드도 같다.
+**Memory the app gave up:** even while the app is open, the kernel moves its memory to other places and does not clear the old ones. We followed the physical addresses used by the app on an Android 17 emulator. In the runs where the kernel moved memory, 19 and 42 copies of passwords and messages appeared outside the app, and in the runs where it did not, there were none. The app cannot know where those places are, so just before it ends, `wipe.c` takes free memory and overwrites it. The kernel always keeps part of the free memory in reserve and hands out the most recently freed pages first, so simply taking memory leaves pages that were freed long ago untouched to the end. So `wipe.c` takes ordinary pages and page tables in turn. The kernel draws the two from different lists, which pushes the remaining pages out. Memory is also split into two zones (DMA32 and Normal), and each CPU holds some pages of its own. So one thread per CPU takes memory together with the others, and the pages held by each CPU are taken one CPU at a time after making some room. If a single thread takes memory, the kernel drops caches to refill only one zone, and the other is hardly taken at all.
 
-**마지막 터치:** Android는 최근에 누른 화면 좌표 몇 개를 system_server의 메모리에 둔다. 앱 안의 키보드는 자리가 정해져 있으므로, 잠근 직후에 메모리를 뜨면 마지막에 누른 글쇠 두세 개를 알 수 있다. 앱이 지울 수 없고, 화면을 더 만지면 밀려난다.
+On Linux 7.0 in QEMU (2 GB of memory), about 10,000 to 12,000 pages were freed in advance. With app26's method, about 4,000 of them remained. With the current method, 0 to 144 remained in four of five runs, and 1,116 in the other. If the app's pages are all in one zone, many of the pages freed in the other zone remain. **So this method lowers the chance that something remains, but does not remove it.** Preventing it completely takes root, or a kernel that clears memory as soon as it is freed (`init_on_free=1`).
 
-**앱이 버린 메모리:** 커널은 앱이 열려 있는 동안에도 앱의 메모리를 다른 자리로 옮기고 옛 자리를 지우지 않는다. 안드로이드 17 에뮬레이터에서 앱이 쓰는 물리 주소를 따라가 보니, 커널이 옮긴 회차마다 비밀번호와 대화의 사본이 앱 밖에 19곳, 42곳 생겼고, 옮기지 않은 회차에는 0곳이었다. 앱은 그 자리를 알 수 없으므로 `wipe.c`가 끝내기 직전에 빈 메모리를 받아 덮는다. 커널은 빈 메모리의 일부를 늘 남겨 두고 막 돌아온 것부터 다시 내주기 때문에, 그냥 받기만 하면 오래전에 버린 페이지가 끝까지 남는다. 그래서 보통 페이지와 페이지 표를 번갈아 받는다. 커널이 둘을 다른 목록에서 꺼내므로 남아 있던 페이지가 밀려 나온다. 메모리는 두 구역(DMA32, Normal)으로 나뉘고 CPU마다 따로 쥔 페이지도 있어서, CPU마다 스레드 하나씩 붙어 함께 받고, 따로 쥔 것은 여유를 만든 뒤 CPU 하나씩 차례로 받는다. 혼자 받으면 커널이 캐시를 비워 한 구역만 채워 주므로 다른 구역은 거의 받지 못한다.
+**Keystore:** values passed to and returned from Keystore go through the `keystore2` process, whose memory the app cannot erase. With app23, we confirmed that the password proof, which was part of the data signed when joining, remained there. So secrets are not handed over as they are. Only a hash of the proof goes into the signature. The password HMAC is given only a hash of the Argon2id result, and the original result is mixed back into the returned value (`Lock.stretch`).
 
-QEMU에 띄운 리눅스 7.0(메모리 2 GB)에서 미리 버려 둔 약 1만~1만 2천 페이지가 app26의 방법으로는 약 4천 페이지, 지금 방법으로는 5번 가운데 네 번 0~144페이지, 한 번 1,116페이지 남았다. 앱의 페이지가 한 구역에만 있으면 다른 구역에 버려진 것은 많이 남는다. **그래서 이 방법은 남을 확률을 줄일 뿐 없애지 못한다.** 완전히 막으려면 루트 권한이나 돌려받는 즉시 지우는 커널(`init_on_free=1`)이 필요하다.
+- Accounts created with app24 or earlier still open the old way, and the raw HMAC result passes through `keystore2` at every unlock. Someone who has that value and can also use the phone's signing key can open the account without the password. Switching to the new way takes joining again
+- Someone who gets both the hash left in Keystore and the salt on the phone can guess passwords without the server's attempt limit. Then only Argon2id and the length of the password stand in the way
+- The signature used to join has changed, so joining now needs app25 or later and server 0.1.7 or later. Existing accounts are not affected
 
-**열쇠 저장소:** Keystore에 넘긴 값과 돌려받은 값은 `keystore2` 프로세스를 거치고, 그 메모리는 앱이 지울 수 없다. app23에서 가입할 때 서명한 원문 속의 비밀번호 증명이 거기 남은 것을 확인했다. 그래서 비밀을 그대로 주지 않는다. 서명에는 증명의 해시만 넣고, 비밀번호용 HMAC에는 Argon2id 결과의 해시만 주고 돌아온 값에 원래 결과를 다시 섞는다(`Lock.stretch`).
+**What remained in tests (Android 17):** app18: 1 of 2 runs, one page with the database and vault keys. app19 and app20: 0 of 6 runs each. app23: 1 of the first 2 runs, one sent burn-after-read message (free memory), and 1 of 9 runs under changed conditions, the password proof (`keystore2`). What remained in free memory with app18 and app23 looks like the result of the moves described above, but physical addresses were not followed in those two runs, so this is not confirmed.
 
-- app24까지 가입한 계정은 예전 방법으로 계속 열리고, 열 때마다 HMAC 결과가 `keystore2`를 그대로 지난다. 그 값과 폰의 서명 키를 함께 쓸 수 있는 사람은 비밀번호 없이 열 수 있다. 새 방법으로 바꾸려면 다시 가입해야 한다
-- 저장소에 남은 해시와 폰의 솔트를 함께 얻으면 서버의 횟수 제한 없이 비밀번호를 맞춰 볼 수 있다. 그때 막는 것은 Argon2id와 비밀번호의 길이뿐이다
-- 가입 서명이 바뀌어, 새로 가입하려면 앱은 app25 이상, 서버는 0.1.7 이상이어야 한다. 이미 가입한 계정은 상관없다
+**Measured again (Android 17, with memory moves forced):** no test value remained in 3 runs of app23, 5 of app26, 3 of app27 and 10 of app28. Of the 3,000 to 20,000 free pages the app had given up, 0 to 659 were left as they were with app26, and 0 to 54 with app28 (not zero in 4 of 8 app28 runs). So the chance is lower, but not zero. It takes 1.0 to 1.2 seconds from locking the phone until the app ends, and in 1 of 8 runs Android ended one other idle app to free memory. The app erases its own name too, so to `pidof` it seems to have ended while it is still erasing. Tests must wait until `/proc/<pid>` is gone.
 
-**시험에서 남은 적(안드로이드 17):** app18은 2번 중 1번, 데이터베이스와 보관함 열쇠가 든 페이지 하나. app19와 app20은 6번씩 0번. app23은 처음 2번 중 1번, 보낸 burn-after-read 메시지 하나(빈 메모리), 조건을 바꾼 9번 중 1번, 비밀번호 증명(`keystore2`). app18과 app23의 빈 메모리에 남은 것은 위의 옮기기 때문으로 보이지만, 그 두 회차는 물리 주소를 따라가지 않아 확정하지 못했다.
+**app29 and app30:** under the same conditions, app29 failed 0 of 2 runs with app.apk and 1 of 2 with mailbox.apk. The database key remained in a free page that looks like a stack. We watched idle threads end 4 times with app29, and the stacks of all 16 threads that ended held this key. app30, which clears stacks, failed 0 of 12 runs on Android 17 and 0 of 4 on Android 14. We also saw that when the kernel moves a stack while the app is open, the key remains in the old place. Only the step that takes and clears free memory at lock can erase this, and that step cannot guarantee every page. Locking and ending takes 1.1 to 1.6 seconds.
 
-**다시 잰 결과(안드로이드 17, 메모리를 억지로 옮긴 조건):** app23 3번, app26 5번, app27 3번, app28 10번 모두 시험 값이 남지 않았다. 앱이 버린 빈 페이지 3천~2만 개 가운데 그대로 남은 것은 app26이 0~659개, app28이 0~54개였다(app28은 8번 중 4번이 0이 아니었다). 그래서 남을 확률은 줄었지만 0은 아니다. 폰을 잠그고 앱이 끝날 때까지 1.0~1.2초 걸리며, 8번 중 1번은 안드로이드가 메모리를 확보하려고 쉬고 있던 다른 앱 하나를 끝냈다. 앱은 자기 이름까지 지우므로 `pidof`로는 지우는 도중에 끝난 것처럼 보인다. 시험은 `/proc/<pid>`가 없어질 때까지 기다려야 한다.
+**app32 and app33:** this test reopens the app, enters the password and messages with real touches, then locks. On Android 17, part of one received message remained in the registers saved by the kernel in 5 of 5 runs with app32, and in 0 of 10 with app33. On Android 14, only app33 was tested, 3 times, and nothing remained. Earlier tests did not find this because they opened the app only once before locking.
 
-**app29와 app30:** 같은 조건에서 app29는 app.apk 2번 중 0번, mailbox.apk 2번 중 1번 실패했다. 데이터베이스 열쇠가 스택으로 보이는 빈 페이지에 남았다. app29에서 쉬던 스레드가 끝나는 순간을 4번 보니, 끝난 스레드 16개 모두의 스택에 이 열쇠가 있었다. 스택을 지우는 app30은 안드로이드 17에서 12번 중 0번, 14에서 4번 중 0번 실패했다. 다만 앱을 열어 둔 동안 커널이 스택을 옮기면 옛 자리에 열쇠가 남는 것도 보았다. 이것은 잠글 때 빈 메모리를 받아 지우는 단계만 지울 수 있고, 그 단계는 모든 페이지를 보장하지 못한다. 잠그고 끝나기까지 1.1~1.6초 걸린다.
+**Remaining limits:** when memory runs short and Android compresses the app's memory and moves it (zram), fragments can remain after the app ends. On an emulator, forcing 60 to 100 MB of the app's memory out often left keys or messages behind, and nothing remained when nothing had been moved. Seeing them takes a full memory dump with root, and they disappear when the phone is turned off. The approach of pushing memory out with `MADV_PAGEOUT` and overwriting it will not be added back. The kernel of a Galaxy A37 once stopped right after an app with it was installed. We could not find the cause.
 
-**app32와 app33:** 앱을 다시 열어 비밀번호와 글을 실제 터치로 친 뒤 잠그는 시험이다. 안드로이드 17에서 app32는 5번 중 5번 받은 글 하나의 일부가 커널이 저장한 레지스터에 남았고, app33은 10번 중 0번 남았다. 안드로이드 14에서는 app33만 3번 했고 0번 남았다. 그 전의 시험은 앱을 한 번만 열었다가 잠갔기 때문에 이것을 찾지 못했다.
+Passwords, contact names and invite phrases can only be typed on the in-app keyboard (`Keyboard.kt`). On an emulator, we confirmed that a password typed on Google's keyboard remains in the keyboard app's memory after this app has ended. Chats also use the in-app keyboard by default, and settings let you switch to the phone's keyboard.
 
-**남은 한계:** 메모리가 모자라 Android가 앱의 메모리를 압축해 옮겨 두면(zram), 앱이 끝난 뒤에도 그 조각이 남을 수 있다. 에뮬레이터에서 앱 메모리 60~100 MB를 억지로 옮기면 열쇠나 대화가 자주 남았고, 옮긴 것이 없을 때는 남지 않았다. 루트 권한으로 메모리 전체를 떠야 볼 수 있고 폰을 끄면 사라진다. `MADV_PAGEOUT`으로 밀어내 덮는 방법은 다시 넣지 않는다. 그 방법을 넣은 앱을 설치한 직후 갤럭시 A37의 커널이 멈춘 적이 있다. 원인은 확인하지 못했다.
+Text fields in Compose report what is typed to the autofill service regardless of the screen's autofill setting, and that text remains in `system_server` after the app ends. So every text field is wrapped in `PrivateTyping`, which stops the reporting.
 
-비밀번호, 상대 이름, 초대 문구는 앱 안의 키보드(`Keyboard.kt`)로만 넣는다. 에뮬레이터에서 구글 키보드로 친 비밀번호가 이 앱이 끝난 뒤에도 키보드 앱의 메모리에 남는 것을 확인했기 때문이다. 대화도 기본은 앱 안의 키보드이고, 설정에서 폰의 키보드로 바꿀 수 있다.
+The interface is in Korean and English. The app asks for the language when first installed, and it can be changed in settings and on the join screen. To add a language, write a translation file like `English.kt` and add one line to `Language.kt`. The chosen language is needed on the lock screen too, so it is kept in an unencrypted file.
 
-Compose의 글 칸은 화면의 자동 완성 설정과 상관없이 치는 글을 자동 완성 기능에 알리고, 그 글은 앱이 끝난 뒤에도 `system_server`에 남는다. 그래서 글 칸은 모두 `PrivateTyping`으로 감싸 알리지 않게 한다.
+## The server's disk
 
-화면의 말은 한국어와 영어가 있다. 처음 설치하면 언어부터 묻고, 설정과 가입 화면에서 바꿀 수 있다. 언어를 더하려면 `English.kt`처럼 번역한 파일을 만들고 `Language.kt`에 한 줄을 넣는다. 고른 언어는 잠금 화면에서도 필요해서 암호화하지 않은 파일에 둔다.
+The contents of a deleted file stay in the volume's free space, and the server cannot overwrite that space again. So places that hold secrets are always overwritten in place.
 
-## 서버의 디스크
+- **`seats.bin`:** holds the server shares and vaults. Seats for 100 people (about 210 MB) are filled with random data from the start, and each new member gets a random free one. With one file per member, the file name would reveal the number, and the modification time would reveal when that person last wrote. Now only the time of the last write on the whole server remains
+- **`members.db`, `mail.db`:** SQLite's journal is kept, not deleted, and is overwritten with zeros every 10 seconds (`scrubJournal`). With WAL, or when the journal is truncated or deleted, old mailbox numbers and envelopes remain in free space
+- **Upgrading from 0.1.2:** at the first start, the old files are moved into `seats.bin`, overwritten and deleted. Numbers and file names that were already in free space cannot be erased. Removing them takes a new volume. If you go back from a newer version to 0.1.2, the old server shows no members. They return when you upgrade again
 
-지운 파일의 내용은 볼륨의 빈 공간에 남고, 서버는 그 공간을 다시 덮어쓸 수 없다. 그래서 비밀이 든 자리는 늘 제자리에서 덮어쓴다.
+## Malicious contacts and unknown connections
 
-- **`seats.bin`:** 서버 조각과 보관함을 담는다. 100명 몫의 자리(약 210 MB)를 처음부터 무작위 값으로 채워 두고, 가입하면 빈 자리 하나를 무작위로 준다. 가입자마다 파일을 두면 파일 이름에 번호가, 수정 시각에 그 사람이 마지막으로 쓴 때가 남는다. 이제는 서버 전체에서 마지막으로 쓴 때만 남는다
-- **`members.db`, `mail.db`:** SQLite의 저널을 지우지 않고 두었다가 10초마다 0으로 덮는다(`scrubJournal`). WAL이나 저널을 줄이거나 지우면 옛 우편함 번호와 봉투가 빈 공간에 남는다
-- **0.1.2에서 올릴 때:** 처음 켤 때 옛 파일을 `seats.bin`으로 옮기고 덮어쓴 뒤 지운다. 그 전에 이미 빈 공간에 남은 번호와 파일 이름은 지우지 못한다. 없애려면 볼륨을 새로 만들어야 한다. 새 버전에서 0.1.2로 되돌리면 옛 서버에는 가입자가 보이지 않는다. 다시 올리면 돌아온다
+- **Vault:** all contacts share it, and the oldest items are pushed out first. So the app accepts at most 256 KB a day from one contact, leaves the rest in the mailbox and says so on the screen. To avoid losing the keys to the messages left there, it does not send to that contact until then. This does not stop someone from filling the vault over many days
+- **Invites:** the guest's app does not delete the inviter's key from the mailbox. So even if someone who saw the invite connects first, the conflict shows when the real contact uses the same invite within 24 hours, and the connection is canceled. A modified app can delete that key, so this does not replace comparing safety numbers
+- **Connections to the server:** connections that have not proven membership are limited to 20 per address, 200 in total and 20 seconds each (`Gate.kt`), and requests before unlocking are limited to 4 KB. Someone who keeps all 200 filled from several addresses can block new connections for that time
+- **Mailboxes:** one member can put in at most 50 MB a day. The limit for all mailboxes together is 2 GB
 
-## 악의적인 상대와 낯선 연결
+## New message alerts
 
-- **보관함:** 모든 상대가 함께 쓰고 오래된 것부터 밀려난다. 그래서 한 상대에게서 하루에 256 KB까지만 받아 쓰고, 나머지는 우편함에 둔 채 화면에 알린다. 둔 메시지의 열쇠를 잃지 않도록 그때까지 그 상대에게는 보내지 않는다. 여러 날에 걸쳐 채우는 것은 막지 못한다
-- **초대:** 손님의 앱은 초대한 사람의 키를 우편함에서 지우지 않는다. 그래서 훔쳐본 사람이 먼저 연결해도, 진짜 상대가 24시간 안에 같은 초대를 쓰면 충돌이 드러나 연결을 취소한다. 고친 앱은 그 키를 지울 수 있으므로 안전 번호 비교를 대신하지 못한다
-- **서버의 연결:** 가입자임을 증명하지 않은 연결은 주소마다 20개, 모두 200개, 20초까지만 받고(`Gate.kt`), 잠금을 풀기 전의 요청은 4 KB로 제한한다. 주소 여러 개로 200개를 계속 채우면 그동안 새로 접속하지 못한다
-- **우편함:** 한 가입자가 하루에 50 MB까지만 넣을 수 있다. 우편함 전체의 상한은 2 GB다
+Alerts are off by default. When they are on, `AlertService` stays connected to the server from a separate process even while the app is locked. Google push is not used.
 
-## 새 메시지 알림
+- **Phone:** the alert process connects only with the device key and does not receive the password or the chat keys. It can ask the server for nothing except whether there is a new message
+- **Server:** for people who turned alerts on, the list of their mailboxes stays in memory while they are locked. It is not written to disk, so after a server restart alerts come only once the app has been opened again. During this time, someone who can see the server's memory can tell which mailbox belongs to whom
+- **Sending app:** marks only messages written by a person, so that things like “Delivered” do not cause an alert. The server does not store this mark, but can see it pass
+- **Phones in deep sleep:** a Galaxy A37 (app20) left overnight lost its connection about 14 times in 4 hours and took 5 seconds to 5 minutes to reconnect. The alert for a message sent in between was 1 minute 43 seconds late. So the server now waits up to 2 minutes for an answer instead of 20 seconds, and when the app notices a lost connection it keeps the phone awake for up to 1 minute until it has reconnected. This has not been measured again since the change
+- **Traces left:** Android may keep its own record of when alerts arrived
 
-기본은 꺼져 있다. 켜면 잠긴 동안에도 `AlertService`가 별도 프로세스에서 서버에 연결해 둔다. 구글 푸시는 쓰지 않는다.
+## Connecting to the server
 
-- **폰:** 알림 프로세스는 기기 키로만 접속하고, 비밀번호와 대화 열쇠를 받지 않는다. 새 메시지가 있다는 것 말고는 서버에 아무것도 요청할 수 없다
-- **서버:** 켠 사람의 우편함 목록을 잠긴 동안에도 메모리에 둔다. 디스크에는 쓰지 않으므로 서버를 다시 켜면 앱을 한 번 열어야 알림이 온다. 이 동안에는 서버의 메모리를 보는 사람이 어느 우편함이 누구 것인지 알 수 있다
-- **보내는 앱:** 사람이 쓴 메시지에만 표시를 붙여 "받음" 같은 것으로 알림이 뜨지 않게 한다. 서버는 이 표시를 저장하지 않지만 지나갈 때 볼 수 있다
-- **깊이 잠든 폰:** 갤럭시 A37(app20)을 밤새 두었더니 4시간 동안 연결이 14번쯤 끊겼고, 다시 잇는 데 5초에서 5분이 걸렸다. 그 사이에 보낸 메시지의 알림은 1분 43초 늦었다. 그래서 서버는 답을 20초가 아니라 2분까지 기다리고, 앱은 끊긴 것을 알면 다시 이을 때까지 1분 동안 폰을 깨워 둔다. 고친 뒤에는 아직 재지 않았다
-- **남는 흔적:** 알림이 온 시각은 Android가 따로 기록할 수 있다
+- **TLS 1.3:** the server creates its own certificate at the first start. The invite contains its fingerprint, and the app connects only to a server with the same fingerprint. No domain or certificate authority is used
+- **Nine-word phrase:** contains the server's IPv4 address, a 64-bit one-time secret and a 3-bit typo check. There is no room for the fingerprint, so the app and the server prove to each other that they know the secret, with the proof bound to the fingerprint. If someone in the middle presents a different certificate, the proof does not match
 
-## 서버 연결
+`infra/load-test.sh` tests 100 people connected and talking at once. With the server held to 20% of one CPU (a t3.micro that has used up its credits) and each person sending once every 20 seconds, half of the messages arrived within 0.9 seconds and the slowest within 9. This is about twice as slow as 0.1.2, the price of leaving fewer traces on disk. With one message every 3 seconds the CPU is not enough, and half take more than 7 seconds. With credits left and one message every 20 seconds, all arrived within 0.2 seconds.
 
-- **TLS 1.3:** 서버가 처음 켜질 때 인증서를 스스로 만든다. 초대에 그 지문이 들어 있고, 앱은 지문이 같은 서버에만 접속한다. 도메인과 인증 기관은 쓰지 않는다
-- **9단어 문구:** 서버의 IPv4 주소, 한 번 쓰는 비밀 64비트, 오타 확인 3비트를 담는다. 지문을 담을 자리가 없어서, 앱과 서버가 서로 비밀을 안다는 것을 지문과 묶어 증명한다. 가운데에서 다른 인증서를 내밀면 증명이 맞지 않는다
+## License
 
-`infra/load-test.sh`는 100명이 함께 접속해 대화하는 시험이다. 서버를 CPU 하나의 20%(여유분을 다 쓴 t3.micro)로 묶었을 때 한 사람이 20초에 한 번 말하면 절반이 0.9초, 가장 느린 것이 9초 안에 닿았다. 디스크에 흔적을 덜 남기는 대신 0.1.2보다 두 배쯤 느리다. 3초에 한 번씩 말하면 CPU가 모자라 절반이 7초 넘게 걸린다. 여유분이 있으면 20초에 한 번 말할 때 모두 0.2초 안에 닿았다.
-
-## 라이선스
-
-[AGPL-3.0](LICENSE). libsignal이 AGPL이기 때문이다.
+[AGPL-3.0](LICENSE), because libsignal is AGPL.

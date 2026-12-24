@@ -1,135 +1,137 @@
-# Thyrida(티리다)
+# Thyrida
 
-원하는 사람끼리만 대화하는 프라이버시 메신저
+English | [한국어](README-KO.md)
 
-> **티**리다로 나눈 이야기는<br>
-> **리**플레이하기 어렵게<br>
-> **다**른 메신저 회사 없이, 내가 빌린 서버로
+A privacy messenger for only the people you choose. Pronounced “tee-ree-da”.
 
-**메신저 회사를 거치지 않고, 직접 운영하는 서버에서 초대한 사람하고만 대화합니다**
+> **Thy** words, only for the people you choose.<br>
+> **Ri**ding on no commercial messaging platform.<br>
+> **Da**ted chats, quietly let go.
 
-개발이나 보안을 아는 분은 [기술 문서](TECHNICAL.md)를 보세요. 이 글은 처음 듣는 분을 위한 설명입니다.
+**Talk only with people you invited, on a server you run, without a messaging company in between.**
 
-> **아직 진짜 대화에 쓰면 안 됩니다.** 시험 중입니다.
+If you know software or security, read the [technical document](TECHNICAL.md). This page is for people who are new to Thyrida.
 
-## 간단히
+> **Do not use it for real conversations yet.** It is still being tested.
 
-원하는 사람과 둘이서 글을 주고받는 안드로이드 메신저입니다. 초대받은 사람만 들어올 수 있고, 모르는 사람이 나를 찾아 말을 걸 수 없습니다. 지난 대화는 폰에 두지 않고 암호로 잠가 서버에 맡깁니다. 그래서 폰을 잃어버려도 남이 대화를 꺼내 보기 어렵고, 서버를 운영하는 사람도 내용을 읽지 못합니다. 대신 비밀번호를 10번 틀리면 대화가 영영 지워집니다. 메신저 회사의 서버에 얹혀 쓰지 않고, 우리끼리 쓸 작은 서버를 따로 빌립니다. 방을 월세로 얻는 것과 비슷해서, 운영하는 사람이 한 달에 15달러 안팎을 냅니다.
+## In short
 
-## 이 메신저의 장점
+Thyrida is an Android messenger for one-to-one text chats. Only invited people can join, and strangers cannot look you up and message you. Past chats are not kept on your phone. They are encrypted and left with the server. That makes it hard for someone who finds your phone to get at your chats, and the person running the server cannot read them either. In return, 10 wrong passwords erase your chats for good. Instead of using a messaging company's servers, you rent a small server for your own group. It is a bit like renting a room by the month: the person who runs it pays about US$15 a month.
 
-#### - 상용 메신저 플랫폼을 쓰지 않습니다
+## Why use it
 
-내 대화는 메신저 회사를 거치지 않습니다. 가입 정보도, 대화 기록도 그런 회사에 남지 않습니다. 직접 운영하는 서버에서, 초대한 사람끼리만 이야기합니다.
+#### - It uses no commercial messaging platform
 
-#### - 디지털 포렌식으로도 지난 대화를 꺼내기 어렵습니다
+Your chats do not pass through a messaging company, so no such company holds your sign-up details or your chat history. You talk only with invited people, on a server you run yourselves.
 
-디지털 포렌식은 전문 장비로 폰에 남은 기록과 지운 기록까지 찾아내는 일입니다. 이 메신저는 지난 대화를 폰에 저장하지 않습니다. 여는 열쇠는 비밀번호, 폰, 서버에 나뉘어 있고, 비밀번호를 10번 틀리면 영영 사라집니다.
+#### - Past chats are hard to extract, even with digital forensics
 
-## 자세히
+Digital forensics uses specialist equipment to find what is stored on a phone, including deleted records. Thyrida does not store past chats on the phone. The key that opens them is split between your password, your phone and the server, and it is gone for good after 10 wrong passwords.
 
-### 왜 만들었나
+## In detail
 
-가까운 사람과 나눈 이야기는 그 사람과 나만 알면 됩니다. 그런데 많은 메신저는 전화번호만 알면 누구나 말을 걸 수 있고, 지난 대화가 폰에 그대로 쌓입니다.
+### Why it was made
 
-이 메신저는 내가 고른 사람하고만 이어지고, 지난 대화를 폰에 저장하지 않습니다. 일기장을 집에 두지 않고 은행 금고에 맡기는 것과 비슷합니다. 게다가 일기는 나만 아는 암호로 적혀 있어서, 금고를 지키는 은행도 읽지 못합니다.
+What you say to someone close to you is for the two of you. Yet many messengers let anyone with your phone number message you, and past chats pile up on your phone.
 
-### 원하는 사람하고만 이어집니다
+Thyrida connects you only with people you chose, and does not store past chats on your phone. It is like leaving your diary in a bank vault instead of at home. The diary is also written in a code only you know, so even the bank guarding the vault cannot read it.
 
-가입할 때 전화번호를 묻지 않고, 폰의 연락처도 읽지 않습니다. 서버에는 운영하는 사람이 준 초대가 있어야 들어갈 수 있습니다. 대화 상대와는 QR을 비추거나 짧은 단어 여섯 개를 불러 주어 직접 연결합니다. 사람을 검색하는 기능은 없습니다.
+### You connect only with people you choose
 
-### 어떻게 지키나
+Joining does not ask for a phone number, and the app does not read your contacts. You need an invite from the person who runs the server to get in. You connect with a contact directly, by scanning a QR code or reading out six short words. There is no people search.
 
-서버는 인터넷에 늘 켜져 있는 컴퓨터입니다. 이 메신저의 서버에는 두 가지 칸이 있습니다. **보관함**은 내 지난 대화를 맡기는 금고이고, **우편함**은 상대에게 갈 편지가 잠깐 머무는 곳입니다.
+### How it protects you
 
-![내 폰은 잠근 사본을 내 보관함에, 잠근 편지를 우편함에 넣는다. 상대 폰은 편지를 꺼내 잠근 사본을 자기 보관함에 넣고 받았다고 알린다.](docs/how-it-works.svg)
+A server is a computer that is always on and connected to the internet. Thyrida's server has two kinds of compartments. A **vault** holds your past chats, and a **mailbox** is where letters to your contact wait for a short time.
 
-두 칸 모두 암호로 잠긴 것만 들어갑니다. 여는 열쇠를 쓸 수 있는 사람은 나와 상대뿐입니다.
+![Your phone puts a locked copy in your vault and a locked letter in the mailbox. The other phone picks up the letter, puts a locked copy in its own vault, and reports that it was received.](docs/how-it-works-en.svg)
 
-### 메시지 한 통 따라가기
+Only encrypted items go into either one. Only you and your contact can use the keys that open them.
 
-민지가 준호에게 “내일 7시에 봐”라고 보냅니다(예시). 번호는 위 그림의 화살표와 같습니다.
+### Following one message
 
-1. **내 보관함에 넣기.** 민지의 앱이 메시지를 암호로 바꿔 서버에 있는 민지의 보관함에 넣습니다. 민지만 다시 열 수 있습니다.
-2. **우편함에 넣기.** 같은 메시지를 준호만 열 수 있는 암호로 따로 바꿔 우편함에 넣습니다. 우편함에는 주인 이름이 적혀 있지 않습니다.
-3. **준호가 꺼내 읽기.** 준호의 앱이 편지를 가져와 폰 안에서 풉니다.
-4. **준호의 보관함에 넣기.** 준호의 앱도 자기 암호로 바꿔 자기 보관함에 맡깁니다.
-5. **“받았어요” 알리기.** 민지의 화면에 ‘받음’이 뜨고, 우편함에 있던 편지는 지워집니다. 준호가 앱을 열지 않으면 편지는 최대 7일 동안 기다립니다.
+Minji sends Junho “See you at 7 tomorrow” (an example). The numbers match the arrows in the picture above.
 
-민지가 화면을 끄면 앱은 쓰던 기억을 지우고 꺼집니다. 다시 보려면 비밀번호를 넣어야 합니다.
+1. **Into Minji's vault.** Minji's app encrypts the message and puts it in Minji's vault on the server. Only Minji can open it again.
+2. **Into the mailbox.** The same message is encrypted separately so that only Junho can open it, and goes into a mailbox. The mailbox does not carry its owner's name.
+3. **Junho picks it up.** Junho's app fetches the letter and decrypts it on the phone.
+4. **Into Junho's vault.** Junho's app encrypts it with Junho's own key and leaves it in Junho's vault.
+5. **“Got it.”** Minji's screen shows “Delivered”, and the letter in the mailbox is deleted. If Junho does not open the app, the letter waits for up to 7 days.
 
-### 폰을 잃어버렸을 때
+When Minji turns the screen off, the app erases the memory it was using and quits. Reading the chat again takes the password.
 
-대화를 열려면 세 가지가 한꺼번에 있어야 합니다. 내가 외운 비밀번호, 폰 속 보안 칩, 서버가 가진 열쇠 조각입니다. 폰만 손에 넣은 사람은 이 가운데 하나밖에 얻지 못합니다.
+### If you lose your phone
 
-미리 적어 둔 가입자 번호를 서버를 운영하는 사람에게 알려 주면, 서버에 맡긴 내 열쇠 조각과 대화를 지워 줍니다.
+Opening your chats takes three things at once: the password you memorized, the security chip in your phone, and the key share held by the server. Someone who only has your phone gets only one of the three.
 
-### 이런 기능도 있습니다
+If you wrote down your member number beforehand, you can give it to the person who runs the server, and they can erase your key share and your chats from the server.
 
-#### - 사라지는 메시지
+### Other features
 
-켜 두면 주고받은 글을 보관함에 넣지 않고, 대화를 닫을 때 없앱니다. 상대가 이 기능을 끄면, 내가 확인할 때까지 메시지가 나가지 않습니다.
+#### - Disappearing messages
 
-#### - 앱 전용 키보드
+When this is on, messages are not put in the vault and are gone when you close the chat. If your contact turns it off, your messages are not sent until you confirm.
 
-폰의 원래 키보드는 친 글을 기억에 남길 수 있어서, 앱 안에 키보드를 따로 넣었습니다.
+#### - A built-in keyboard
 
-#### - 조용한 알림
+Your phone's own keyboard may remember what you type, so the app has its own.
 
-알림은 처음에 꺼져 있습니다. 켜도 “새 메시지가 있어요”라고만 뜨고, 누가 무슨 말을 했는지는 보이지 않습니다.
+#### - Quiet alerts
 
-### 꼭 기억할 세 가지
+Alerts are off at first. When you turn them on, they only say “You have a new message”. They do not show who wrote or what they said.
 
-#### - 비밀번호를 잊으면 끝입니다
+### Three things to remember
 
-10번 틀리면 대화와 열쇠가 영구히 지워집니다. 맞는 비밀번호를 기억해 내도, 서버를 운영하는 사람에게 부탁해도 되돌릴 수 없습니다.
+#### - A forgotten password cannot be recovered
 
-#### - 폰을 바꾸면 대화가 따라오지 않습니다
+After 10 wrong attempts, your chats and keys are erased for good. Remembering the right password afterwards does not help, and neither does asking the person who runs the server.
 
-새 폰에서 새로 가입하고 상대와도 다시 연결해야 합니다.
+#### - Chats do not move to a new phone
 
-#### - 앱이 자주 잠깁니다
+You have to join again on the new phone and reconnect with each contact.
 
-화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠깁니다. 불편하지만 일부러 그렇게 만들었습니다.
+#### - The app locks often
 
-### 비용
+It locks when the screen turns off, 5 seconds after you switch to another app, or after 5 minutes without a touch. It is inconvenient, and it is on purpose.
 
-메시지를 전하고 맡아 두려면 늘 켜져 있는 컴퓨터, 곧 서버가 필요합니다. 보통은 메신저 회사가 자기 서버를 쓰게 해 주지만, 이 메신저는 우리끼리 쓸 서버를 아마존(AWS)에서 빌립니다. 누구를 들일지는 서버를 운영하는 사람이 정합니다.
+### Cost
 
-건물 주인인 아마존도 방 안의 대화는 읽지 못합니다. 다만 서버가 언제 바쁜지는 볼 수 있어서, 대화한 시간대는 짐작할 수 있습니다.
+Delivering and keeping messages takes a computer that is always on: a server. A messaging company usually lets you use its own. With Thyrida, you rent a server for your own group from Amazon (AWS). The person who runs it decides who gets in.
 
-#### - 한 달에 15달러 안팎
+Amazon owns the building, but it cannot read the chats in your room. It can see when the server is busy, so it can guess what time of day you talk.
 
-메시지를 하나도 보내지 않아도 서버를 켜 두는 동안 계속 나옵니다. 세금과 환율, 사용량에 따라 달라집니다.
+#### - About US$15 a month
 
-#### - 요금이 끊기면 대화도 사라집니다
+The charge continues for as long as the server is on, even if nobody sends a message. It varies with tax, exchange rates and use.
 
-백업을 일부러 만들지 않습니다. 요금을 내지 않아 서버가 없어지면 그 서버에 맡긴 모두의 대화가 함께 없어집니다.
+#### - If the bill goes unpaid, the chats are gone
 
-서버를 만드는 방법은 [내 서버 만들기](infra/README.md)에 있습니다.
+There are no backups, on purpose. If the server goes away because the bill was not paid, everyone's chats on it go too.
 
-### 막지 못하는 것
+To set up a server, see [Run your own server](infra/README.md) (in Korean).
 
-#### - 열려 있는 화면
+### What it cannot protect
 
-앱이 열린 채로 폰이 남의 손에 들어가면 그 사람이 대화를 볼 수 있습니다.
+#### - An open screen
 
-#### - 상대방
+If someone takes your phone while the app is open, they can see your chats.
 
-상대가 화면을 다른 카메라로 찍거나 남에게 말하는 것은 막을 수 없습니다.
+#### - The other person
 
-#### - 누구와 언제 대화하는지
+Nothing can stop your contact from photographing the screen with another camera or telling someone else.
 
-서버를 운영하는 사람은 내용을 못 읽습니다. 하지만 마음먹고 감시하면 누구와 언제 대화하는지는 알 수 있습니다.
+#### - Who you talk to, and when
 
-#### - 폰에 남는 부스러기
+The person who runs the server cannot read your messages. But if they set out to monitor it, they can learn who talks to whom, and when.
 
-안드로이드가 앱의 기억을 다른 곳에 옮겨 두면, 앱이 꺼진 뒤에도 조각이 남을 수 있습니다. 전문 장비로만 볼 수 있고, 폰을 끄면 사라집니다.
+#### - Fragments left on the phone
 
-### 지금 상태
+When Android moves the app's memory somewhere else, pieces can remain after the app quits. They can only be read with specialist equipment, and they disappear when the phone is turned off.
 
-아직 시험 중입니다. 안드로이드 17 가상 폰 시험에서 앱이 꺼진 직후 열쇠나 메시지 하나가 메모리에 남은 적이 여러 번 있습니다. 안드로이드가 앱의 메모리를 옮기고 옛 자리를 지우지 않기 때문입니다. 남을 확률을 줄이도록 고치고 있지만, 앱만으로는 완전히 막지 못합니다. 아직 중요한 대화에 쓰지 마세요.
+### Current status
 
-## 라이선스
+Thyrida is still being tested. In tests on Android 17 virtual phones, a key or a message was found in memory several times right after the app quit. This happens because Android moves the app's memory without erasing the old place. We are making this less likely, but an app cannot prevent it completely. Do not use it for important conversations yet.
+
+## License
 
 [AGPL-3.0](LICENSE)
