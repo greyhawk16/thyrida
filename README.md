@@ -145,6 +145,25 @@ When Android moves the app's memory somewhere else, pieces can remain after the 
 
 Thyrida is still being tested. In tests on Android 17 virtual phones, a key or a message was found in memory several times right after the app quit. This happens because Android moves the app's memory without erasing the old place. We are making this less likely, but an app cannot prevent it completely. Do not use it for important conversations yet.
 
+## Tech stack
+
+| Area | Technology | Where it is used |
+| --- | --- | --- |
+| Language | Kotlin | The Android app, the server, the wire formats they share, and the tests |
+| | Bash Script | The server admin command `msgctl`, the server setup, and scripts that run the phone tests |
+| | Python | A test script that searches the server's whole disk for data that should have been erased |
+| App | Android | The app itself (Android 12 or later), including the phone's Keystore |
+| | Jetpack Compose | Every screen of the app |
+| Server | Ktor | The server that holds encrypted messages, and the app's connection to it |
+| Encryption | libsignal | End-to-end encryption between two phones |
+| Database | SQLite | The server's mailboxes, and the app's data on the phone (encrypted with SQLCipher) |
+| Build | Gradle | Building the app and the server, and running the tests |
+| Container Platform | Docker | Packaging the server and running it |
+| Cloud Platform | AWS | The machine, disk and fixed address the server runs on |
+| IaC | Terraform | Creating and removing everything on AWS |
+| AI | Claude | Planning the design, reviewing it, and writing the documents |
+| | Claude Code | Writing the code and running the tests |
+
 ## License
 
 [AGPL-3.0](LICENSE)
