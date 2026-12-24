@@ -20,7 +20,7 @@
 | `infra/` | 서버를 AWS에 올리는 Terraform, 서버 관리 명령 `msgctl` |
 | `app/harness/` | PC에서 엔진을 돌리는 도구와 강제 종료 시험. 앱에는 들어가지 않는다 |
 
-서버를 만드는 방법은 [`infra/README.md`](infra/README.md)에 있다. `app/android`는 Android SDK가 있을 때만(`ANDROID_HOME`이나 `local.properties`) 빌드에 들어간다.
+서버를 만드는 방법은 [`infra/README-KO.md`](infra/README-KO.md)에 있다. `app/android`는 Android SDK가 있을 때만(`ANDROID_HOME`이나 `local.properties`) 빌드에 들어간다.
 
 ## 시험
 

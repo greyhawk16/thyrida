@@ -1,4 +1,4 @@
-# 서버 한 대를 만든다. 쓰는 법은 README.md에 있다.
+# 서버 한 대를 만든다. 쓰는 법은 README-KO.md에 있다.
 terraform {
   required_version = ">= 1.10"
   required_providers {

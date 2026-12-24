@@ -108,7 +108,7 @@ The charge continues for as long as the server is on, even if nobody sends a mes
 
 There are no backups, on purpose. If the server goes away because the bill was not paid, everyone's chats on it go too.
 
-To set up a server, see [Run your own server](infra/README.md) (in Korean).
+To set up a server, see [Run your own server](infra/README.md).
 
 ### What it cannot protect
 

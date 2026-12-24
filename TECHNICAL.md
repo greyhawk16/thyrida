@@ -20,7 +20,7 @@ To keep past chats from being exposed when a phone is lost, they are encrypted a
 | `infra/` | Terraform that puts the server on AWS, and the server admin command `msgctl` |
 | `app/harness/` | Tools that run the engine on a PC, and kill tests. Not included in the app |
 
-To set up a server, see [`infra/README.md`](infra/README.md) (in Korean). `app/android` is part of the build only when the Android SDK is present (`ANDROID_HOME` or `local.properties`).
+To set up a server, see [`infra/README.md`](infra/README.md). `app/android` is part of the build only when the Android SDK is present (`ANDROID_HOME` or `local.properties`).
 
 Code comments and commit messages are in Korean.
 

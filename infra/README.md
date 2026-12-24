@@ -1,21 +1,23 @@
-# 내 서버 만들기
+# Run your own server
 
-AWS 서울 리전에 서버 한 대를 만든다. 명령은 모두 내 컴퓨터의 터미널에서 실행한다.
+English | [한국어](README-KO.md)
 
-## 시작하기 전에
+This creates one server in the AWS Seoul region. Run all commands in a terminal on your own computer.
 
-- **요금:** 서버(t3.micro), 고정 IP, 디스크 16 GB를 켜 두는 만큼 낸다. 한 달에 15달러 안팎이다. AWS 콘솔의 Budgets에서 요금 알림을 켜 둔다.
-- **무료 플랜:** 새 AWS 계정의 무료 플랜은 6개월이 지나거나 크레딧을 다 쓰면 계정이 닫히고 서버도 멈춘다. 90일 안에 유료로 바꾸지 않으면 대화까지 모두 지워진다. 계속 쓸 서버라면 그 전에 [유료 플랜으로 바꾼다](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html).
-- **다른 용도의 계정과 섞지 않는다.** 메신저 전용 계정이 가장 안전하다.
-- **백업은 없다.** 디스크의 스냅샷도 만들지 않는다. 스냅샷이 있으면 파기한 열쇠 조각과 비밀번호를 틀린 횟수를 되돌릴 수 있다. 디스크를 잃으면 대화도 잃는다.
+## Before you start
 
-설치할 것:
+- **Cost:** you pay for the server (t3.micro), a fixed IP address and 16 GB of disk for as long as they are on. That is about US$15 a month. Turn on a cost alert under Budgets in the AWS console.
+- **Free plan:** on the free plan of a new AWS account, the account is closed and the server stops after 6 months or when the credits run out. If you do not upgrade to the paid plan within 90 days after that, everything is deleted, including the chats. If you plan to keep the server, [upgrade to the paid plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) before then.
+- **Do not share the account with other uses.** An account used only for the messenger is safest.
+- **There are no backups.** Do not take disk snapshots either. With a snapshot, someone could bring back a destroyed key share or reset the count of wrong passwords. If you lose the disk, you lose the chats.
 
-- [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.32 이상. 이름이 `awscli-bundle`인 옛 설치 파일은 1 버전이라 쓸 수 없다
-- [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
-- [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 이상
+Install these:
 
-Mac에서 Homebrew를 쓰면 한 번에 설치할 수 있다. 끝나면 새 터미널 창에서 버전을 본다.
+- [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.32 or later. The old installer named `awscli-bundle` is version 1 and does not work
+- [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later
+
+On a Mac with Homebrew, you can install them all at once. Then open a new terminal window and check the versions.
 
 ```
 brew install awscli
@@ -24,26 +26,26 @@ brew install hashicorp/tap/terraform
 aws --version && session-manager-plugin --version && terraform version
 ```
 
-## 1. 배포용 계정 만들기
+## 1. Create a deployment user
 
-루트 사용자는 이 단계에서만 쓴다. 루트에 MFA가 걸려 있어야 하고, 루트의 액세스 키는 만들지 않는다.
+Use the root user only for this step. Root must have MFA turned on. Do not create access keys for root.
 
-1. AWS 콘솔의 **IAM → 정책 → 정책 생성 → JSON**에 [`deploy-policy.json`](deploy-policy.json)의 내용을 붙여 넣고, 이름을 `mailbox-deploy`로 한다.
-2. **IAM → 사용자 → 사용자 생성**에서 `mailbox-deploy`를 만들고 콘솔 접속을 허용한다. 권한은 "직접 정책 연결"로 `mailbox-deploy`와 `SignInLocalDevelopmentAccess` 두 개만 준다.
-3. 이 사용자로 로그인해 오른쪽 위 계정 이름 → **보안 자격 증명**에서 MFA를 등록한다. 액세스 키는 만들지 않는다. 배포할 때는 `aws login`으로 잠깐만 권한을 받는다.
+1. In the AWS console, go to **IAM → Policies → Create policy → JSON**, paste the contents of [`deploy-policy.json`](deploy-policy.json), and name the policy `mailbox-deploy`.
+2. In **IAM → Users → Create user**, create `mailbox-deploy` and allow console access. Under “Attach policies directly”, give it only two policies: `mailbox-deploy` and `SignInLocalDevelopmentAccess`.
+3. Sign in as this user and register MFA under the account name at the top right → **Security credentials**. Do not create access keys. When you deploy, `aws login` gives you short-lived permissions.
 
-관리자 권한(`AdministratorAccess`)이나 `PowerUserAccess`는 주지 않는다. 앞의 것은 계정 전체를 바꿀 수 있고, 뒤의 것은 넓은데도 서버의 역할을 만들지 못해 배포가 실패한다. `deploy-policy.json`이 주는 권한은 이렇다.
+Do not grant administrator access (`AdministratorAccess`) or `PowerUserAccess`. The first can change the whole account. The second is broad, yet it cannot create the server's role, so the deployment fails. These are the permissions in `deploy-policy.json`:
 
-| 권한 | 쓰는 곳 |
+| Permission | Used for |
 | --- | --- |
-| EC2 만들기와 연결하기 | 서버, 디스크, 고정 IP, 전용 네트워크, 방화벽. 태그로 막지 않는다 |
-| EC2 끄기와 지우기 | `Project=mailbox` 태그가 붙은 것만 |
-| IAM 역할 | 이름이 `mailbox-`로 시작하는 역할만. 붙일 수 있는 정책은 Session Manager 접속용 하나뿐이다 |
-| Session Manager | 태그가 붙은 서버에 접속하기. SSH 키와 22번 포트는 쓰지 않는다 |
+| Creating and connecting EC2 resources | The server, disks, fixed IP, its own network and firewall. Not restricted by tag |
+| Stopping and deleting EC2 resources | Only those tagged `Project=mailbox` |
+| IAM roles | Only roles whose names start with `mailbox-`. The only policy that can be attached is the one for Session Manager access |
+| Session Manager | Connecting to servers with the tag. SSH keys and port 22 are not used |
 
-이 계정은 `Project=mailbox` 태그가 붙은 것만 지우거나 접속할 수 있고, 서울 리전 밖에는 EC2 서버를 만들지 못한다. 하지만 같은 리전에 있는 다른 서버의 방화벽과 설정은 태그가 없어도 바꿀 수 있다. 그래서 메신저 전용 계정을 권한다. 다른 리전에 만들려면 `deploy-policy.json`의 `ap-northeast-2`를 모두 바꾸고 `terraform apply`에 `-var region=<리전>`을 더한다.
+This user can delete or connect to only what is tagged `Project=mailbox`, and cannot create EC2 servers outside the Seoul region. But it can change the firewalls and settings of other servers in the same region even if they do not have the tag. That is why we recommend a separate account for the messenger. To use another region, replace every `ap-northeast-2` in `deploy-policy.json` and in the commands below, and add `-var region=<region>` to `terraform apply`.
 
-## 2. 서버 만들기
+## 2. Create the server
 
 ```
 git clone https://github.com/greyhawk16/thyrida
@@ -55,71 +57,71 @@ terraform init
 terraform apply
 ```
 
-`aws login`이 브라우저를 열면 `mailbox-deploy`로 로그인한다. `eval` 줄은 로그인한 권한을 이 터미널에만 잠깐 빌려준다. 마지막 줄의 결과가 `:user/mailbox-deploy`로 끝나는지 본다. `:root`면 멈추고 다시 로그인한다. 도중에 권한이 만료됐다고 나오면 `eval` 줄을, 그래도 안 되면 `aws login`부터 다시 한다.
+When `aws login` opens a browser, sign in as `mailbox-deploy`. The `eval` line lends the permissions you signed in with to this terminal for a short time. Check that the output of `aws sts get-caller-identity` ends in `:user/mailbox-deploy`. If it ends in `:root`, stop and sign in again. If you are told along the way that your credentials have expired, run the `eval` line again. If that does not help, start again from `aws login`.
 
-만들 것의 목록이 나오면 `Plan: 14 to add, 0 to change, 0 to destroy`인지 확인하고 `yes`를 입력한다. 끝나면 서버 주소(`address`)와 접속 명령(`connect`)이 나온다. 서버가 준비되기까지 몇 분 더 걸린다.
+When the list of things to create appears, check that it says `Plan: 14 to add, 0 to change, 0 to destroy` and type `yes`. At the end you get the server's address (`address`) and the command to connect (`connect`). It takes a few more minutes for the server to be ready.
 
-**`terraform.tfstate` 파일을 지우지 않는다.** 만든 것의 목록이라, 없으면 Terraform으로 고치거나 지울 수 없다. 비밀값은 들어 있지 않다.
+**Do not delete the `terraform.tfstate` file.** It is the list of what was created. Without it, you cannot change or remove anything with Terraform. It contains no secrets.
 
-## 3. 초대하기
+## 3. Invite people
 
-`connect`에 나온 명령으로 접속한 뒤:
+Connect with the command shown under `connect`, then run:
 
 ```
 msgctl status
 msgctl invite
 ```
 
-QR과 9단어 문구가 나온다. 폰에서 앱을 열고 QR을 비추거나 문구를 입력한다. 둘은 같은 초대라 하나만 쓸 수 있고, 24시간 동안 한 번만 쓸 수 있다. 사람마다 새로 만든다.
+You get a QR code and a nine-word phrase. On the phone, open the app and scan the QR code or type in the phrase. They are the same invite, so only one of them can be used, once, within 24 hours. Create a new invite for each person.
 
-- QR과 문구는 만나서 보여 주거나 전화로 불러 준다. 먼저 쓴 사람이 가입한다.
-- 앱 0.25부터는 서버가 0.1.7 이상이어야 가입할 수 있다. 가입이 거절되면 `msgctl status`로 서버 버전을 먼저 본다.
-- 앱 비밀번호는 앱이 추천하는 네 단어를 그대로 쓰는 것이 좋다. 직접 지은 짧은 비밀번호는 서버와 폰을 모두 빼앗겼을 때 버티지 못한다.
-- 비밀번호를 잊으면 아무도 되찾아 줄 수 없다.
+- Show the QR code in person, or read the phrase out over the phone. Whoever uses it first joins.
+- App 0.25 and later can join only a server that is 0.1.7 or later. If joining is refused, check the server version with `msgctl status` first.
+- For the app password, it is best to use the four words the app suggests. A short password you made up yourself will not hold if both the server and the phone are taken.
+- Nobody can recover a forgotten password.
 
-## 관리
+## Administration
 
-접속한 뒤 쓴다.
+Use these after you connect.
 
-| 명령 | 하는 일 |
+| Command | What it does |
 | --- | --- |
-| `msgctl status` | 버전, 가입자 수, 디스크, 최근 오류 |
-| `msgctl members` | 가입자 번호 |
-| `msgctl remove <번호>` | 내보내고 그 사람의 열쇠 조각과 대화를 지운다. 되돌릴 수 없다 |
-| `msgctl update <버전>` | 새 버전으로 바꾼다. 켜지지 않으면 이전 버전으로 되돌린다 |
+| `msgctl status` | Shows the version, number of members, disk use and recent errors |
+| `msgctl members` | Lists member numbers |
+| `msgctl remove <number>` | Removes a member and erases their key share and chats. This cannot be undone |
+| `msgctl update <version>` | Switches to a new version. If it does not start, goes back to the previous one |
 
-서버를 다시 켜면 "새 메시지 알림"을 쓰는 사람은 앱을 한 번 열어야 알림을 다시 받는다.
+After the server restarts, people who use “New message alerts” have to open the app once before they get alerts again.
 
-시스템 보안 업데이트는 두세 달에 한 번 한다. 1~2분 동안 접속이 끊긴다.
+Install system security updates every two or three months. The server is unreachable for 1 to 2 minutes.
 
 ```
 sudo dnf upgrade --releasever=latest -y && sudo reboot
 ```
 
-일이 끝나면 내 컴퓨터에서 `aws logout --profile mailbox`을 한다.
+When you are done, run `aws logout --profile mailbox` on your computer.
 
-## AWS에 남는 기록
+## Records AWS keeps
 
-대화 내용과 접속한 폰의 IP는 남지 않는다. 아래 기록은 AWS가 기본으로 남기며 끌 수 없다. 보려면 루트나 관리자로 로그인한다. `mailbox-deploy`에는 볼 권한이 없다.
+Message contents and the IP addresses of connected phones are not recorded. AWS keeps the records below by default, and they cannot be turned off. Sign in as root or an administrator to see them. `mailbox-deploy` has no permission to view them.
 
-| 콘솔에서 볼 곳 | 남는 것 | 기간 |
+| Where in the console | What is kept | For how long |
 | --- | --- | --- |
-| CloudTrail → 이벤트 기록 | AWS를 조작한 사람, 시각, IP. 서버 만들기와 Session Manager 접속도 들어간다 | 90일 |
-| CloudWatch → 지표 → EC2 | 서버의 CPU 사용량과 주고받은 데이터의 양 | 5분 단위 63일, 1시간 단위 15개월 |
+| CloudTrail → Event history | Who operated AWS, when, and from which IP. This includes creating the server and Session Manager connections | 90 days |
+| CloudWatch → Metrics → EC2 | The server's CPU use and the amount of data sent and received | 63 days at 5-minute detail, 15 months at 1-hour detail |
 
-**데이터 양의 그래프로 대화한 시간대를 짐작할 수 있다.** 쓰는 사람이 적을수록 잘 드러난다. 누구와 무엇을 이야기했는지는 알 수 없다.
+**The graph of data volume can reveal what time of day people talk.** The fewer people use the server, the clearer it is. It does not show who talked to whom or about what.
 
-아래는 꺼져 있어야 한다.
+These should stay off:
 
-- **VPC 플로우 로그:** 접속한 IP를 남긴다
-- **Session Manager의 CloudWatch, S3 로깅:** 켜면 `msgctl invite`가 보여 준 초대까지 남는다
-- **CloudTrail 추적(Trails):** 조작 기록을 90일 넘게 남긴다
+- **VPC flow logs:** they record the IP addresses that connect
+- **CloudWatch and S3 logging for Session Manager:** when on, even the invites shown by `msgctl invite` are recorded
+- **CloudTrail trails:** they keep operation records for longer than 90 days
 
-## 서버 없애기
+## Remove the server
 
-모든 가입자의 대화가 사라지고 되돌릴 수 없다. 실수로 지우지 않도록 고정 IP와 디스크를 잠가 두었으므로 먼저 푼다.
+This erases every member's chats and cannot be undone. The fixed IP and the disk are locked against accidental deletion, so unlock them first.
 
-1. `main.tf`에서 `prevent_destroy = true` 두 곳을 `false`로 바꾼다.
-2. 2번과 같이 로그인한 뒤 `terraform destroy`를 실행한다.
-3. AWS 콘솔의 EC2에서 인스턴스, 볼륨, 탄력적 IP가 남지 않았는지 본다. 남으면 요금이 계속 나온다.
-4. 더 쓰지 않을 거면 IAM에서 사용자와 정책 `mailbox-deploy`도 지운다.
+1. In `main.tf`, change `prevent_destroy = true` to `false` in both places.
+2. Sign in as in step 2, then run `terraform destroy`.
+3. In EC2 in the AWS console, check that no instance, volume or Elastic IP is left. Anything left keeps costing money.
+4. If you will not use it again, also delete the `mailbox-deploy` user and policy in IAM.
