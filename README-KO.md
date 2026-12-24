@@ -14,7 +14,7 @@
 
 > **아직 진짜 대화에 쓰면 안 됩니다.** 시험 중입니다.
 
-시험용 앱은 [릴리스 페이지](https://github.com/greyhawk16/thyrida/releases)에서 받습니다. 쓰려면 서버를 운영하는 사람의 초대가 있어야 합니다.
+시험용 앱은 [릴리스 페이지](https://github.com/greyhawk16/thyrida/releases)에서 받습니다. 쓰려면 서버를 운영하는 사람의 초대가 있어야 합니다. 설치하고 쓰는 방법은 [소개 사이트](https://thyrida.amplify.app/ko/)에 있습니다.
 
 ## 간단히
 

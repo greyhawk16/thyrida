@@ -14,7 +14,7 @@ If you know software or security, read the [technical document](TECHNICAL.md). T
 
 > **Do not use it for real conversations yet.** It is still being tested.
 
-The test app is on the [releases page](https://github.com/greyhawk16/thyrida/releases). You need an invite from someone who runs a server to use it.
+The test app is on the [releases page](https://github.com/greyhawk16/thyrida/releases). You need an invite from someone who runs a server to use it. How to install and use it is on the [website](https://thyrida.amplify.app).
 
 ## In short
 
