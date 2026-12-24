@@ -36,12 +36,12 @@ aws --version && session-manager-plugin --version && terraform version
 
 | 권한 | 쓰는 곳 |
 | --- | --- |
-| EC2 만들기 | 서버, 디스크, 고정 IP, 전용 네트워크, 방화벽 |
-| EC2 바꾸기와 지우기 | `Project=mailbox` 태그가 붙은 것만 |
+| EC2 만들기와 연결하기 | 서버, 디스크, 고정 IP, 전용 네트워크, 방화벽. 태그로 막지 않는다 |
+| EC2 끄기와 지우기 | `Project=mailbox` 태그가 붙은 것만 |
 | IAM 역할 | 이름이 `mailbox-`로 시작하는 역할만. 붙일 수 있는 정책은 Session Manager 접속용 하나뿐이다 |
 | Session Manager | 태그가 붙은 서버에 접속하기. SSH 키와 22번 포트는 쓰지 않는다 |
 
-이 계정은 `Project=mailbox` 태그가 붙은 것만 지우거나 접속할 수 있고, 서울 리전 밖에는 아무것도 만들지 못한다. 다른 리전에 만들려면 `deploy-policy.json`의 `ap-northeast-2`를 모두 바꾸고 `terraform apply`에 `-var region=<리전>`을 더한다.
+이 계정은 `Project=mailbox` 태그가 붙은 것만 지우거나 접속할 수 있고, 서울 리전 밖에는 EC2 서버를 만들지 못한다. 하지만 같은 리전에 있는 다른 서버의 방화벽과 설정은 태그가 없어도 바꿀 수 있다. 그래서 메신저 전용 계정을 권한다. 다른 리전에 만들려면 `deploy-policy.json`의 `ap-northeast-2`를 모두 바꾸고 `terraform apply`에 `-var region=<리전>`을 더한다.
 
 ## 2. 서버 만들기
 
