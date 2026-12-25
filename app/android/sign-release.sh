@@ -36,9 +36,10 @@ new_key() {
     local old=$1 saved
     [[ -f $old ]] || die "옛 열쇠 파일이 없어요: $old"
     [[ ! -e $KEY ]] || die "이미 만들었어요. 다시 만들면 이미 나눠 준 앱을 업데이트할 수 없어요: $HOME_DIR"
+    [[ ! -e $LINEAGE ]] || die "전에 만든 증명은 있는데 열쇠가 없어요. 다른 곳에 옮겨 둔 열쇠를 여기에 되돌려 놓으세요: $KEY
+만들다 끊긴 것이 확실할 때만 $LINEAGE 을 직접 지우고 다시 하세요."
     mkdir -p "$HOME_DIR"
-    # 열쇠를 마지막에 옮기므로, 열쇠가 없으면 나머지는 만들다 만 것이다.
-    rm -f "$KEY.tmp" "$LINEAGE.tmp" "$LINEAGE"
+    rm -f "$KEY.tmp" "$LINEAGE.tmp" # 만들다 만 것
     trap 'rm -f "$KEY.tmp" "$LINEAGE.tmp"' EXIT
     saved=$(LC_ALL=C openssl rand -hex 20)
     if command -v pbcopy >/dev/null; then

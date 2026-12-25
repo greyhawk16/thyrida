@@ -878,6 +878,16 @@ class ScreenTest {
         assertTrue(exitReason!!.contains("더는 받아 주지 않아요"))
     }
 
+    @Test
+    fun losingKeysWhileOpenTellsWhy() {
+        joinAndOpen()
+        loseServer()
+        keysFailure = KeysGone()
+        reachable = true
+        compose.waitUntil(10_000) { exited }
+        assertTrue(exitReason!!.contains("키를 쓸 수 없어요"))
+    }
+
     /** 상대가 내 메시지의 번호를 그대로 붙여 보내도 화면이 죽지 않는다. */
     @Test
     fun repeatedMessageNumber() {

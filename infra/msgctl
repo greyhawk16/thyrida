@@ -41,14 +41,26 @@ installed() {
 offer_msgctl() {
     local new=$0.new answer
     docker cp -q "$NAME:/app/msgctl" "$new" 2>/dev/null || return 0
-    if cmp -s "$0" "$new" || [[ ! -t 0 ]]; then
+    # 링크면 보여 준 내용과 나중에 도는 내용이 다를 수 있다.
+    if [[ -L $new || ! -f $new ]]; then
+        rm -rf "$new"
+        echo "Warning: msgctl in this image is not a regular file, so it was not used. Do not trust this image." >&2
+        return 0
+    fi
+    if cmp -s "$0" "$new"; then
         rm -f "$new"
+        return 0
+    fi
+    if [[ ! -t 0 ]]; then
+        rm -f "$new"
+        echo "This version comes with a changed msgctl, but the current one was kept. To review and replace it, run this command again in a terminal."
         return 0
     fi
     echo
     echo "This version comes with a changed msgctl. It runs as root on this server, so look at the changes first:"
-    # 화면을 속이는 제어 문자는 뺀다.
-    diff -u --label "msgctl now" --label "msgctl in $(version "$NAME")" "$0" "$new" | LC_ALL=C tr -d '\000-\010\013-\037\177' || true
+    # 화면을 속이는 제어 문자는 빼고, 글자의 방향을 바꾸거나 보이지 않는 문자는 <?>로 보여 준다.
+    diff -u --label "msgctl now" --label "msgctl in $(version "$NAME")" "$0" "$new" | LC_ALL=C tr -d '\000-\010\013-\037\177' |
+        LC_ALL=C sed 's/\xe2\x80[\x8b-\x8f\xaa-\xae]/<?>/g; s/\xe2\x81[\xa0-\xaf]/<?>/g; s/\xd8\x9c/<?>/g; s/\xef\xbb\xbf/<?>/g; s/\xc2[\x80-\x9f]/<?>/g' || true
     read -rp "Type yes to replace msgctl, or press Enter to keep the current one: " answer || true
     if [[ ${answer:-} == yes ]]; then
         # 도는 중인 파일을 덮지 않게 이름만 바꾼다.

@@ -23,6 +23,7 @@ import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Invite
 import mailbox.core.InviteCheck
+import mailbox.core.KeysGone
 import mailbox.core.LinkLost
 import mailbox.core.Message
 import mailbox.core.OutboxFull
@@ -109,6 +110,8 @@ class Session(
                 end(tr("서버가 이 계정을 더는 받아 주지 않아요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."))
             } catch (_: VaultRolledBack) {
                 rolledBack()
+            } catch (_: KeysGone) {
+                end(NO_KEYS)
             }
         }
     }
