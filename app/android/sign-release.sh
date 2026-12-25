@@ -53,9 +53,10 @@ new_key() {
     [[ $PASS == "$saved" ]] || die "비밀번호가 달라요. 아무것도 만들지 않았어요. 처음부터 다시 하세요."
     keytool -genkeypair -keystore "$KEY.tmp" -storetype PKCS12 -alias $ALIAS -keyalg RSA -keysize 4096 -validity 18250 \
         -dname "CN=Thyrida" -storepass:env PASS -keypass:env PASS || die "열쇠를 만들지 못했어요. 까닭은 위에 있어요."
+    # permission이 없으면 옛 앱 위에 덮어 설치되지 않는다. AndroidX가 앱에 넣는 자기만의 권한을 새 서명이 다시 선언하지 못한다.
     "$APKSIGNER" rotate --out "$LINEAGE.tmp" \
         --old-signer --ks "$old" --ks-key-alias androiddebugkey --ks-pass pass:android \
-        --set-installed-data true --set-shared-uid false --set-permission false --set-rollback false --set-auth false \
+        --set-installed-data true --set-shared-uid false --set-permission true --set-rollback false --set-auth false \
         --new-signer --ks "$KEY.tmp" --ks-key-alias $ALIAS --ks-pass env:PASS || die "옛 열쇠에서 넘어오는 증명을 만들지 못했어요. 까닭은 위에 있어요."
     mv "$LINEAGE.tmp" "$LINEAGE"
     mv "$KEY.tmp" "$KEY"
