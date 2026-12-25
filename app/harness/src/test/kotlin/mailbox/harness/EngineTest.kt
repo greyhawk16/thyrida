@@ -316,6 +316,61 @@ class EngineTest {
     }
 
     @Test
+    @DisplayName("대화가 있는 연결을 취소하다 어느 단계에서 종료돼도, 다시 켜면 끝까지 취소한다")
+    fun cancelledInviteSurvivesKill() {
+        var step = 0
+        while (cancelKilledAt(step) != null) step++
+        assertTrue(step >= 3)
+    }
+
+    /** 취소하는 동안 [killAt]번째로 지나는 단계에서 죽인다. 그 전에 끝나면 null. */
+    private fun cancelKilledAt(killAt: Int): Step? = World(Files.createTempDirectory("conflict")).use { world ->
+        runBlocking {
+            val a = Phone(world, "a")
+            val b = Phone(world, "b")
+            val c = Phone(world, "c")
+            listOf(a, b, c).forEach { it.connect() }
+            val invite = a.engine.createInvite("b")
+            b.onStep = { if (it == Step.OFFER_ACCEPTED) throw Killed(it) }
+            assertThrows<Killed> { runBlocking { b.engine.acceptInvite(invite, "a") } }
+            c.engine.acceptInvite(invite, "a")
+            a.engine.sync()
+            c.engine.sync()
+            a.open("b")
+            a.engine.send(a.id("b"), "하나")
+            c.engine.sync()
+            c.open("a")
+            c.engine.send(c.id("a"), "둘")
+            a.engine.sync()
+            assertEquals(2, a.texts("b").size)
+            b.onStep = {}
+            b.restart()
+            b.connect()
+
+            var passed = 0
+            var killed: Step? = null
+            a.onStep = {
+                if (passed++ == killAt) {
+                    killed = it
+                    throw Killed(it)
+                }
+            }
+            try {
+                a.engine.sync()
+            } catch (_: Killed) {
+                a.onStep = {}
+                a.restart()
+                a.connect()
+            }
+            a.onStep = {}
+            assertNull(a.contact("b"), "$killed")
+            assertEquals(1, a.conflicts, "$killed")
+            assertEquals(0, a.engine.pendingInvites().size)
+            killed
+        }
+    }
+
+    @Test
     @DisplayName("서버에 저장된 것에는 신원 키가 없다")
     fun serverNeverSeesIdentityKey() = runBlocking {
         a.connect()
