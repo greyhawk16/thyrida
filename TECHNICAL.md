@@ -22,7 +22,7 @@ To keep past chats from being exposed when a phone is lost, they are encrypted a
 
 To set up a server, see [`infra/README.md`](infra/README.md). `app/android` is part of the build only when the Android SDK is present (`ANDROID_HOME` or `local.properties`).
 
-Code comments and commit messages are in Korean.
+Code comments are in Korean. The Korean documents (`-KO.md`) are the reference: change both languages in the same commit, and if they differ, the Korean one is right.
 
 ## Tests
 
@@ -31,6 +31,11 @@ You need JDK 21 or later.
 ```
 ./gradlew test
 ```
+
+Every push to `main` runs these tests, `ScreenTest` and `volume-check.sh` on GitHub ([`tests.yml`](.github/workflows/tests.yml)). Tests that need an emulator or a phone run only by hand.
+
+Gradle checks every library and tool it downloads against the hashes in `gradle/verification-metadata.xml`. After changing a version, run the command below and look at what changed in that file. Gradle records only the build tool (`aapt2`) for your own OS, so when the Android Gradle plugin changes, add the ones for macOS and Linux yourself.
+`./gradlew --write-verification-metadata sha256 :server:installDist :app:harness:testClasses :app:android:compileTrialUnitTestKotlin :app:android:phoneTestKit`
 
 The bar is: “killing the process between any two steps never loses or duplicates a regular message and never reuses a message key.” Two tests check this.
 

@@ -22,6 +22,8 @@
 
 서버를 만드는 방법은 [`infra/README-KO.md`](infra/README-KO.md)에 있다. `app/android`는 Android SDK가 있을 때만(`ANDROID_HOME`이나 `local.properties`) 빌드에 들어간다.
 
+문서는 한국어판(`-KO.md`)이 기준이다. 두 언어를 한 커밋에서 함께 고치고, 서로 다르면 한국어판이 맞다.
+
 ## 시험
 
 JDK 21 이상이 필요하다.
@@ -29,6 +31,11 @@ JDK 21 이상이 필요하다.
 ```
 ./gradlew test
 ```
+
+`main`에 올릴 때마다 GitHub에서 이 시험과 `ScreenTest`, `volume-check.sh`가 저절로 돈다([`tests.yml`](.github/workflows/tests.yml)). 에뮬레이터나 폰이 필요한 시험은 직접 돌려야 한다.
+
+Gradle은 내려받는 라이브러리와 도구를 모두 `gradle/verification-metadata.xml`의 해시와 비교한다. 버전을 바꾸면 아래 명령을 돌리고, 그 파일에서 무엇이 바뀌었는지 본다. 빌드 도구(`aapt2`)는 돌린 컴퓨터의 OS용만 적히므로, Android Gradle 플러그인을 바꾸면 macOS용과 Linux용을 직접 채운다.
+`./gradlew --write-verification-metadata sha256 :server:installDist :app:harness:testClasses :app:android:compileTrialUnitTestKotlin :app:android:phoneTestKit`
 
 통과 기준은 "모든 단계 사이에서 강제 종료해도 일반 메시지의 유실과 중복, 메시지 키 재사용이 없다"이다. 두 가지 방법으로 확인한다.
 

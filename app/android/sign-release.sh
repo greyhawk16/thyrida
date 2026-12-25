@@ -18,6 +18,9 @@ find_apksigner() {
 }
 APKSIGNER=$(find_apksigner)
 [[ -n $APKSIGNER ]] || die "apksigner를 찾지 못했어요. ANDROID_HOME을 정해 주세요."
+# 비밀번호를 만든 뒤에 멈추지 않게 먼저 본다. 맥에는 Java가 없어도 keytool이라는 이름은 있다.
+WHY=$("$APKSIGNER" version 2>&1) && WHY=$(keytool -help 2>&1) || die "Java(JDK)를 쓸 수 없어요.
+$WHY"
 
 ask() {
     printf '%s' "$1" >&2
@@ -32,8 +35,11 @@ fingerprint() { "$APKSIGNER" verify --print-certs "$1" 2>/dev/null | sed -n 's/^
 new_key() {
     local old=$1 saved
     [[ -f $old ]] || die "옛 열쇠 파일이 없어요: $old"
-    [[ ! -e $KEY && ! -e $LINEAGE ]] || die "이미 만들었어요. 다시 만들면 이미 나눠 준 앱을 업데이트할 수 없어요: $HOME_DIR"
+    [[ ! -e $KEY ]] || die "이미 만들었어요. 다시 만들면 이미 나눠 준 앱을 업데이트할 수 없어요: $HOME_DIR"
     mkdir -p "$HOME_DIR"
+    # 열쇠를 마지막에 옮기므로, 열쇠가 없으면 나머지는 만들다 만 것이다.
+    rm -f "$KEY.tmp" "$LINEAGE.tmp" "$LINEAGE"
+    trap 'rm -f "$KEY.tmp" "$LINEAGE.tmp"' EXIT
     saved=$(LC_ALL=C openssl rand -hex 20)
     if command -v pbcopy >/dev/null; then
         printf '%s' "$saved" | pbcopy
@@ -46,13 +52,13 @@ new_key() {
     ask "저장한 비밀번호를 비밀번호 관리자에서 다시 복사해 붙여 넣고 Enter: "
     [[ $PASS == "$saved" ]] || die "비밀번호가 달라요. 아무것도 만들지 않았어요. 처음부터 다시 하세요."
     keytool -genkeypair -keystore "$KEY.tmp" -storetype PKCS12 -alias $ALIAS -keyalg RSA -keysize 4096 -validity 18250 \
-        -dname "CN=Thyrida" -storepass:env PASS -keypass:env PASS 2>/dev/null
+        -dname "CN=Thyrida" -storepass:env PASS -keypass:env PASS || die "열쇠를 만들지 못했어요. 까닭은 위에 있어요."
     "$APKSIGNER" rotate --out "$LINEAGE.tmp" \
         --old-signer --ks "$old" --ks-key-alias androiddebugkey --ks-pass pass:android \
         --set-installed-data true --set-shared-uid false --set-permission false --set-rollback false --set-auth false \
-        --new-signer --ks "$KEY.tmp" --ks-key-alias $ALIAS --ks-pass env:PASS
-    mv "$KEY.tmp" "$KEY"
+        --new-signer --ks "$KEY.tmp" --ks-key-alias $ALIAS --ks-pass env:PASS || die "옛 열쇠에서 넘어오는 증명을 만들지 못했어요. 까닭은 위에 있어요."
     mv "$LINEAGE.tmp" "$LINEAGE"
+    mv "$KEY.tmp" "$KEY"
     if command -v pbcopy >/dev/null; then printf '' | pbcopy; fi
     echo "만들었어요: $KEY"
     echo "이 파일과 $LINEAGE 을 다른 곳(USB, 비밀번호 관리자의 첨부 파일)에도 복사해 두세요."
@@ -60,7 +66,8 @@ new_key() {
 
 sign() {
     local in=$1 out=$2
-    [[ -f $KEY && -f $LINEAGE ]] || die "먼저 new-key로 열쇠를 만드세요."
+    [[ -f $KEY ]] || die "열쇠가 없어요. 만든 적이 없으면 new-key로 만들고, 만들었으면 복사해 둔 것을 여기에 두세요: $KEY"
+    [[ -f $LINEAGE ]] || die "옛 열쇠에서 넘어온 증명이 없어요. 복사해 둔 것을 여기에 두세요: $LINEAGE"
     [[ -f $in ]] || die "APK가 없어요: $in"
     [[ ! -e $out ]] || die "이미 있어요: $out"
     ask "비밀번호 관리자에서 서명 열쇠의 비밀번호를 붙여 넣고 Enter: "

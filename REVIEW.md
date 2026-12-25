@@ -24,7 +24,7 @@ Review rules for this repository. PR Review Lite's Codex review reads this file 
 
 ## 검사 / Checks
 
-PR마다 저절로 도는 검사는 없다. `.github/workflows/server-image.yml`은 `infra/VERSION`이 바뀔 때만 서버를 시험한다. 그래서 리뷰하는 쪽이 직접 돌리고, 돌리지 않은 것은 "확인하지 않음"이라고 적는다.
+`main`에 올릴 때와 PR마다 `.github/workflows/tests.yml`이 아래의 처음 두 줄과 `volume-check.sh`를 돌린다. 나머지는 리뷰하는 쪽이 직접 돌리고, 돌리지 않은 것은 "확인하지 않음"이라고 적는다.
 
 - 모든 변경: `./gradlew test` (JDK 21. Android SDK가 없으면 앱의 화면 시험은 빠진다)
 - 앱 화면: `./gradlew :app:android:testTrialUnitTest` (Android SDK 필요)
