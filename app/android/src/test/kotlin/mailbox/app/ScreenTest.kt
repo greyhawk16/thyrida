@@ -37,6 +37,7 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -96,7 +97,10 @@ class ScreenTest {
     private val dir = Files.createTempDirectory("screens")
     private var now = System.currentTimeMillis()
     private val core = Core(dir.resolve("server"), { now }, capacity = 8)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** 진짜 앱이라면 앱을 끝냈을 예외. */
+    private val crashes = CopyOnWriteArrayList<Throwable>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> crashes += e })
+    @Volatile private var answerDelayMs = 0L
     private var reachable = true
     @Volatile private var exited = false
     @Volatile private var exitReason: String? = null
@@ -121,7 +125,7 @@ class ScreenTest {
         override fun openDatabase(key: ByteArray) = JdbcDb(dir.resolve("me.db"), durable = false)
         override fun deleteDatabase() = listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("me.db$it")) }
         override suspend fun dial(url: String, listener: LinkListener, unverified: Boolean) =
-            if (reachable) LoopbackLink(core, listener) { if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE }.also(links::add) else throw LinkLost()
+            if (reachable) LoopbackLink(core, listener) { Thread.sleep(answerDelayMs); if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE }.also(links::add) else throw LinkLost()
         override fun exit(reason: String?) {
             exited = true
             exitReason = reason
@@ -149,6 +153,7 @@ class ScreenTest {
         scope.cancel()
         core.close()
         dir.toFile().deleteRecursively()
+        assertEquals(emptyList<Throwable>(), crashes)
     }
 
     private fun start(offlineLimitMs: Long = 30_000) {
@@ -591,6 +596,54 @@ class ScreenTest {
         field("메시지").performTextInput("방금 왔어")
         compose.onNodeWithContentDescription("보내기").performClick()
         see("받음")
+    }
+
+    /** 지우고 켜는 도중이나 누르자마자 나가도 설정은 켜진다. */
+    @Test
+    fun leavingWhileTurningOnBurn() {
+        joinAndOpen()
+        meetFriend()
+        val session = (messenger.stage.value as Stage.Open).session
+        val id = session.view.value.people.single().contact.id
+        for (wait in listOf(0L, 60L)) {
+            repeat(3) { friendSends("지울 말 $it") }
+            session.go(Page.Chat(id))
+            compose.waitUntil(5_000) { session.view.value.messages.size == 3 }
+            answerDelayMs = 40
+            session.setBurn(id, on = true, deleteFirst = true)
+            Thread.sleep(wait)
+            session.back()
+            compose.waitUntil(5_000) { session.view.value.person(id)!!.contact.let { it.burn && !it.burnPending } }
+            answerDelayMs = 0
+            session.go(Page.Chat(id))
+            session.send(id, "남지 않을 말") {}
+            compose.waitUntil(5_000) { session.view.value.messages.singleOrNull()?.burn == true }
+            session.setBurn(id, on = false)
+            compose.waitUntil(5_000) { session.view.value.person(id)!!.contact.let { !it.burn && !it.burnPending } }
+            runBlocking { friend.confirmBurnStopped(friend.contacts().single().id) }
+            session.back()
+        }
+    }
+
+    /** 보내자마자 나가도 앱이 꺼지지 않고, 보냈다고 한 것은 남아 있다. */
+    @Test
+    fun leavingRightAfterSending() {
+        joinAndOpen()
+        meetFriend()
+        val session = (messenger.stage.value as Stage.Open).session
+        val id = session.view.value.people.single().contact.id
+        val sent = CopyOnWriteArrayList<String>()
+        val answered = CopyOnWriteArrayList<String>()
+        answerDelayMs = 5
+        repeat(15) { i ->
+            session.go(Page.Chat(id))
+            session.send(id, "말 $i") { ok -> if (ok) sent += "말 $i"; answered += "말 $i" }
+            Thread.sleep(i * 3L)
+            session.back()
+            compose.waitUntil(5_000) { answered.size == i + 1 }
+        }
+        session.go(Page.Chat(id))
+        compose.waitUntil(5_000) { session.view.value.messages.map { it.text } == sent.toList() }
     }
 
     /** 열자마자 보내도, 닫자마자 다시 열어도 대화는 열려 있다. */

@@ -180,7 +180,7 @@ private class Scenario(seed: Int) : AutoCloseable {
             in 80 until 84 -> p.contact(peer.name)?.let { p.engine.closeConversation(it.id) }
             in 84 until 90 -> online(p) {
                 val c = p.contact(peer.name)?.takeIf { it.connected } ?: return@online
-                p.engine.openConversation(c.id)
+                if (rnd.nextBoolean()) p.engine.openConversation(c.id)
                 p.engine.setBurn(c.id, rnd.nextBoolean())
             }
             in 90 until 92 -> online(p) { delete(p, peer) }

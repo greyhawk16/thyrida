@@ -504,7 +504,9 @@ class Engine(
     }
 
     /** 돌아왔으면 서버가 덮어쓰기를 확인한 것이다. */
-    suspend fun deleteConversation(contact: Long) = online {
+    suspend fun deleteConversation(contact: Long) = online { wipe(contact) }
+
+    private suspend fun wipe(contact: Long) {
         burns[contact]?.clear()
         vault.delete(contact)
     }
@@ -535,17 +537,19 @@ class Engine(
         transmitting { handshake() }
     }
 
-    /** burn-after-read를 켜거나 끄고 상대 앱에도 알린다. */
-    suspend fun setBurn(contact: Long, on: Boolean) = online {
-        // 기다리는 burn 메시지를 풀기 전에 세션을 계속 돌리면 그 메시지의 키가 버려진다.
-        check(contact in burns) { "conversation is not open" }
+    /**
+     * burn-after-read를 켜거나 끄고 상대 앱에도 알린다. 대화가 열려 있지 않아도 된다.
+     * [deleteFirst]면 지난 대화를 먼저 지운다. 지우지 못하고 끊기면 설정도 바꾸지 않으므로 다시 부르면 된다.
+     */
+    suspend fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = online {
+        if (deleteFirst) wipe(contact)
         drain(contact)
-        val p = store.peer(contact)!!
+        val p = store.peer(contact) ?: return@online
         if (p.burn != on) {
             db.tx { store.setBurn(contact, on, p.burnRev + 1, randomId(Envelope.ID_SIZE)) }
             probe.at(Step.SETTING_SAVED)
             events.onContactChanged(contact)
-            transmitting { flushSetting(contact) }
+            transmitting { flush(contact) }
         }
     }
 

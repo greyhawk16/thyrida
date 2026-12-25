@@ -18,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.onFailure
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mailbox.protocol.Limits
@@ -33,6 +32,7 @@ import mailbox.protocol.ServerPhrase
 import mailbox.protocol.Wire
 import mailbox.protocol.Words
 import mailbox.protocol.hex
+import org.sqlite.SQLiteException
 import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Path
@@ -41,6 +41,7 @@ import java.util.logging.LogManager
 import java.util.logging.Logger
 import kotlin.io.path.Path
 import kotlin.system.exitProcess
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** 연결마다 메모리에서만 재는 전송 속도 제한. 넘으면 끊지 않고 천천히 받는다. */
@@ -56,8 +57,31 @@ private class Throttle(private val perSecond: Double, private val burst: Double)
     }
 }
 
+/** 5분 동안 한 번도 되지 않으면 다시 켜야 풀리는 문제로 본다. */
+internal const val HOUSEKEEPING_TRIES = 30
+
+/**
+ * [work]를 [every]마다 되풀이한다. 한 번 실패했다고 멈추면 만료된 봉투와 지운 흔적이 디스크에 남는다.
+ * 잇달아 [HOUSEKEEPING_TRIES]번 실패하면 [stuck]을 부른다.
+ */
+internal suspend fun keepHouse(work: () -> Unit, every: Duration, stuck: () -> Unit) {
+    var failures = 0
+    while (true) {
+        try {
+            work()
+            failures = 0
+        } catch (e: Throwable) {
+            failures++
+            // 메시지에는 경로나 값이 들어 있을 수 있어 종류만 남긴다. 같은 실패로 로그를 채우지 않는다.
+            if (failures == 1) System.err.println("Housekeeping failed: ${(e as? SQLiteException)?.resultCode ?: e.javaClass.simpleName}")
+            if (failures % HOUSEKEEPING_TRIES == 0) stuck()
+        }
+        delay(every)
+    }
+}
+
 /** [tls]가 없으면 이 컴퓨터 안에서만 접속할 수 있다. 시험에서만 쓴다. */
-fun startServer(core: Core, port: Int, tls: Tls? = null, gate: Gate = Gate()): EmbeddedServer<*, *> = embeddedServer(Netty, configure = {
+fun startServer(core: Core, port: Int, tls: Tls? = null, gate: Gate = Gate(), stuck: () -> Unit = {}): EmbeddedServer<*, *> = embeddedServer(Netty, configure = {
     configureBootstrap = { handler(gate) }
     if (tls == null) {
         connector {
@@ -77,12 +101,7 @@ fun startServer(core: Core, port: Int, tls: Tls? = null, gate: Gate = Gate()): E
         timeout = 20.seconds
         maxFrameSize = Limits.FRAME_LOCKED.toLong()
     }
-    launch(Dispatchers.IO) {
-        while (isActive) {
-            core.housekeeping()
-            delay(10.seconds)
-        }
-    }
+    launch(Dispatchers.IO) { keepHouse(core::housekeeping, 10.seconds, stuck) }
     routing {
         webSocket("/v1") {
             // 받는 쪽이 너무 느려 넘치면 끊는다. 알림만 버리면 앱이 새 메시지를 모르고 지나간다.
@@ -162,7 +181,11 @@ private fun run(dir: Path, port: Int) {
     val tls = Tls.open(dir)
     val core = Core(dir, fingerprint = tls.fingerprint)
     Admin.listen(core, dir)
-    startServer(core, port, tls).start(wait = true)
+    // Docker가 다시 켠다.
+    startServer(core, port, tls) {
+        System.err.println("Housekeeping keeps failing. Restarting.")
+        Runtime.getRuntime().halt(1)
+    }.start(wait = true)
 }
 
 private fun invite(dir: Path, host: String, out: PrintStream) {

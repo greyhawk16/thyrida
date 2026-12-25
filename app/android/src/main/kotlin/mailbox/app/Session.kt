@@ -107,10 +107,13 @@ class Session(
             } catch (_: AccessRefused) {
                 end(tr("서버가 이 계정을 더는 받아 주지 않아요. 원격으로 지웠을 수도 있고, 서버에 문제가 생겼을 수도 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."))
             } catch (_: VaultRolledBack) {
-                end(tr("서버가 예전 대화 보관함을 돌려줬어요. 서버가 백업에서 복구됐거나 누군가 고쳤을 수 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."))
+                rolledBack()
             }
         }
     }
+
+    private fun rolledBack() =
+        end(tr("서버가 예전 대화 보관함을 돌려줬어요. 서버가 백업에서 복구됐거나 누군가 고쳤을 수 있어요. 서버를 운영하는 사람에게 먼저 확인해 주세요."))
 
     fun forget() = access.forget()
 
@@ -226,7 +229,14 @@ class Session(
      * 엔진에 열린 대화를 화면에 맞춘다. 여러 스레드가 부르므로 차례를 지키고, 보내기 전에도 불러 열린 것을 확인한다.
      * 연결이 끊겨 열지 못했으면 다시 연결됐을 때 연다.
      */
-    private suspend fun followPage(): Long? = opening.withLock {
+    private suspend fun followPage(): Long? = opening.withLock { follow() }
+
+    /** [contact]의 대화를 보고 있으면 [body]가 끝날 때까지 닫히지 않게 붙들고 실행한다. 보고 있지 않으면 false. */
+    private suspend fun inChat(contact: Long, body: suspend () -> Unit): Boolean = opening.withLock {
+        (follow() == contact).also { if (it) body() }
+    }
+
+    private suspend fun follow(): Long? {
         val chat = state.value.chat
         if (opened != chat) {
             opened?.let { engine.closeConversation(it) }
@@ -237,7 +247,7 @@ class Session(
             engine.openConversation(chat)
             ready = true
         }
-        chat
+        return chat
     }
 
     private fun home() {
@@ -248,10 +258,7 @@ class Session(
     fun send(contact: Long, text: String, done: (Boolean) -> Unit) = act(tr("연결이 끊겨서 보냈는지 알 수 없어요. 다시 연결되면 대화에 있는지 확인해 주세요.")) {
         var stored = false
         try {
-            if (followPage() == contact) {
-                engine.send(contact, text)
-                stored = true
-            }
+            stored = inChat(contact) { engine.send(contact, text) }
         } catch (_: BurnStopped) {
             // 화면에 알림이 뜨고, 쓰던 글은 입력창에 남는다.
         } finally {
@@ -259,11 +266,7 @@ class Session(
         }
     }
 
-    fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act {
-        if (followPage() != contact) return@act
-        if (deleteFirst) engine.deleteConversation(contact)
-        engine.setBurn(contact, on)
-    }
+    fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act { engine.setBurn(contact, on, deleteFirst) }
 
     fun confirmBurnStopped(contact: Long) = act { engine.confirmBurnStopped(contact) }
 
@@ -377,6 +380,8 @@ class Session(
                 if (lost != null) notify(lost)
             } catch (_: OutboxFull) {
                 notify(tr("보내지 못한 메시지가 너무 많아요. 연결을 확인해 주세요."))
+            } catch (_: VaultRolledBack) {
+                rolledBack()
             }
             mark()
         }

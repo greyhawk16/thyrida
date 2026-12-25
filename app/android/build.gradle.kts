@@ -13,8 +13,8 @@ android {
         applicationId = "mailbox.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.33"
+        versionCode = 34
+        versionName = "0.34"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -27,6 +27,7 @@ android {
 
     buildTypes {
         // 디버그 빌드는 USB로 이은 컴퓨터가 루트 없이 앱의 파일과 메모리를 읽을 수 있으므로 폰에 설치하지 않는다.
+        // 공개하거나 폰에 설치할 때는 sign-release.sh로 배포용 열쇠를 써서 다시 서명한다.
         release { signingConfig = signingConfigs.getByName("debug") }
         // 배포용과 같고, TLS가 없는 시험용 서버에 접속하는 것만 더한다.
         create("trial") {

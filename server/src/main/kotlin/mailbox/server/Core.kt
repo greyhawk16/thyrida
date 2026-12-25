@@ -85,12 +85,12 @@ class Core(
     /** 가입 초대. 비밀은 한 번만 보여 주고 서버에는 해시만 둔다. */
     fun invite(): ByteArray = members.invite(clock())
 
-    /** 만료된 봉투를 지우고 저널을 덮는다. 서버가 짧은 간격으로 부른다. */
+    /** 만료된 봉투를 지우고 저널을 덮는다. 서버가 짧은 간격으로 부른다. 하나가 실패해도 나머지는 하고, 실패한 것을 던진다. */
     fun housekeeping() {
-        mailboxes.expire(today())
-        mailboxes.scrub()
-        members.expireInvites(clock())
-        members.scrub()
+        val failed = listOf(
+            { mailboxes.expire(today()) }, mailboxes::scrub, { members.expireInvites(clock()) }, members::scrub,
+        ).mapNotNull { runCatching(it).exceptionOrNull() }
+        failed.firstOrNull()?.let { throw it }
     }
 
     override fun close() {

@@ -121,6 +121,39 @@ class EngineTest {
     }
 
     @Test
+    @DisplayName("대화가 닫혀 있어도 지난 대화를 지우고 burn을 켤 수 있고, 열지 않은 burn은 그대로 읽힌다")
+    fun burnTurnsOnInClosedConversation() = connected {
+        a.open("b")
+        a.engine.send(a.id("b"), "일반")
+        a.engine.setBurn(a.id("b"), true)
+        a.engine.send(a.id("b"), "비밀")
+        a.engine.setBurn(a.id("b"), false)
+        b.engine.sync()
+        assertEquals(listOf("일반"), b.texts("a"))
+        b.engine.setBurn(b.id("a"), true, deleteFirst = true)
+        assertTrue(b.fullHistory("a").isEmpty())
+        assertTrue(b.contact("a")!!.burn)
+        b.open("a")
+        assertEquals("비밀", b.shownBurns.single().text)
+        a.engine.sync()
+        assertTrue(a.contact("b")!!.burn)
+    }
+
+    @Test
+    @DisplayName("지우다가 끊기면 burn 설정도 그대로다")
+    fun burnStaysOffWhenDeletionFails() = connected {
+        b.open("a")
+        b.engine.send(b.id("a"), "일반")
+        b.onStep = { if (it == Step.DELETE_MARKED) throw LinkLost() }
+        assertThrows<LinkLost> { runBlocking { b.engine.setBurn(b.id("a"), true, deleteFirst = true) } }
+        assertFalse(b.contact("a")!!.burn)
+        b.onStep = {}
+        b.connect()
+        b.engine.setBurn(b.id("a"), true, deleteFirst = true)
+        assertTrue(b.fullHistory("a").isEmpty() && b.contact("a")!!.burn)
+    }
+
+    @Test
     @DisplayName("열지 않은 burn을 둔 채 자동 재전송과 새 메시지가 번갈아 이어져도 burn을 풀 수 있다")
     fun burnSurvivesRepeatedResends() = connected {
         a.open("b")
