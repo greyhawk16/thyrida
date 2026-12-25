@@ -2,9 +2,12 @@ package mailbox.app
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import mailbox.core.DeviceKeys
+import mailbox.core.KeysBusy
+import mailbox.core.KeysGone
 import java.security.Key
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -12,12 +15,36 @@ import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * 키 저장소는 다른 프로세스와 칩을 거치므로 잠시 답하지 않을 때가 있다. 몇 번 다시 해 보고, 키를 잃은 것과 구별해서 알린다.
+ * @throws KeysGone 키가 없거나, 못 쓰게 됐거나, 키가 달라 풀리지 않으면
+ * @throws KeysBusy 그 밖의 까닭으로 계속 안 되면
+ */
+internal fun <T> patiently(waits: LongArray = longArrayOf(200, 500, 1000, 2000), body: () -> T): T {
+    var tries = 0
+    while (true) {
+        try {
+            return body()
+        } catch (e: KeysGone) {
+            throw e
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            throw KeysGone(e)
+        } catch (e: AEADBadTagException) {
+            throw KeysGone(e)
+        } catch (e: Exception) {
+            if (tries == waits.size) throw KeysBusy(e)
+            Thread.sleep(waits[tries++])
+        }
+    }
+}
 
 /**
  * 보안 칩 안에만 있는 키 세 개. 앱도 꺼낼 수 없다.
@@ -31,7 +58,7 @@ class KeystoreKeys(prefix: String = "mailbox") : DeviceKeys {
 
     override fun exists() = store.containsAlias(wrapping)
 
-    override fun create() {
+    override fun create() = patiently {
         preferStrongBox(signing, KeyProperties.PURPOSE_SIGN, {
             setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             setDigests(KeyProperties.DIGEST_SHA256)
@@ -61,27 +88,35 @@ class KeystoreKeys(prefix: String = "mailbox") : DeviceKeys {
 
     override fun destroy() = listOf(mac, wrapping, signing).forEach(store::deleteEntry)
 
-    override val publicKey: ByteArray get() = store.getCertificate(signing).publicKey.encoded
+    override val publicKey: ByteArray get() = patiently { store.getCertificate(signing).publicKey.encoded }
 
-    override fun sign(data: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run {
-        initSign(key(signing) as PrivateKey)
-        update(data)
-        sign()
+    override fun sign(data: ByteArray): ByteArray = patiently {
+        Signature.getInstance("SHA256withECDSA").run {
+            initSign(key(signing) as PrivateKey)
+            update(data)
+            sign()
+        }
     }
 
-    override fun hmac(data: ByteArray): ByteArray = Mac.getInstance("HmacSHA256").run {
-        init(key(mac))
-        doFinal(data)
+    override fun hmac(data: ByteArray): ByteArray = patiently {
+        Mac.getInstance("HmacSHA256").run {
+            init(key(mac))
+            doFinal(data)
+        }
     }
 
-    override fun wrap(plain: ByteArray): ByteArray = Cipher.getInstance(AES_GCM).run {
-        init(Cipher.ENCRYPT_MODE, key(wrapping))
-        iv + doFinal(plain)
+    override fun wrap(plain: ByteArray): ByteArray = patiently {
+        Cipher.getInstance(AES_GCM).run {
+            init(Cipher.ENCRYPT_MODE, key(wrapping))
+            iv + doFinal(plain)
+        }
     }
 
-    override fun unwrap(sealed: ByteArray): ByteArray = Cipher.getInstance(AES_GCM).run {
-        init(Cipher.DECRYPT_MODE, key(wrapping), GCMParameterSpec(128, sealed, 0, IV_SIZE))
-        doFinal(sealed, IV_SIZE, sealed.size - IV_SIZE)
+    override fun unwrap(sealed: ByteArray): ByteArray = patiently {
+        Cipher.getInstance(AES_GCM).run {
+            init(Cipher.DECRYPT_MODE, key(wrapping), GCMParameterSpec(128, sealed, 0, IV_SIZE))
+            doFinal(sealed, IV_SIZE, sealed.size - IV_SIZE)
+        }
     }
 
     /** 키마다 실제로 어디에 있는지. [KeyProperties]의 `SECURITY_LEVEL_` 값이다. */
@@ -96,7 +131,8 @@ class KeystoreKeys(prefix: String = "mailbox") : DeviceKeys {
         return (SecretKeyFactory.getInstance(key.algorithm, PROVIDER).getKeySpec(key, KeyInfo::class.java) as KeyInfo).securityLevel
     }
 
-    private fun key(alias: String): Key = checkNotNull(store.getKey(alias, null)) { "no key" }
+    /** 키가 정말 없을 때만 null이 온다. 저장소가 답하지 않으면 예외가 난다. `containsAlias`는 둘을 구별하지 않는다. */
+    private fun key(alias: String): Key = store.getKey(alias, null) ?: throw KeysGone()
 
     private companion object {
         const val PROVIDER = "AndroidKeyStore"

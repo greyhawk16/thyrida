@@ -1,8 +1,9 @@
 package mailbox.app
 
-import android.os.Looper
 import android.graphics.Bitmap
+import android.os.Looper
 import android.provider.Settings
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,9 +14,9 @@ import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -30,13 +31,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
-import java.io.File
-import java.nio.file.Files
-import java.security.MessageDigest
-import java.time.Duration
-import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,9 +43,12 @@ import mailbox.app.ui.App
 import mailbox.app.ui.LocalScanner
 import mailbox.app.ui.WideButton
 import mailbox.core.AtomicStateFile
+import mailbox.core.DeviceKeys
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Invite
+import mailbox.core.KeysBusy
+import mailbox.core.KeysGone
 import mailbox.core.LinkListener
 import mailbox.core.LinkLost
 import mailbox.core.Lock
@@ -75,6 +72,7 @@ import mailbox.server.createInvite
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -85,6 +83,16 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.File
+import java.nio.file.Files
+import java.security.InvalidKeyException
+import java.security.MessageDigest
+import java.security.ProviderException
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.AEADBadTagException
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
 /** 실제 화면과 엔진, 서버를 한 프로세스에서 돌린다. 보안 칩, 카메라, SQLCipher만 다른 것으로 바꿨다. */
 @RunWith(RobolectricTestRunner::class)
@@ -102,6 +110,8 @@ class ScreenTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> crashes += e })
     @Volatile private var answerDelayMs = 0L
     private var reachable = true
+    private var guarded = true
+    @Volatile private var keysFailure: Exception? = null
     @Volatile private var exited = false
     @Volatile private var exitReason: String? = null
     private val links = CopyOnWriteArrayList<LoopbackLink>()
@@ -114,7 +124,15 @@ class ScreenTest {
     private var chosenLanguage: String? = "ko"
 
     private inner class FakePlatform : Platform {
-        override val keys = SoftKeys(dir.resolve("me.keys"))
+        private val soft = SoftKeys(dir.resolve("me.keys"))
+        private fun soft() = soft.also { keysFailure?.let { throw it } }
+        override val keys = object : DeviceKeys by soft {
+            override fun sign(data: ByteArray) = soft().sign(data)
+            override fun hmac(data: ByteArray) = soft().hmac(data)
+            override fun wrap(plain: ByteArray) = soft().wrap(plain)
+            override fun unwrap(sealed: ByteArray) = soft().unwrap(sealed)
+        }
+        override val guarded get() = this@ScreenTest.guarded
         override val state = AtomicStateFile(dir.resolve("me.lock").toFile())
         override val hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) }
         override var language: String? = chosenLanguage
@@ -750,6 +768,60 @@ class ScreenTest {
         field("상대 이름").performTextInput("민서")
         tap("QR 만들기")
         see("대화를 가렸어요")
+    }
+
+    /** 보안 칩이 잠시 답하지 않는 것만으로는 데이터를 지우라고 하지 않는다. */
+    @Test
+    fun busyKeysDoNotOfferWiping() {
+        keysFailure = KeysBusy(Exception())
+        start()
+        messenger.readInvite(ServerInvite("test", core.invite()).encode())
+        messenger.setPassword(PASSWORD)
+        see("보안 칩이 지금 답하지 않아요")
+        keysFailure = null
+        messenger.setPassword(PASSWORD)
+        compose.waitUntil(10_000) { messenger.stage.value is Stage.Open }
+
+        keysFailure = KeysBusy(Exception())
+        messenger.start()
+        see("지금은 열 수 없어요")
+        compose.onAllNodesWithText("이 폰의 데이터 지우기").assertCountEquals(0)
+        picture("32-keys-busy")
+        keysFailure = null
+        tap("다시 시도")
+        compose.waitUntil(5_000) { messenger.stage.value is Stage.Locked }
+
+        keysFailure = KeysBusy(Exception())
+        messenger.tryPassword(PASSWORD)
+        see("보안 칩이 지금 답하지 않아요")
+        assertTrue(messenger.stage.value is Stage.Locked)
+
+        keysFailure = KeysGone()
+        messenger.tryPassword(PASSWORD)
+        see("이 폰의 데이터 지우기")
+    }
+
+    @Test
+    fun retriesBusyKeys() {
+        var tries = 0
+        assertEquals("ok", patiently(longArrayOf(1, 1)) { if (++tries < 3) throw InvalidKeyException() else "ok" })
+        tries = 0
+        assertThrows(KeysBusy::class.java) { patiently(longArrayOf(1, 1)) { tries++; throw ProviderException() } }
+        assertEquals(3, tries)
+        for (gone in listOf(KeyPermanentlyInvalidatedException(), AEADBadTagException())) {
+            tries = 0
+            assertThrows(KeysGone::class.java) { patiently(longArrayOf(1, 1)) { tries++; throw gone } }
+            assertEquals(1, tries)
+        }
+    }
+
+    @Test
+    fun settingsShowMissingGuard() {
+        guarded = false
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        compose.onNodeWithText("메모리 보호가 꺼져 있어요").performScrollTo()
+        picture("33-no-guard")
     }
 
     @Test

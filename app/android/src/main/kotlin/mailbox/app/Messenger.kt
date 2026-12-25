@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mailbox.core.AccessRefused
+import mailbox.core.KeysBusy
+import mailbox.core.KeysGone
 import mailbox.core.LinkListener
 import mailbox.core.LinkLost
 import mailbox.core.Lock
@@ -37,7 +39,10 @@ sealed interface Stage {
     data class Open(val session: Session) : Stage
     data object Destroyed : Stage
 
-    /** 서버에 계정이 없거나 이 폰의 키를 쓸 수 없다. 사용자가 확인하고 직접 지운다. */
+    /** 폰에는 이상이 없는데 지금 열지 못한다. 지우는 단추를 보이지 않는다. */
+    data class NotNow(val reason: String) : Stage
+
+    /** 서버에 계정이 없거나 이 폰의 키가 없어졌다. 사용자가 확인하고 직접 지운다. */
     data class Unusable(val reason: String) : Stage
 }
 
@@ -71,6 +76,12 @@ class Messenger(
     val stage: StateFlow<Stage> = current.asStateFlow()
 
     init {
+        start()
+    }
+
+    /** 폰에 저장된 상태를 읽어 첫 화면을 정한다. */
+    fun start() {
+        current.value = Stage.Loading
         scope.launch {
             current.value = try {
                 when (withContext(io) { lock.state() }) {
@@ -78,8 +89,12 @@ class Messenger(
                     Lock.State.JOINING -> Stage.NewPassword(null)
                     Lock.State.READY -> Stage.Locked()
                 }
+            } catch (_: KeysGone) {
+                Stage.Unusable(NO_KEYS)
+            } catch (_: MalformedException) {
+                Stage.Unusable(NO_KEYS)
             } catch (_: Exception) {
-                Stage.Unusable(tr("이 폰의 보안 칩에 있던 키를 쓸 수 없어요. 키가 없으면 이전 대화는 열 수 없어요."))
+                Stage.NotNow(KEYS_BUSY)
             }
         }
     }
@@ -123,6 +138,12 @@ class Messenger(
             } catch (_: LinkLost) {
                 // 폰에는 이미 가입 중이라고 적혀 있으므로 초대를 다시 읽지 않고 잇는다.
                 current.value = Stage.NewPassword(null, error = NO_SERVER)
+            } catch (_: KeysBusy) {
+                // 가입 중이라고 적기 전이면 초대가 아직 필요하다.
+                val joining = withContext(io) { runCatching { lock.state() != Lock.State.NEW }.getOrDefault(stage.invite == null) }
+                current.value = Stage.NewPassword(stage.invite.takeUnless { joining }, error = KEYS_BUSY)
+            } catch (_: KeysGone) {
+                current.value = Stage.Unusable(NO_KEYS)
             }
         }
     }
@@ -139,6 +160,12 @@ class Messenger(
             withContext(io) { lock.unlock(password.toCharArray()) }
         } catch (_: LinkLost) {
             current.value = Stage.Locked(error = NO_SERVER)
+            return
+        } catch (_: KeysBusy) {
+            current.value = Stage.Locked(error = KEYS_BUSY)
+            return
+        } catch (_: KeysGone) {
+            current.value = Stage.Unusable(NO_KEYS)
             return
         }
         current.value = when (result) {
@@ -193,6 +220,8 @@ class Messenger(
 
     private companion object {
         const val COUNT_FROM = 5
+        val KEYS_BUSY get() = tr("이 폰의 보안 칩이 지금 답하지 않아요. 대화는 지워지지 않았어요. 잠시 뒤에 다시 해 보고, 계속 안 되면 폰을 껐다가 켜 주세요.")
+        val NO_KEYS get() = tr("이 폰의 보안 칩에 있던 키를 쓸 수 없어요. 키가 없으면 이전 대화는 열 수 없어요.")
         val NO_SERVER get() = tr("서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.")
     }
 }

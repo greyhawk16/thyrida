@@ -171,6 +171,12 @@ fun DestroyedPage(onStartOver: () -> Unit) = FocusPage(tr("모두 지웠어요")
 }
 
 @Composable
+fun NotNowPage(reason: String, onRetry: () -> Unit) = FocusPage(tr("지금은 열 수 없어요")) {
+    Text(reason)
+    WideButton(tr("다시 시도"), onClick = onRetry)
+}
+
+@Composable
 fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage(tr("열 수 없어요")) {
     var asking by remember { mutableStateOf(false) }
     Text(reason)

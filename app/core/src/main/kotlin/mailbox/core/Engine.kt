@@ -143,6 +143,8 @@ class Engine(
                 }
             } catch (_: LinkLost) {
                 // 아래에서 기다렸다가 다시 맺는다.
+            } catch (_: KeysBusy) {
+                // 위와 같다.
             }
             disconnect()
             delay(wait)

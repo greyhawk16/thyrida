@@ -81,6 +81,7 @@ class Session(
     private val offlineLimitMs: Long,
 ) : EngineEvents {
     private val scope = parent + SupervisorJob(parent.coroutineContext[Job])
+    val guarded = platform.guarded
     val memberNumber: String = access.member.bytes.hex()
     private val state = MutableStateFlow(View(alert = platform.alert))
     val view: StateFlow<View> = state.asStateFlow()

@@ -31,11 +31,14 @@ interface Platform {
     /** [unverified]의 뜻은 [KtorLink.dial]에 있다. */
     suspend fun dial(url: String, listener: LinkListener, unverified: Boolean = false): Link
 
+    /** 버리는 메모리를 먼저 지우는 장치가 켜졌는지. [Wipe.guard]를 본다. */
+    val guarded: Boolean
+
     /** 메모리에 남은 열쇠와 대화를 덮어쓰고 앱을 끝낸다. [reason]이 있으면 까닭을 알리는 화면을 남긴다. */
     fun exit(reason: String? = null)
 }
 
-class AndroidPlatform(private val context: Context) : Platform {
+class AndroidPlatform(private val context: Context, override val guarded: Boolean = false) : Platform {
     private val dir = context.noBackupFilesDir
     private val database = File(dir, "phone.db")
 

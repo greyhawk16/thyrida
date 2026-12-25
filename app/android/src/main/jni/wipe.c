@@ -303,12 +303,12 @@ static void *help(void *number) {
 }
 
 static void start_helpers(long count) {
-    int started = 0;
+    int made = 0;
     for (long i = 0; i < count; i++) {
         pthread_t thread;
-        if (pthread_create(&thread, NULL, help, (void *)i) == 0) started++;
+        if (pthread_create(&thread, NULL, help, (void *)i) == 0) made++;
     }
-    while (__atomic_load_n(&state.ready, __ATOMIC_ACQUIRE) < started) sleep_ms(1);
+    while (__atomic_load_n(&state.ready, __ATOMIC_ACQUIRE) < made) sleep_ms(1);
 }
 
 static void together(void (*share)(void)) {

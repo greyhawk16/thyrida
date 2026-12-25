@@ -44,6 +44,7 @@ fun App(
             is Stage.Locked -> LockedPage(s, messenger::tryPassword)
             is Stage.Open -> OpenPages(s.session, messenger::lock, messenger::setLanguage)
             Stage.Destroyed -> DestroyedPage(messenger::startOver)
+            is Stage.NotNow -> NotNowPage(s.reason, messenger::start)
             is Stage.Unusable -> UnusablePage(s.reason, messenger::wipe)
         }
     } }

@@ -40,6 +40,16 @@ internal val ENGLISH_TEXTS = mapOf(
         "Too many unsent messages. Check your connection.",
     "이 폰의 보안 칩에 있던 키를 쓸 수 없어요. 키가 없으면 이전 대화는 열 수 없어요." to
         "The key in this phone's security chip can no longer be used. Without it, past messages cannot be opened.",
+    "지금은 열 수 없어요" to
+        "Cannot open right now",
+    "다시 시도" to
+        "Try again",
+    "이 폰의 보안 칩이 지금 답하지 않아요. 대화는 지워지지 않았어요. 잠시 뒤에 다시 해 보고, 계속 안 되면 폰을 껐다가 켜 주세요." to
+        "This phone's security chip is not responding right now. Your messages have not been deleted. Try again in a moment. If it keeps failing, restart the phone.",
+    "메모리 보호가 꺼져 있어요" to
+        "Memory protection is off",
+    "이 폰의 Android에서는 앱이 쓰다 버린 메모리를 바로 지우지 못해요. 잠글 때는 그대로 지우지만, 대화의 조각이 폰에 남을 가능성이 더 커요." to
+        "On this phone's Android, the app cannot erase memory as soon as it stops using it. Memory is still erased when the app locks, but pieces of messages are more likely to remain on the phone.",
     "서버 초대가 아니에요. 서버를 운영하는 사람에게 받은 QR인지 확인해 주세요." to
         "This is not a server invite. Make sure you got this QR code from the person who runs the server.",
     "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요." to

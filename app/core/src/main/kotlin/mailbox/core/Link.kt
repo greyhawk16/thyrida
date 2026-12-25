@@ -31,11 +31,18 @@ interface LinkListener {
 /** 서버가 이 기기를 받아 주지 않는다. 내보냈거나 파기했을 때 난다. 서버 오류일 수도 있다. */
 class AccessRefused : Exception("access refused")
 
+/** 보안 칩이 지금 답하지 않는다. 키는 그대로일 수 있으므로 이것만 보고 데이터를 지우거나 지우라고 하지 않는다. */
+class KeysBusy(cause: Throwable) : Exception("keys busy", cause)
+
+/** 보안 칩에 키가 없거나, 있어도 다시는 쓸 수 없다. */
+class KeysGone(cause: Throwable? = null) : Exception("keys gone", cause)
+
 /**
  * 기기 안에서만 쓸 수 있는 키 세 개. Android에서는 Keystore가 보관하며 앱도 꺼낼 수 없다.
  * 서명, 비밀번호용 HMAC, 저장용 키를 따로 두어 하나의 쓰임이 다른 것에 영향을 주지 않게 한다.
  */
 interface DeviceKeys {
+    // 아래의 모두가 [KeysBusy]나 [KeysGone]을 던질 수 있다.
     fun exists(): Boolean
     fun create()
     fun destroy()
