@@ -36,6 +36,30 @@ installed() {
     exit 1
 }
 
+# 이미지에는 이 명령의 새 버전도 들어 있다. 서버 프로그램은 컨테이너에 갇혀 있지만 이 명령은 root로 돈다.
+# 그래서 저절로 바꾸지 않고, 달라진 곳을 보여 주고 물어본다. 0.1.7까지는 들어 있지 않다.
+offer_msgctl() {
+    local new=$0.new answer
+    docker cp -q "$NAME:/app/msgctl" "$new" 2>/dev/null || return 0
+    if cmp -s "$0" "$new" || [[ ! -t 0 ]]; then
+        rm -f "$new"
+        return 0
+    fi
+    echo
+    echo "This version comes with a changed msgctl. It runs as root on this server, so look at the changes first:"
+    # 화면을 속이는 제어 문자는 뺀다.
+    diff -u --label "msgctl now" --label "msgctl in $(version "$NAME")" "$0" "$new" | LC_ALL=C tr -d '\000-\010\013-\037\177' || true
+    read -rp "Type yes to replace msgctl, or press Enter to keep the current one: " answer || true
+    if [[ ${answer:-} == yes ]]; then
+        # 도는 중인 파일을 덮지 않게 이름만 바꾼다.
+        chmod 755 "$new" && mv "$new" "$0"
+        echo "Replaced msgctl."
+    else
+        rm -f "$new"
+        echo "Kept the current msgctl."
+    fi
+}
+
 case "${1:-}" in
     invite | members | remove | status) installed ;;
 esac
@@ -59,15 +83,15 @@ case "${1:-}" in
         docker logs --tail 20 "$NAME" 2>&1 | sed 's/^/  /'
         ;;
     update)
-        [[ $# == 2 ]] || { echo "Usage: msgctl update <version>"; exit 2; }
+        [[ $# == 2 ]] || { echo "Usage: msgctl update <version>[@sha256:<digest>]"; exit 2; }
         before=$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null || true)
         docker pull "$IMAGE:$2"
         start "$IMAGE:$2" || true # 켜지지 않으면 아래에서 되돌린다.
         if healthy; then
             echo "Updated to version $2."
             docker image prune -af >/dev/null
-            # 이 명령도 이미지에 든 것으로 바꾼다. 도는 중인 파일을 덮지 않게 새 파일로 받아 이름을 바꾼다. 0.1.7까지는 들어 있지 않다.
-            docker cp -q "$NAME:/app/msgctl" "$0.new" 2>/dev/null && chmod 755 "$0.new" && mv "$0.new" "$0" || true
+            [[ $2 == *@sha256:* ]] || echo "Image: $(docker inspect -f '{{index .RepoDigests 0}}' "$IMAGE:$2") (compare it with infra/INSTALL in the repository)"
+            offer_msgctl
         elif [[ -n $before ]]; then
             echo "The new version did not start. Going back to the previous version."
             docker logs --tail 20 "$NAME" 2>&1 || true

@@ -11,8 +11,8 @@ jobs:
   image:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
@@ -28,6 +28,8 @@ jobs:
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "Version $version already exists."; exit; fi
           # 러너의 Docker로 올리면 러너에 미리 있던 남의 이미지 층을 끌어다 써서 ghcr.io가 거절한다.
-          docker buildx create --use --driver docker-container
+          docker buildx create --use --driver docker-container --driver-opt image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
           docker buildx build --push --provenance=false -f infra/Dockerfile --build-arg "VERSION=$version" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$image" .
+          # infra/INSTALL에 적을 값.
+          echo "$version@$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')" | tee -a "$GITHUB_STEP_SUMMARY"

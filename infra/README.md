@@ -88,7 +88,9 @@ Use these after you connect.
 | `msgctl status` | Shows the version, number of members, disk use and recent errors |
 | `msgctl members` | Lists member numbers |
 | `msgctl remove <number>` | Removes a member and erases their key share and chats. This cannot be undone |
-| `msgctl update <version>` | Switches to a new version. If it does not start, goes back to the previous one |
+| `msgctl update <version>` | Switches to a new version. If it does not start, goes back to the previous one. If the new version changes `msgctl` itself, it shows the changes and asks first |
+
+For `<version>`, use the whole line in [`INSTALL`](INSTALL), such as `0.1.8@sha256:…`. The hash makes sure you get exactly the image that was published.
 
 After the server restarts, people who use “New message alerts” have to open the app once before they get alerts again.
 

@@ -15,8 +15,9 @@ variable "region" {
 }
 
 # 처음 설치할 때만 쓴다. 그 뒤에는 서버에서 msgctl update로 바꾼다.
+# 이름표는 나중에 다른 이미지를 가리키게 바꿀 수 있으므로, 올린 이미지의 해시까지 INSTALL에 적어 둔다.
 locals {
-  server_version = trimspace(file("${path.module}/VERSION"))
+  server_version = trimspace(file("${path.module}/INSTALL"))
 }
 
 variable "image" {
