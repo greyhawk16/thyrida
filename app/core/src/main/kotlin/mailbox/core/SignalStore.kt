@@ -1,20 +1,30 @@
 package mailbox.core
 
+import org.signal.libsignal.protocol.DuplicateMessageException
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.IdentityKeyPair
+import org.signal.libsignal.protocol.InvalidKeyException
 import org.signal.libsignal.protocol.InvalidKeyIdException
+import org.signal.libsignal.protocol.InvalidMessageException
+import org.signal.libsignal.protocol.InvalidVersionException
+import org.signal.libsignal.protocol.LegacyMessageException
 import org.signal.libsignal.protocol.NoSessionException
 import org.signal.libsignal.protocol.SessionBuilder
 import org.signal.libsignal.protocol.SessionCipher
 import org.signal.libsignal.protocol.SignalProtocolAddress
+import org.signal.libsignal.protocol.UntrustedIdentityException
 import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.groups.state.SenderKeyRecord
+import org.signal.libsignal.protocol.message.CiphertextMessage
+import org.signal.libsignal.protocol.message.PreKeySignalMessage
+import org.signal.libsignal.protocol.message.SignalMessage
 import org.signal.libsignal.protocol.state.IdentityKeyStore
 import org.signal.libsignal.protocol.state.KyberPreKeyRecord
 import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.SessionRecord
 import org.signal.libsignal.protocol.state.SignalProtocolStore
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -112,3 +122,41 @@ internal class SignalWork(private val db: Db, private val store: LocalStore, pri
         private val LOCAL = SignalProtocolAddress("self", 1)
     }
 }
+
+internal fun encrypt(work: SignalWork, plain: ByteArray): ByteArray {
+    val message = work.cipher().encrypt(plain)
+    return byteArrayOf(message.type.toByte()) + message.serialize()
+}
+
+/** 풀 수 없으면 null. DB 오류 같은 다른 예외는 메시지를 버리지 않도록 그대로 올린다. */
+internal fun decrypt(work: SignalWork, env: Envelope): ByteArray? {
+    if (env.payload.isEmpty()) return null
+    val body = env.payload.copyOfRange(1, env.payload.size)
+    val cipher = work.cipher()
+    return try {
+        when (env.payload[0].toInt()) {
+            CiphertextMessage.PREKEY_TYPE -> cipher.decrypt(PreKeySignalMessage(body))
+            CiphertextMessage.WHISPER_TYPE -> cipher.decrypt(SignalMessage(body))
+            else -> null
+        }
+    } catch (_: InvalidMessageException) {
+        null
+    } catch (_: DuplicateMessageException) {
+        null
+    } catch (_: InvalidVersionException) {
+        null
+    } catch (_: LegacyMessageException) {
+        null
+    } catch (_: InvalidKeyException) {
+        null
+    } catch (_: InvalidKeyIdException) {
+        null
+    } catch (_: NoSessionException) {
+        null
+    } catch (_: UntrustedIdentityException) {
+        null
+    }
+}
+
+internal fun fingerprint(key: IdentityKey) = sha256(key.serialize())
+internal fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)

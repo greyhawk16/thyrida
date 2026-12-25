@@ -12,33 +12,10 @@ import mailbox.protocol.Mail
 import mailbox.protocol.MalformedException
 import mailbox.protocol.Request
 import mailbox.protocol.Response
-import org.signal.libsignal.protocol.DuplicateMessageException
-import org.signal.libsignal.protocol.IdentityKey
-import org.signal.libsignal.protocol.InvalidKeyException
-import org.signal.libsignal.protocol.InvalidKeyIdException
-import org.signal.libsignal.protocol.InvalidMessageException
-import org.signal.libsignal.protocol.InvalidVersionException
-import org.signal.libsignal.protocol.LegacyMessageException
-import org.signal.libsignal.protocol.NoSessionException
-import org.signal.libsignal.protocol.UntrustedIdentityException
-import org.signal.libsignal.protocol.ecc.ECKeyPair
-import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.fingerprint.Fingerprint
 import org.signal.libsignal.protocol.fingerprint.FingerprintParsingException
 import org.signal.libsignal.protocol.fingerprint.FingerprintVersionMismatchException
 import org.signal.libsignal.protocol.fingerprint.NumericFingerprintGenerator
-import org.signal.libsignal.protocol.kdf.HKDF
-import org.signal.libsignal.protocol.kem.KEMKeyPair
-import org.signal.libsignal.protocol.kem.KEMKeyType
-import org.signal.libsignal.protocol.kem.KEMPublicKey
-import org.signal.libsignal.protocol.message.CiphertextMessage
-import org.signal.libsignal.protocol.message.PreKeySignalMessage
-import org.signal.libsignal.protocol.message.SignalMessage
-import org.signal.libsignal.protocol.state.KyberPreKeyRecord
-import org.signal.libsignal.protocol.state.PreKeyBundle
-import org.signal.libsignal.protocol.state.PreKeyRecord
-import org.signal.libsignal.protocol.state.SignedPreKeyRecord
-import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
@@ -57,6 +34,7 @@ class Engine(
 ) : LinkListener {
     private val store = LocalStore(db, access.vaultKey)
     private val vault = Vault(store, probe)
+    private val invites = Invites(db, store, events, clock, probe)
     private val lock = Mutex()
     private var link: Link? = null
 
@@ -172,7 +150,7 @@ class Engine(
     }
 
     private suspend fun syncAll() {
-        expireInvites()
+        invites.expire()
         handshake()
         for (p in store.peers()) {
             if (p.mailbox == null) continue
@@ -636,113 +614,30 @@ class Engine(
     }
 
     private suspend fun offer(name: String, secret: ByteArray, phrase: Phrase?): Invite = lock.withLock {
-        val channel = InviteChannel(secret)
-        val number = 1 + random.nextInt(0xffffff - 1)
-        val identity = store.identity
-        val now = clock()
-
-        val pre = PreKeyRecord(number, ECKeyPair.generate())
-        val signedPair = ECKeyPair.generate()
-        val signed = SignedPreKeyRecord(
-            number, now, signedPair, identity.privateKey.calculateSignature(signedPair.publicKey.serialize()),
-        )
-        val kemPair = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
-        val kyber = KyberPreKeyRecord(
-            number, now, kemPair, identity.privateKey.calculateSignature(kemPair.publicKey.serialize()),
-        )
-        val offer = ByteWriter().i32(store.registrationId).i32(number)
-            .blob(identity.publicKey.serialize())
-            .blob(pre.keyPair.publicKey.serialize())
-            .blob(signedPair.publicKey.serialize()).blob(signed.signature)
-            .blob(kemPair.publicKey.serialize()).blob(kyber.signature)
-            .done()
-        val fingerprint = fingerprint(identity.publicKey)
-        db.tx {
-            db.run(
-                "INSERT INTO invite(id, state, secret, created, fingerprint, name, prekey, signed, kyber, phrase) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                number.toLong(), InviteState.OFFERED.name, secret, now, fingerprint, name,
-                pre.serialize(), signed.serialize(), kyber.serialize(), phrase?.bits,
-            )
-            store.queue(number.toLong(), channel.toGuest, channel.seal(Kind.OFFER, channel.toGuest, offer))
-        }
-        probe.at(Step.INVITE_SAVED)
+        val invite = invites.offer(name, secret, phrase)
         if (link != null) transmitting { handshake() }
-        Invite(secret, fingerprint)
+        invite
     }
 
     /** 초대를 쓰기 전에 확인한다. 다른 사람이 이미 쓴 초대인지는 서버도 모르므로 알 수 없다. */
-    suspend fun checkInvite(invite: Invite): InviteCheck = lock.withLock { inspect(invite) }
-
-    private fun inspect(invite: Invite): InviteCheck {
-        val hash = sha256(invite.secret)
-        for (row in store.invites()) when (row.state) {
-            InviteState.DONE -> if (row.secret.contentEquals(hash)) return InviteCheck.Used
-            InviteState.OFFERED, InviteState.JOINED -> if (row.secret.contentEquals(invite.secret)) return InviteCheck.Mine
-            InviteState.WAITING, InviteState.GREETED -> if (row.secret.contentEquals(invite.secret)) return InviteCheck.Pending
-        }
-        val theirs = invite.fingerprint ?: return InviteCheck.New
-        if (fingerprint(store.identity.publicKey).contentEquals(theirs)) return InviteCheck.Mine
-        val same = store.identities().entries.find { fingerprint(it.value).contentEquals(theirs) } ?: return InviteCheck.New
-        return InviteCheck.Known(store.peer(same.key)!!.name)
-    }
+    suspend fun checkInvite(invite: Invite): InviteCheck = lock.withLock { invites.inspect(invite) }
 
     /**
      * 상대의 초대를 받아들인다. 연결은 접속한 동안 뒤에서 이어지고, 끝나면 연락처가 connected가 된다.
      * [InviteCheck.New]나 [InviteCheck.Known]이 아니면 새로 연결하지 않는다.
      */
     suspend fun acceptInvite(invite: Invite, name: String): InviteCheck = lock.withLock {
-        val found = inspect(invite)
-        if (found == InviteCheck.New || found is InviteCheck.Known) {
-            db.tx {
-                db.run(
-                    "INSERT INTO invite(id, state, secret, created, fingerprint, name) VALUES(?, ?, ?, ?, ?, ?)",
-                    (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint ?: ByteArray(0), name,
-                )
-            }
-            probe.at(Step.INVITE_SAVED)
-        }
+        val found = invites.accept(invite, name)
         if (link != null) transmitting { handshake() }
         found
     }
 
-    suspend fun pendingInvites(): List<PendingInvite> = lock.withLock {
-        store.invites().filter { it.state == InviteState.OFFERED || it.state == InviteState.WAITING }.map {
-            val mine = it.state == InviteState.OFFERED
-            PendingInvite(
-                it.id, it.name, it.created,
-                invite = if (mine && it.phrase == null) Invite(it.secret, it.fingerprint) else null,
-                phrase = if (mine) it.phrase?.let(Phrase::of) else null,
-                typed = !mine && it.fingerprint == null,
-            )
-        }
-    }
+    suspend fun pendingInvites(): List<PendingInvite> = lock.withLock { invites.pending() }
 
     /** 아직 응답이 없는 초대를 거둔다. */
     suspend fun cancelInvite(id: Long) = lock.withLock {
-        val row = store.invites().find { it.id == id } ?: return@withLock
-        if (row.state == InviteState.OFFERED || row.state == InviteState.WAITING) db.tx { store.removeInvite(id) }
+        if (!invites.cancel(id)) return@withLock
         if (link != null) transmitting { handshake() }
-    }
-
-    /** 1회용 비밀에서 만든 연결용 우편함 두 개와 키. 연결이 끝나면 쓰지 않는다. */
-    private class InviteChannel(secret: ByteArray) {
-        private val bytes = HKDF.deriveSecrets(secret, "mailbox-invite-v1".toByteArray(), 128)
-        val toGuest = Id(bytes.copyOfRange(0, 32))
-        val toHost = Id(bytes.copyOfRange(32, 64))
-        private fun key(mailbox: Id) = if (mailbox == toGuest) bytes.copyOfRange(64, 96) else bytes.copyOfRange(96, 128)
-
-        fun seal(kind: Kind, mailbox: Id, payload: ByteArray) =
-            Envelope(kind, randomId(Envelope.ID_SIZE), payload).seal(mailbox, key(mailbox))
-
-        fun open(mailbox: Id, body: ByteArray) = Envelope.open(mailbox, key(mailbox), body)
-    }
-
-    private fun inbox(row: InviteRow): Id? = InviteChannel(row.secret).let {
-        when (row.state) {
-            InviteState.OFFERED, InviteState.JOINED -> it.toHost
-            InviteState.WAITING, InviteState.GREETED -> it.toGuest
-            InviteState.DONE -> null
-        }
     }
 
     /** 듣는 우편함 목록을 맞추고, 연결 절차를 더 진행할 것이 없을 때까지 돌린다. */
@@ -754,7 +649,7 @@ class Engine(
                 db.tx { store.sent(o.id) }
             }
             val before = store.invites()
-            val wanted = (store.peers().map { it.myMailbox } + before.mapNotNull(::inbox)).toSet()
+            val wanted = (store.peers().map { it.myMailbox } + before.mapNotNull(invites::inbox)).toSet()
             if (wanted != listening || alert != alerting) {
                 val alert = alert
                 ok(Request.Listen(wanted.toList(), alert))
@@ -764,7 +659,7 @@ class Engine(
                 listening = wanted
             }
             for (row in before) {
-                val mailbox = inbox(row) ?: continue
+                val mailbox = invites.inbox(row) ?: continue
                 drainMailbox(mailbox) { handshakeMail(row.id, mailbox, it) }
             }
             // 단계가 바뀌었으면 새로 보낼 것과 들을 우편함이 생겼다.
@@ -773,146 +668,27 @@ class Engine(
     }
 
     private suspend fun handshakeMail(invite: Long, mailbox: Id, mail: Mail) {
-        val row = store.invites().find { it.id == invite } ?: return
-        val env = when (val o = InviteChannel(row.secret).open(mailbox, mail.body)) {
-            is Opened.Ok -> o.envelope
-            Opened.Junk -> return delete(mailbox, mail.id)
-            Opened.Newer -> {
-                keep(mailbox, mail.id)
-                return events.onUpdateNeeded()
+        when (val next = invites.receive(invite, mailbox, mail.body)) {
+            Invites.Next.Ignore -> Unit
+            Invites.Next.Keep -> keep(mailbox, mail.id)
+            Invites.Next.Delete -> delete(mailbox, mail.id)
+            is Invites.Next.Conflict -> {
+                cancelConflict(next)
+                delete(mailbox, mail.id)
             }
         }
-        when {
-            // 초대한 사람의 키는 지우지 않는다. 지우면 같은 초대를 가진 다른 사람이 인사를 보내지 못해, 초대가 새어 나간 것을 아무도 모른다.
-            env.kind == Kind.OFFER -> {
-                keep(mailbox, mail.id)
-                if (row.state == InviteState.WAITING) acceptOffer(row, env.payload)
-                return
-            }
-            env.kind == Kind.WELCOME && row.state == InviteState.GREETED -> acceptWelcome(row, env)
-            env.kind == Kind.HELLO && row.state == InviteState.OFFERED -> acceptHello(row, env)
-            env.kind == Kind.HELLO && row.state == InviteState.JOINED -> repeatedHello(row, env)
-        }
-        delete(mailbox, mail.id)
     }
 
-    /** 손님: 초대한 사람의 키를 QR의 지문과 대조하고 세션을 연다. 맞지 않으면 무시한다. */
-    private fun acceptOffer(row: InviteRow, payload: ByteArray) {
-        val channel = InviteChannel(row.secret)
-        val hello = try {
-            val bundle = decodeOffer(payload)
-            if (row.fingerprint != null && !fingerprint(bundle.identityKey).contentEquals(row.fingerprint)) return
-            db.tx {
-                val p = store.addPeer(row.name)
-                val work = SignalWork(db, store, p.id)
-                work.builder().process(bundle)
-                val hello = encrypt(work, address(p))
-                work.save()
-                store.queue(row.id, channel.toHost, channel.seal(Kind.HELLO, channel.toHost, hello))
-                store.setInvite(row.id, InviteState.GREETED, p.id)
-                hello
-            }
-        } catch (_: MalformedException) {
-            return
-        } catch (_: InvalidKeyException) {
-            return
-        }
-        probe.sending(hello)
-        probe.at(Step.OFFER_ACCEPTED)
-    }
-
-    private fun decodeOffer(payload: ByteArray): PreKeyBundle {
-        val r = ByteReader(payload)
-        val registration = r.i32()
-        val number = r.i32()
-        val identity = IdentityKey(r.blob())
-        return PreKeyBundle(
-            registration, 1, number, ECPublicKey(r.blob()), number, ECPublicKey(r.blob()), r.blob(),
-            identity, number, KEMPublicKey(r.blob()), r.blob(),
-        )
-    }
-
-    /** 초대한 사람: 손님의 첫 인사를 받아 연락처를 만들고 내 우편함을 알려 준다. */
-    private fun acceptHello(row: InviteRow, env: Envelope) {
-        val channel = InviteChannel(row.secret)
-        val done = db.tx {
-            val p = store.addPeer(row.name)
-            val work = SignalWork(db, store, p.id)
-            val theirs = decrypt(work, env)?.let(::decodeAddress)
-            if (theirs == null) {
-                store.removePeer(p.id)
-                return@tx null
-            }
-            val welcome = encrypt(work, address(p))
-            work.save()
-            store.setPeerAddress(p.id, theirs.first, theirs.second)
-            store.queue(row.id, channel.toGuest, channel.seal(Kind.WELCOME, channel.toGuest, welcome))
-            store.joinInvite(row.id, p.id, sha256(env.payload))
-            p.id to welcome
-        } ?: return
-        probe.sending(done.second)
-        probe.at(Step.HELLO_ACCEPTED)
-        events.onContactChanged(done.first)
-    }
-
-    private fun acceptWelcome(row: InviteRow, env: Envelope) {
-        val contact = row.contact!!
-        val work = SignalWork(db, store, contact)
-        val theirs = decrypt(work, env)?.let(::decodeAddress) ?: return
-        db.tx {
-            work.save()
-            store.setPeerAddress(contact, theirs.first, theirs.second)
-            store.finishInvite(row.id, sha256(row.secret))
-        }
-        probe.at(Step.WELCOME_ACCEPTED)
-        events.onContactChanged(contact)
-    }
-
-    /**
-     * 같은 초대로 두 번째 인사가 왔다. 앞의 것과 똑같으면 재전송이다. 다르면 다른 사람도
-     * 초대를 가졌다는 뜻이고 누가 진짜인지 알 수 없으므로, 확인하지 않은 연결은 취소한다.
-     */
-    private suspend fun repeatedHello(row: InviteRow, env: Envelope) {
-        if (sha256(env.payload).contentEquals(row.helloHash)) return
-        val contact = row.contact!!
-        if (store.peer(contact)?.verified != false) return
-        burns.remove(contact)
-        waiting.remove(contact)
-        held.remove(contact)
-        vault.delete(contact)
-        db.tx {
-            store.removePeer(contact)
-            store.removeInvite(row.id)
-        }
-        events.onInviteConflict(contact)
-    }
-
-    private fun expireInvites() {
-        val now = clock()
-        for (row in store.invites()) {
-            val age = now - row.created
-            when (row.state) {
-                InviteState.OFFERED, InviteState.WAITING, InviteState.DONE -> if (age > INVITE_MS) db.tx { store.removeInvite(row.id) }
-                InviteState.JOINED ->
-                    if (age > INVITE_MS && store.outgoing().isEmpty()) db.tx { store.removeInvite(row.id) }
-                // 인사는 보냈는데 답이 없다. 초대한 사람이 받지 못했으므로 연락처도 지운다.
-                InviteState.GREETED -> if (age > INVITE_MS + RESEND_MS) {
-                    db.tx {
-                        store.removePeer(row.contact!!)
-                        store.removeInvite(row.id)
-                    }
-                    events.onContactChanged(row.contact!!)
-                }
-            }
-        }
+    /** 같은 초대를 가진 사람이 둘이다. 대화를 지운 뒤에 연락처와 초대를 지운다. */
+    private suspend fun cancelConflict(conflict: Invites.Next.Conflict) {
+        burns.remove(conflict.contact)
+        waiting.remove(conflict.contact)
+        held.remove(conflict.contact)
+        vault.delete(conflict.contact)
+        invites.cancelConflict(conflict)
     }
 
     // 형식
-
-    private fun address(p: Peer) = ByteWriter().raw(p.myMailbox.bytes).raw(p.myKey).done()
-
-    private fun decodeAddress(plain: ByteArray): Pair<Id, ByteArray>? =
-        if (plain.size == 64) Id(plain.copyOf(32)) to plain.copyOfRange(32, 64) else null
 
     private fun encodeText(time: Long, text: String) = ByteWriter().i64(time).raw(text.toByteArray()).done()
 
@@ -930,53 +706,14 @@ class Engine(
 
     private fun Message.with(status: Status) = Message(id, contact, outgoing, status, time, text, burn)
 
-    private fun encrypt(work: SignalWork, plain: ByteArray): ByteArray {
-        val message = work.cipher().encrypt(plain)
-        return byteArrayOf(message.type.toByte()) + message.serialize()
-    }
-
-    /** 풀 수 없으면 null. DB 오류 같은 다른 예외는 메시지를 버리지 않도록 그대로 올린다. */
-    private fun decrypt(work: SignalWork, env: Envelope): ByteArray? {
-        if (env.payload.isEmpty()) return null
-        val body = env.payload.copyOfRange(1, env.payload.size)
-        val cipher = work.cipher()
-        return try {
-            when (env.payload[0].toInt()) {
-                CiphertextMessage.PREKEY_TYPE -> cipher.decrypt(PreKeySignalMessage(body))
-                CiphertextMessage.WHISPER_TYPE -> cipher.decrypt(SignalMessage(body))
-                else -> null
-            }
-        } catch (_: InvalidMessageException) {
-            null
-        } catch (_: DuplicateMessageException) {
-            null
-        } catch (_: InvalidVersionException) {
-            null
-        } catch (_: LegacyMessageException) {
-            null
-        } catch (_: InvalidKeyException) {
-            null
-        } catch (_: InvalidKeyIdException) {
-            null
-        } catch (_: NoSessionException) {
-            null
-        } catch (_: UntrustedIdentityException) {
-            null
-        }
-    }
-
-    private fun fingerprint(key: IdentityKey) = sha256(key.serialize())
-    private fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
-
     companion object {
         /** UTF-8 바이트. 한글로 약 4,000자다. */
         const val MAX_TEXT = 12_000
-        private const val DAY_MS = 86_400_000L
+        internal const val DAY_MS = 86_400_000L
 
         /** 한 상대에게서 하루에 받아 보관함에 쓰는 바이트. 보관함의 약 8분의 1이다. */
         internal const val DAILY_INTAKE = 256L shl 10
-        private const val INVITE_MS = DAY_MS
-        private const val RESEND_MS = 7 * DAY_MS
+        internal const val RESEND_MS = 7 * DAY_MS
 
         /** 상대가 7일째에 꺼내고 그 "받음"이 다시 7일 머물 수 있다. */
         private const val RECEIPT_WAIT_MS = 14 * DAY_MS
