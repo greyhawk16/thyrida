@@ -18,7 +18,7 @@ object Shield {
 
     fun set(window: Window, on: Boolean) = window.setFlags(if (on || !canLift) FLAG_SECURE else 0, FLAG_SECURE)
 
-    /** 지금 상태로 그린 그림이 화면에 나올 때까지 기다린다. 그 전에 풀면 앞의 화면이 녹화에 한두 장 찍힌다. */
+    /** 지금 상태로 그린 그림이 화면에 나올 때까지 기다린다. 그 전에 풀거나 막을 화면을 보여 주면 녹화에 한두 장 찍힌다. */
     suspend fun untilDrawn(window: Window) {
         withFrameNanos { }
         withTimeoutOrNull(1_000) {

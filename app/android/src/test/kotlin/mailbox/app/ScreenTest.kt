@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -200,10 +201,18 @@ class ScreenTest {
         }
     }
 
-    private fun see(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun see(text: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     private fun gone(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
-    private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
-    private fun field(label: String) = compose.onNode(hasText(label) and hasSetTextAction())
+
+    /** 느린 컴퓨터에서는 앞의 누르기로 바뀐 화면이 아직 나오지 않았을 수 있다. */
+    private fun tap(text: String): SemanticsNodeInteraction {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        return compose.onAllNodesWithText(text).onFirst().performClick()
+    }
+    private fun field(label: String): SemanticsNodeInteraction {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(label) and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        return compose.onNode(hasText(label) and hasSetTextAction())
+    }
     private fun picture(name: String) {
         compose.waitForIdle()
         val file = File("build/screens/$name.png").apply { parentFile!!.mkdirs() }
@@ -623,6 +632,15 @@ class ScreenTest {
         compose.runOnIdle { session.go(Page.ChangePassword) }
         assertTrue(blocked())
         compose.runOnIdle { session.back() }
+        compose.waitUntil(5_000) { !blocked() }
+        // 빨리 드나들어도 막힌 채로 남거나 풀린 채로 막을 화면이 나오지 않는다.
+        repeat(20) {
+            compose.runOnIdle { session.go(Page.ChangePassword) }
+            assertTrue(blocked())
+            if (it % 2 == 0) Thread.sleep(it * 20L)
+            compose.runOnIdle { session.back() }
+            if (it % 3 == 0) compose.waitUntil(5_000) { !blocked() }
+        }
         compose.waitUntil(5_000) { !blocked() }
         compose.onNodeWithContentDescription("뒤로").performClick()
         tap("지우")
