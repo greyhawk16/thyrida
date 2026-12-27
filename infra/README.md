@@ -90,7 +90,7 @@ Use these after you connect.
 | `msgctl remove <number>` | Removes a member and erases their key share and chats. This cannot be undone |
 | `msgctl update <version>` | Switches to a new version. If it does not start, goes back to the previous one. If the new version changes `msgctl` itself, it shows the changes and asks first |
 
-For `<version>`, use the whole line in [`INSTALL`](INSTALL), such as `0.1.10@sha256:…`. The hash makes sure you get exactly the image that was published.
+For `<version>`, use the whole line in [`INSTALL`](INSTALL), such as `0.1.11@sha256:…`. The hash makes sure you get exactly the image that was published.
 
 When you update from 0.1.10 or older, first run the command below once on the server. At its first start the new version fills 3 GB of space for photos, which takes a while, and the old `msgctl` goes back to the previous version after about 30 seconds.
 
