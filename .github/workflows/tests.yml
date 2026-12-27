@@ -1,13 +1,14 @@
-# 올릴 때마다 시험한다. 비밀을 쓰지 않고, 저장소를 읽기만 한다.
+# 올릴 때마다 시험한다. nightly.yml과 server-image.yml도 이것을 부른다. 비밀을 쓰지 않고, 저장소를 읽기만 한다.
 name: Tests
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.workflow }}-${{ github.ref }} # 부른 쪽의 이름이라 서로 취소하지 않는다.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # 서버만 돌리는 사람처럼 Android SDK 없이 한다.
@@ -34,3 +35,27 @@ jobs:
           java-version: 21
       # 에뮬레이터 시험은 여기서 할 수 없으므로, 시험용 APK까지 만들어지는지만 본다.
       - run: ./gradlew --continue :app:android:testTrialUnitTest :app:android:assembleRelease :app:android:assembleTrialAndroidTest
+  # 앱과 서버에 실제로 들어가는 라이브러리에 알려진 취약점이 있으면 실패한다.
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: ./gradlew :server:shippedLibraries :app:android:shippedLibraries
+      - name: Download osv-scanner 2.8.1
+        run: |
+          curl -sSfLo "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64
+          echo "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f  $RUNNER_TEMP/osv-scanner" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - name: Libraries in the app and the server
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source --config osv-scanner.toml \
+            -L server/build/shipped/gradle.lockfile -L app/android/build/shipped/gradle.lockfile
+      # 빌드 도구와 쓰지 않게 된 옛 버전도 섞여 있어 알리기만 한다. 1은 취약점이 있다는 뜻이고, 다른 값이면 검사를 못 한 것이다.
+      - name: Everything Gradle downloads (report only)
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source --config osv-scanner.toml -L gradle/verification-metadata.xml || [[ $? == 1 ]]

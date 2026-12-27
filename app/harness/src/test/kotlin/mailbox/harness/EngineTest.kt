@@ -75,6 +75,37 @@ class EngineTest {
         assertEquals(listOf("짧은 것", long), b.texts("a"))
     }
 
+    @Test
+    @DisplayName("예전 버전이 만든 폰 DB를 열어도 상대와 대화가 그대로고, 새 기능을 쓸 수 있다")
+    fun opensOldDatabase() = connected {
+        a.open("b")
+        a.engine.send(a.id("b"), "예전 버전에서 보낸 것")
+        b.engine.sync()
+        val number = a.engine.safetyNumber(a.id("b"))
+        // 첫 버전의 표에서 시작해 버전마다 더한 것을 모두 뺀다. LocalStore와 Album에 더하면 여기에도 더한다.
+        a.restart { db ->
+            for (name in listOf("burn_stopped", "photo_week", "photo_rev", "photo_peer", "photo_peer_rev")) db.run("ALTER TABLE contact DROP COLUMN $name")
+            db.run("ALTER TABLE invite DROP COLUMN phrase")
+            db.run("DROP TABLE photo")
+        }
+        a.connect()
+        assertEquals(listOf("예전 버전에서 보낸 것"), a.fullHistory("b").map { it.text })
+        assertEquals(number, a.engine.safetyNumber(a.id("b")))
+        a.open("b")
+        a.engine.setPhotoWeek(a.id("b"), true)
+        a.engine.setPhotoWeek(a.id("b"), false)
+        a.sendPicture("b")
+        b.open("a")
+        b.engine.send(b.id("a"), "새 버전이 받은 것")
+        a.engine.sync()
+        assertEquals("새 버전이 받은 것", a.fullHistory("b").last().text)
+        assertNotNull(a.engine.photo(a.pictures("b").single(), full = true))
+        // 한 번 더 열어도 이미 있는 열을 다시 더하지 않는다.
+        a.restart()
+        a.connect()
+        assertEquals(3, a.fullHistory("b").size)
+    }
+
     private val picture = ByteArray(150_000) { (it * 31 / 7).toByte() }
 
     private suspend fun Phone.sendPicture(to: String, content: ByteArray = picture) =

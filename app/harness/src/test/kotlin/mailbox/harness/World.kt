@@ -3,6 +3,7 @@ package mailbox.harness
 import mailbox.core.Contact
 import mailbox.core.Access
 import mailbox.core.AtomicStateFile
+import mailbox.core.Db
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Message
@@ -123,10 +124,12 @@ class Phone(val world: World, val name: String, file: StateFile = AtomicStateFil
     /** 회차를 많이 돌릴 때 파일이 쌓이지 않게 한다. */
     fun close() = db.close()
 
-    fun restart(lingering: Boolean = false) {
+    /** [offline]은 앱이 꺼져 있는 동안 DB 파일에 할 일이다. */
+    fun restart(lingering: Boolean = false, offline: ((Db) -> Unit)? = null) {
         link?.let(onLinkEnd)
         if (!lingering) link?.close()
         db.close()
+        if (offline != null) JdbcDb(path, durable = false).use(offline)
         db = JdbcDb(path, durable = false)
         engine = build()
     }

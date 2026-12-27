@@ -32,10 +32,12 @@ JDK 21 이상이 필요하다.
 ./gradlew test
 ```
 
-`main`에 올릴 때마다 GitHub에서 이 시험과 `ScreenTest`, `volume-check.sh`가 저절로 돈다([`tests.yml`](.github/workflows/tests.yml)). 에뮬레이터나 폰이 필요한 시험은 직접 돌려야 한다.
+`main`에 올릴 때마다 GitHub에서 이 시험과 `ScreenTest`, `volume-check.sh`, 취약점 검사가 저절로 돈다([`tests.yml`](.github/workflows/tests.yml)). 밤마다 이것들을 다시 돌리고, 강제 종료 시험은 3000회와 300초로 늘려 돌린다([`nightly.yml`](.github/workflows/nightly.yml)). 서버 이미지는 `tests.yml`을 모두 통과해야 올라간다. 에뮬레이터나 폰이 필요한 시험은 직접 돌려야 한다.
 
 Gradle은 내려받는 라이브러리와 도구를 모두 `gradle/verification-metadata.xml`의 해시와 비교한다. 버전을 바꾸면 아래 명령을 돌리고, 그 파일에서 무엇이 바뀌었는지 본다. 빌드 도구(`aapt2`)는 돌린 컴퓨터의 OS용만 적히므로, Android Gradle 플러그인을 바꾸면 macOS용과 Linux용을 직접 채운다.
 `./gradlew --write-verification-metadata sha256 :server:installDist :app:harness:testClasses :app:android:compileTrialUnitTestKotlin :app:android:phoneTestKit`
+
+취약점 검사는 앱과 서버에 실제로 들어가는 라이브러리를 [OSV](https://osv.dev)의 목록과 맞춰 보고, 하나라도 있으면 실패한다. 빌드 도구에 있는 것은 알리기만 한다. libsignal처럼 라이브러리 안에 컴파일되어 들어간 네이티브 코드의 취약점은 찾지 못한다. 뺄 것은 까닭과 기한을 [`osv-scanner.toml`](osv-scanner.toml)에 적는다.
 
 통과 기준은 "모든 단계 사이에서 강제 종료해도 일반 메시지의 유실과 중복, 메시지 키 재사용이 없다"이다. 두 가지 방법으로 확인한다.
 

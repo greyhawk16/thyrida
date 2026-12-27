@@ -70,6 +70,8 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    // CameraX가 데려오는 32.0.1에는 GHSA-xxph-c9ww-hj94가 있다. CameraX가 33.7.2 이상을 가져오면 지운다.
+    constraints { implementation(libs.guava) }
     "trialImplementation"(libs.compose.test.manifest)
     testImplementation(project(":app:harness"))
     testImplementation(platform(libs.compose.bom))

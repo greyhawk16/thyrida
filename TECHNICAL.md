@@ -32,10 +32,12 @@ You need JDK 21 or later.
 ./gradlew test
 ```
 
-Every push to `main` runs these tests, `ScreenTest` and `volume-check.sh` on GitHub ([`tests.yml`](.github/workflows/tests.yml)). Tests that need an emulator or a phone run only by hand.
+Every push to `main` runs these tests, `ScreenTest`, `volume-check.sh` and a vulnerability check on GitHub ([`tests.yml`](.github/workflows/tests.yml)). Every night they run again, with the kill tests extended to 3000 runs and 300 seconds ([`nightly.yml`](.github/workflows/nightly.yml)). A server image is published only after everything in `tests.yml` passes. Tests that need an emulator or a phone run only by hand.
 
 Gradle checks every library and tool it downloads against the hashes in `gradle/verification-metadata.xml`. After changing a version, run the command below and look at what changed in that file. Gradle records only the build tool (`aapt2`) for your own OS, so when the Android Gradle plugin changes, add the ones for macOS and Linux yourself.
 `./gradlew --write-verification-metadata sha256 :server:installDist :app:harness:testClasses :app:android:compileTrialUnitTestKotlin :app:android:phoneTestKit`
+
+The vulnerability check compares the libraries that really go into the app and the server with the [OSV](https://osv.dev) list, and fails if any is on it. Findings in build tools are only reported. It cannot see vulnerabilities in native code compiled into a library, such as libsignal. Exceptions go into [`osv-scanner.toml`](osv-scanner.toml) with a reason and an end date.
 
 The bar is: “killing the process between any two steps never loses or duplicates a regular message and never reuses a message key.” Two tests check this.
 
