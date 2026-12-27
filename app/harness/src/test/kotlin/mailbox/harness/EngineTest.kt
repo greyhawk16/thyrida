@@ -223,6 +223,21 @@ class EngineTest {
     }
 
     @Test
+    @DisplayName("하루 몫의 마지막 사진을 받다가 끊겨도 그 사진을 내 자리에 남긴다")
+    fun lastPhotoOfTheDaySurvivesACut() = connected {
+        a.open("b")
+        repeat(13) { a.sendPicture("b", ByteArray(780_000)) }
+        var kept = 0
+        b.onStep = { if (it == Step.PHOTO_KEPT && ++kept == 13) { b.onStep = {}; throw Killed(it) } }
+        runCatching { b.engine.sync() }
+        b.restart()
+        b.connect()
+        b.engine.sync()
+        assertEquals(13, kept)
+        assertEquals(13, b.fullHistory("a").count { it.attachment!!.stays })
+    }
+
+    @Test
     @DisplayName("burn 메시지는 열 때 보이고 보관함과 디스크에 남지 않는다")
     fun burnLeavesNothingBehind() = connected {
         a.open("b")

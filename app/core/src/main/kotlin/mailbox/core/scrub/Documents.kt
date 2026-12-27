@@ -53,7 +53,7 @@ internal fun cleanZip(d: ByteArray): Done {
                     content.also { all = false }
                 } else {
                     val t = if (office) officeXml(name, text) else openXml(name, text)
-                    if (content.isNotEmpty() && !known.matches(name) || "<!--" in t || MY_PATH.containsMatchIn(t)) all = false
+                    if (content.isNotEmpty() && !known.matches(name) || "<!--" in t || FETCHED.containsMatchIn(t) || MY_PATH.containsMatchIn(t)) all = false
                     t.toByteArray()
                 }
             }
@@ -133,15 +133,26 @@ private val SAFE_TARGET = Regex("[\"'](?:https?:|mailto:|#)", RegexOption.IGNORE
 private val NOTE_DATE = Regex("(\\s(?:dt|dT|created))=(\"[^\"]*\"|'[^']*')")
 private val NOTE_USER = Regex("(\\s(?:\\w+:)?(?:userId|userName|displayName|userProvider))=(\"[^\"]*\"|'[^']*')")
 private val REFRESHED = Regex("\\srefreshed(?:By|Date|DateIso)=(\"[^\"]*\"|'[^']*')")
+/** 문서를 열 때 받아 오는 그림. 문서가 달라지지 않게 두지만, 주소에 회사와 사람 이름이 들어 있을 수 있다. */
+private val FETCHED = Regex("<(?:\\w+:)?Relationship\\b(?![^>]*/hyperlink[\"'])(?=[^>]*[\"']External[\"'])[^>]*\\sTarget=[\"']https?:[^>]*>", RegexOption.IGNORE_CASE)
+
+/** 시나리오와 보기에는 만든 사람의 이름이 저절로 들어간다. */
+private val SCENARIO = Regex("<(?:\\w+:)?scenario\\b[^>]*>")
+private val SCENARIO_NOTE = Regex("\\s(?:user|comment|table:comment)=(\"[^\"]*\"|'[^']*')")
+private val VIEWS = Regex("<(custom(?:Workbook|Sheet)Views)\\b.*?</\\1>", RegexOption.DOT_MATCHES_ALL)
+private val AUTHOR_NAME = Regex("<(?:\\w+:)?author>([^<]+)</")
+
+/** 지운 부품을 가리키던 자리. 보이는 글은 문서 안에 따로 있다. */
+private val BINDING = Regex("<(?:p:custData|w:dataBinding|w15:dataBinding)\\b[^>]*/>")
 private val DOC_VARS = Regex("<w:docVars>.*?</w:docVars>|<w:mailMerge>.*?</w:mailMerge>", RegexOption.DOT_MATCHES_ALL)
 
 /** 그림에는 넣은 파일의 원래 이름과 경로가 남는다. */
 private val PICTURE = Regex("<(?:\\w+:)?(?:cNvPr|docPr|imagedata|shape|frame|image)\\b[^>]*>")
 private val LABEL = Regex("(\\s(?:name|descr|title|alt|o:title|draw:name))=(?:\"([^\"]*)\"|'([^']*)')")
-private val FILE_NAME = Regex("[/\\\\]|\\.\\w{2,5}$")
+private val FILE_NAME = Regex("[/\\\\]|\\.\\w{2,5}$|\\d{6}")
 
 private fun hidePictureNames(text: String) = text.replace(PICTURE) { tag ->
-    tag.value.replace(LABEL) { if (FILE_NAME.containsMatchIn(it.groupValues[2] + it.groupValues[3])) "${it.groupValues[1]}=\"Picture\"" else it.value }
+    tag.value.replace(LABEL) { if (FILE_NAME.containsMatchIn(it.groupValues[2] + it.groupValues[3]) || "title" in it.groupValues[1] && ":imagedata" in tag.value) "${it.groupValues[1]}=\"Picture\"" else it.value }
 }
 private val PAGE_SETUP = Regex("(<pageSetup\\b[^>]*?)\\sr:id=(\"[^\"]*\"|'[^']*')")
 
@@ -154,10 +165,14 @@ private fun officeXml(name: String, text: String): String {
             TARGET.find(link.value)?.groupValues?.get(2)?.let { SAFE_TARGET.matchesAt(it, 0) } == true && "/attachedTemplate" !in link.value
         if (keep) link.value else link.value.replace(TARGET, "$1=\"removed\"")
     }
-    var t = hidePictureNames(text).replace(AUTHOR, "$1=\"Author\"").replace(INITIALS, "$1=\"A\"").replace(DATE, "").replace(PATH, "$1=\"\"").replace(PAGE_SETUP, "$1")
+    val authors = AUTHOR_NAME.findAll(text).map { it.groupValues[1] }.toSet()
+    var t = hidePictureNames(text).replace(BINDING, "").replace(AUTHOR, "$1=\"Author\"").replace(INITIALS, "$1=\"A\"").replace(DATE, "").replace(PATH, "$1=\"\"").replace(PAGE_SETUP, "$1")
     if (name.endsWith("people.xml")) t = t.replace(WORD_PERSON, "")
     if ("/persons/" in name || name.endsWith("uthors.xml")) t = t.replace(PERSON, "$1=\"Author\"")
     if ("omments" in name) t = t.replace(NOTE_AUTHOR, "<$1>Author</").replace(NOTE_DATE, "$1=\"1980-01-01T00:00:00Z\"").replace(NOTE_USER, "$1=\"Author\"")
+    // Excel은 메모의 글 맨 앞에도 쓴 사람을 넣는다.
+    if ("omments" in name) for (author in authors) t = t.replace(">$author:", ">Author:")
+    if (name.startsWith("xl/")) t = t.replace(VIEWS, "").replace(SCENARIO) { it.value.replace(SCENARIO_NOTE, "") }
     if ("/pivotCache/" in name) t = t.replace(REFRESHED, "")
     if (name.endsWith("settings.xml")) t = t.replace(DOC_VARS, "")
     return t
@@ -170,7 +185,7 @@ private val OPEN_PRINTER = Regex("(<config:config-item\\b[^>]*config:name=\"Prin
 
 private fun openXml(name: String, text: String): String = when {
     name.endsWith("meta.xml") -> "$HEAD<office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" office:version=\"1.2\"><office:meta/></office:document-meta>"
-    else -> hidePictureNames(text).replace(OPEN_LINK, "$1=\"\"").replace(OPEN_AUTHOR, "<$1></").replace(OPEN_DATE, "<dc:date>1980-01-01T00:00:00</").replace(OPEN_PRINTER, "$1</")
+    else -> hidePictureNames(text).replace(SCENARIO) { it.value.replace(SCENARIO_NOTE, "") }.replace(OPEN_LINK, "$1=\"\"").replace(OPEN_AUTHOR, "<$1></").replace(OPEN_DATE, "<dc:date>1980-01-01T00:00:00</").replace(OPEN_PRINTER, "$1</")
 }
 
 // PDF는 파일 속 위치를 숫자로 적어 두므로 길이를 바꾸지 않고 제자리에서 지운다.
@@ -290,10 +305,10 @@ private fun erase(d: ByteArray, targets: Set<Int>, named: MutableSet<Int>?): Boo
     }
     val text = String(d, Charsets.ISO_8859_1)
     for (number in targets) for (m in Regex("(?<!\\d)$number\\s+\\d+\\s+obj\\b").findAll(text)) {
-        val from = m.range.last + 2
+        val from = m.range.last + 1
         val to = text.indexOf("endobj", from)
         ensure(to >= from)
-        if (!wipe(d, minOf(from, to - 4).coerceAtLeast(m.range.last + 1), to)) return false
+        if (!wipe(d, from, to)) return false
         missing -= number
     }
     for (s in streams(d).filter { "/ObjStm" in it.head }) {

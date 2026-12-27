@@ -24,7 +24,7 @@ object Scrub {
         return if (end in MEDIA && TIMESTAMP.containsMatchIn(name)) "media.$end" else name
     }
 
-    private val MEDIA = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "mp4", "mov", "m4v", "3gp", "m4a", "mp3", "wav")
+    private val MEDIA = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "mp4", "mov", "m4v", "3gp", "m4a", "mp3", "wav", "aac")
     private val TIMESTAMP = Regex("(19|20)\\d{2}[-_.]?[01]\\d[-_.]?[0-3]\\d|\\d{10}")
 
     private fun cleaner(d: ByteArray): ((ByteArray) -> Done)? = when {
@@ -35,7 +35,7 @@ object Scrub {
         d.hasText(0, "RIFF") && d.hasText(8, "WAVE") -> ::cleanWave
         d.hasText(4, "ftyp") && IMAGE_BRANDS.any { d.hasText(8, it) } -> ::cleanHeif
         d.hasText(4, "ftyp") || d.hasText(4, "moov") || d.hasText(4, "wide") -> ::cleanMovie
-        d.hasText(0, "ID3") || d.has(0, 0xFF, 0xFB) -> ::cleanMp3
+        d.hasText(0, "ID3") || d.size > 4 && d.u8(0) == 0xFF && d.u8(1) and 0xE6 == 0xE2 -> ::cleanMp3
         d.hasText(0, "PK\u0003\u0004") -> ::cleanZip
         d.hasText(0, "%PDF-") -> ::cleanPdf
         isPlainText(d) -> { x -> Done(x, all = true) }

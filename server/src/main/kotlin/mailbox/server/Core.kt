@@ -101,6 +101,9 @@ class Core(
     private val parcelQuota = Quota(dailyParcels)
     private val albumQuota = Quota(dailyAlbum)
 
+    /** 사진을 많이 받은 날에도 지울 수는 있게 따로 센다. */
+    private val wipeQuota = Quota(dailyAlbum)
+
     /** 가입 초대. 비밀은 한 번만 보여 주고 서버에는 해시만 둔다. */
     fun invite(): ByteArray = members.invite(clock())
 
@@ -197,7 +200,7 @@ class Core(
                 is Request.PhotoRead -> if (photoSlots(listOf(req.slot))) Response.Chunk(members.photo(me, req.slot)) else Response.Refused
                 is Request.PhotoWipe -> {
                     if (!photoSlots(req.slots)) return Response.Refused
-                    if (!albumQuota.take(me, req.slots.size.toLong() * Limits.PARCEL_CHUNK)) return Response.MailboxFull
+                    if (!wipeQuota.take(me, req.slots.size.toLong() * Limits.PARCEL_CHUNK)) return Response.MailboxFull
                     members.wipePhotos(me, req.slots)
                     Response.Ok
                 }

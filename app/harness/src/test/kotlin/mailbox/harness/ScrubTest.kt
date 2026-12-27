@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.util.zip.InflaterInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -69,9 +70,23 @@ class ScrubTest {
         val expected = setOf(
             "docx-attached-template", "docx-comment-dateutc", "docx-sharepoint-customxml", "docx-signature", "pptx-changesinfo", "xlsx-external-link", "xlsx-pivot-refreshedby",
             "heic-free", "jpg-app14-tail", "mp3-ape-then-id3end", "mp3-id3-middle", "mp3-lyrics3", "mp4-free-in-moov", "mp4-gps-in-mdat",
-            "pdf-after-eof", "pdf-flate-dct", "pdf-info-direct", "pdf-quartz-indirect-info",
+            "pdf-after-eof", "pdf-flate-dct", "pdf-info-direct", "pdf-quartz-indirect-info", "pdf-obj-tight",
+            "docx-vml-title", "mp3-cut-last-frame", "mp4-free-in-stsd", "ods-scenario", "xlsx-note-prefix", "xlsx-personal-view", "xlsx-scenario",
         )
         assertEquals(expected, cleaned)
+    }
+
+    @Test
+    @DisplayName("데이터의 자리를 모르는 동영상은 화면과 소리를 건드리지 않고 묻는다")
+    fun unsureMoviesStayWhole() {
+        for (file in Path("src/test/resources/scrub-whole").listDirectoryEntries()) {
+            val before = file.readBytes()
+            val done = clean(before)
+            assertFalse(done.all, file.name)
+            val at = String(before, Charsets.ISO_8859_1).indexOf("mdat")
+            val end = at - 4 + ByteBuffer.wrap(before, at - 4, 4).int
+            assertTrue(before.copyOfRange(at, end).contentEquals(done.data.copyOfRange(at, end)), file.name)
+        }
     }
 
     @Test

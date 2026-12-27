@@ -279,7 +279,9 @@ class Engine(
             // 지난번에 보관함까지만 쓰고 끊겼으면 다시 쓰지 않는다.
             if (!store.isVaulted(p.id, env.id)) {
                 // 한 사람이 하루에 내 자리를 다 채우지 못하게, 넘치는 것은 옮기지 않고 7일 동안만 보인다.
-                if (sent != null && sent.lasting && !p.photoWeek && !p.photoWeekByPeer && store.photoIntake(p.id, clock()) + sent.chunks <= DAILY_PHOTOS) {
+                if (sent != null && sent.lasting && !p.photoWeek && !p.photoWeekByPeer &&
+                    (album.has(p.id, env.id, mine = false) || store.photoIntake(p.id, clock()) + sent.chunks <= DAILY_PHOTOS)
+                ) {
                     attachment = keepPhoto(p.id, env.id, sent, mine = false)
                 }
                 vault.append(p.id, env.id, minOf(time, clock()), attachment?.record() ?: text.toByteArray(), outgoing = false, read = p.id in burns)

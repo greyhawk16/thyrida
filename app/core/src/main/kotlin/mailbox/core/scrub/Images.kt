@@ -167,7 +167,7 @@ internal fun cleanMp3(d: ByteArray): Done {
         val here = if (n == null) -1 else d.u16(at) and 0xFFFE shl 8 or (d.u8(at + 2) and 0x0C)
         // 우연히 프레임처럼 보이는 바이트를 거르려고, 앞뒤 프레임과 종류가 같은지 본다.
         val next = if (n == null) null else at + n
-        val fits = next != null && next <= d.size && (kind == here || kind == -1 && next + 4 <= d.size && mp3Frame(d, next) != null)
+        val fits = next != null && next <= d.size && (kind == here || kind == -1) && afterFrame(d, next, first = kind == -1)
         if (fits) {
             out.write(d, at, n!!)
             kind = here
@@ -177,9 +177,16 @@ internal fun cleanMp3(d: ByteArray): Done {
             at++
         }
     }
-    ensure(frames > 1)
+    // 곡 정보만 mp3처럼 붙은 다른 소리 파일이다.
+    val tag = if (d.hasText(0, "ID3")) 10 + (6..9).fold(0) { n, i -> n shl 7 or (d.u8(i) and 127) } else 0
+    if (frames < 2 || out.size() < (d.size - tag) / 2) return Done(d, all = false)
     return Done(out.toByteArray(), all = true)
 }
+
+/** 프레임 뒤에 올 수 있는 것. 그 밖의 것이 오면 잘린 프레임이 뒤의 곡 정보까지 덮은 것이다. */
+private fun afterFrame(d: ByteArray, at: Int, first: Boolean) =
+    at + 4 <= d.size && mp3Frame(d, at) != null ||
+        !first && (at == d.size || d[at] == 0.toByte() || listOf("TAG", "ID3", "APETAGEX", "LYRICSBEGIN").any { d.hasText(at, it) })
 
 private val MP3_RATES = listOf(
     listOf(32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),

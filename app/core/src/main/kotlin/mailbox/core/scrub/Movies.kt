@@ -45,7 +45,8 @@ private val KEEP = PARENTS + setOf(
 )
 /** 자막에 위치와 촬영값을 적는 드론이 있어, 자막은 남기되 다 지웠다고 하지 않는다. */
 private val WORDS = setOf("text", "sbtl", "subt", "clcp")
-private val WATCHED = WORDS + setOf("vide", "soun")
+private val PIXELS = setOf("vide", "pict", "auxv")
+private val WATCHED = WORDS + PIXELS + "soun"
 
 /** 화면과 소리를 푸는 데 필요한 값. */
 private val CODEC = setOf(
@@ -58,11 +59,16 @@ internal fun cleanMovie(data: ByteArray): Done {
     val d = data.copyOf()
     val top = boxes(d, 0, d.size)
     ensure(top.any { it.type == "moov" })
+    val traks = top.filter { it.type == "moov" }.flatMap { boxes(d, it.body, it.end) }.filter { it.type == "trak" }
+    // 압축한 머리말처럼 읽을 수 없는 것은 손대지 않는다.
+    if (traks.none { handler(d, it) in WATCHED }) return Done(data, all = false)
     for (b in top) if (b.type !in TOP) d.blank(b)
     // 조각으로 나눈 파일은 데이터의 자리를 다르게 적는다. 거기까지는 읽지 않는다.
     var all = top.none { it.type == "moof" }
+    // 하나라도 자리를 모르면 데이터는 덮지 않는다. 화면이나 소리를 지울 수 있다.
+    var sure = all
     val used = mutableListOf<LongRange>()
-    for (moov in top.filter { it.type == "moov" }) for (trak in boxes(d, moov.body, moov.end).filter { it.type == "trak" }) {
+    for (trak in traks) {
         val type = handler(d, trak)
         if (type !in WATCHED) {
             d.blank(trak)
@@ -70,16 +76,17 @@ internal fun cleanMovie(data: ByteArray): Done {
         }
         if (type in WORDS || !plainEntries(d, trak)) all = false
         val samples = samples(d, trak)
-        if (samples == null) all = false else used += samples
+        if (samples == null) sure = false else used += samples
     }
-    if (all || used.isNotEmpty() && top.none { it.type == "moof" }) d.keepOnly(used, top)
+    if (sure) d.keepOnly(used, top) else all = false
     for (b in top) if (b.type in PARENTS) walk(d, b)
-    // 다른 파일을 가리키는 트랙에는 경로가 적혀 있다.
-    for (moov in top.filter { it.type == "moov" }) for (trak in boxes(d, moov.body, moov.end).filter { it.type == "trak" }) {
-        val dref = d.find(trak, "mdia", "minf", "dinf", "dref") ?: continue
-        if (boxes(d, dref.body + 8, dref.end).any { d.u32(it.body) and 1 != 1L }) all = false
-    }
     return Done(d, all)
+}
+
+/** 다른 파일을 가리키는 트랙. 그 파일의 경로가 적혀 있고, 데이터의 자리도 그 파일의 것이다. */
+private fun outside(d: ByteArray, trak: Box): Boolean {
+    val dref = d.find(trak, "mdia", "minf", "dinf", "dref") ?: return false
+    return boxes(d, dref.body + 8, dref.end).any { d.u32(it.body) and 1 != 1L }
 }
 
 private fun ByteArray.find(from: Box, vararg path: String): Box? =
@@ -115,15 +122,18 @@ private fun handlerOf(d: ByteArray, stbl: Box): String? {
     return null
 }
 
-/** 이 트랙의 데이터가 있는 자리. 표가 맞지 않으면 null. */
+/** 이 트랙의 데이터가 있는 자리. 확실하지 않으면 null. */
 private fun samples(d: ByteArray, trak: Box): List<LongRange>? {
     val stbl = d.find(trak, "mdia", "minf", "stbl") ?: return null
     fun table(type: String) = d.find(stbl, type)
+    // 암호화한 영상은 표 밖의 데이터도 쓴다.
+    if (outside(d, trak) || table("saio") != null) return null
     val sizes = table("stsz") ?: return null
     val runs = table("stsc") ?: return null
     val wide = table("co64")
     val offsets = wide ?: table("stco") ?: return null
     val same = d.u32(sizes.body + 4)
+    if (handler(d, trak) == "soun" && same != 0L && !realSize(d, stbl, same)) return null
     val count = d.u32(sizes.body + 8)
     val found = mutableListOf<LongRange>()
     var sample = 0L
@@ -144,6 +154,19 @@ private fun samples(d: ByteArray, trak: Box): List<LongRange>? {
     return found.takeIf { sample >= count }
 }
 
+/** 옛 QuickTime은 소리의 크기를 1로 적고 진짜 크기는 코덱 설명에 둔다. */
+private fun realSize(d: ByteArray, stbl: Box, same: Long): Boolean {
+    if (same > 64) return true
+    val stsd = d.find(stbl, "stsd") ?: return false
+    return boxes(d, stsd.body + 8, stsd.end).all { entry ->
+        same == when (d.u16(entry.body + 8)) {
+            0 -> d.u16(entry.body + 16).toLong() * d.u16(entry.body + 18) / 8
+            1 -> d.u32(entry.body + 36)
+            else -> 0
+        }
+    }
+}
+
 /** mdat에서 [used] 밖을 0으로 덮는다. */
 private fun ByteArray.keepOnly(used: List<LongRange>, top: List<Box>) {
     val sorted = used.sortedBy { it.first }
@@ -158,14 +181,14 @@ private fun ByteArray.keepOnly(used: List<LongRange>, top: List<Box>) {
     }
 }
 
-/** 코덱 설명 안에 모르는 상자가 있으면 false. */
+/** 코덱 설명의 빈자리를 덮는다. 안에 모르는 상자가 있으면 false. */
 private fun plainEntries(d: ByteArray, trak: Box): Boolean {
     val stsd = d.find(trak, "mdia", "minf", "stbl", "stsd") ?: return false
-    val head = if (handler(d, trak) == "vide") 78 else 28
+    val head = if (handler(d, trak) in PIXELS) 78 else 28
     return try {
         boxes(d, stsd.body + 8, stsd.end).all { entry ->
             val more = if (head == 28) mapOf(1 to 16, 2 to 36)[d.u16(entry.body + 8)] ?: 0 else 0
-            boxes(d, entry.body + head + more, entry.end).all { it.type in CODEC }
+            boxes(d, entry.body + head + more, entry.end).onEach { if (it.type == "free") d.blank(it) }.all { it.type in CODEC }
         }
     } catch (_: Malformed) {
         false
@@ -184,13 +207,15 @@ private val LOOKS = setOf(
 internal fun cleanHeif(data: ByteArray): Done {
     val d = data.copyOf()
     val top = boxes(d, 0, d.size)
+    // 움직이는 그림의 데이터는 다르게 적혀 있다.
+    if (top.any { it.type == "moov" || it.type == "moof" }) return Done(data, all = false)
     val meta = top.find { it.type == "meta" } ?: throw Malformed()
     // 그림 하나에 딸린 동영상과 제조사의 정보가 뒤에 붙기도 한다.
     for (b in top) if (b.type !in setOf("ftyp", "meta", "mdat")) d.blank(b)
     val inner = boxes(d, meta.body + 4, meta.end)
     for (b in inner) if (b.type !in ITEM_BOXES) d.blank(b)
     val looks = d.find(meta.copyAt(meta.body + 4), "iprp", "ipco")
-    var all = looks == null || boxes(d, looks.body, looks.end).all { it.type in LOOKS }
+    var all = looks == null || boxes(d, looks.body, looks.end).onEach { if (it.type == "free") d.blank(it) }.all { it.type in LOOKS }
     val used = mutableListOf<LongRange>()
     val hidden = HashMap<Long, String>()
     val items = inner.find { it.type == "iinf" } ?: throw Malformed()

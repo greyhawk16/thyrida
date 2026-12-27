@@ -45,6 +45,9 @@ internal class Album(private val db: Db) {
         slots
     }
 
+    /** 이 메시지의 칸을 이미 잡았는지. 잡은 뒤에 끊겨 다시 받는 것이면 하루 몫을 이미 셌다. */
+    fun has(contact: Long, id: Id, mine: Boolean) = row(contact, id, mine) != null
+
     /** 아직 이 메시지의 칸인지. */
     fun holds(contact: Long, id: Id, mine: Boolean, slots: List<Int>) = row(contact, id, mine)?.slots == slots
 
