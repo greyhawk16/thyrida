@@ -121,9 +121,31 @@ sudo dnf upgrade --releasever=latest -y && sudo reboot
 
 ## 서버 없애기
 
-모든 가입자의 대화가 사라지고 되돌릴 수 없다. 실수로 지우지 않도록 고정 IP와 디스크를 잠가 두었으므로 먼저 푼다.
+모든 가입자의 대화가 사라지고 되돌릴 수 없다. 서버를 만들 때 쓴 폴더, 곧 `terraform.tfstate`가 있는 곳에서 한다. 실수로 지우지 않도록 고정 IP와 디스크를 잠가 두었으므로 먼저 푼다.
 
-1. `main.tf`에서 `prevent_destroy = true` 두 곳을 `false`로 바꾼다.
-2. 2번과 같이 로그인한 뒤 `terraform destroy`를 실행한다.
-3. AWS 콘솔의 EC2에서 인스턴스, 볼륨, 탄력적 IP가 남지 않았는지 본다. 남으면 요금이 계속 나온다.
-4. 더 쓰지 않을 거면 IAM에서 사용자와 정책 `mailbox-deploy`도 지운다.
+```
+cd thyrida/infra
+sed -i.bak 's/prevent_destroy = true/prevent_destroy = false/' main.tf
+grep prevent_destroy main.tf
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+aws login --profile mailbox --region ap-northeast-2
+eval "$(aws configure export-credentials --profile mailbox --format env)"
+aws sts get-caller-identity --query Arn
+terraform destroy
+```
+
+- `sed` 줄이 `main.tf`의 잠금 두 곳을 푼다. 원래 파일은 `main.tf.bak`으로 남긴다. 다음 줄에 `prevent_destroy = false`가 두 번 나와야 한다.
+- `unset`부터 `eval`까지는 예전 권한을 지우고 새로 로그인한다. `aws login`이 브라우저를 열면 `mailbox-deploy`로 로그인한다. 그다음 줄의 결과가 `:user/mailbox-deploy`로 끝나는지 본다.
+- `terraform destroy`가 지울 것의 목록을 보여 준다. `0 to add, 0 to change`인지 확인하고 `yes`를 입력한다. `Destroy complete!`가 나와야 끝난 것이다. `ExpiredToken`이 나오면 `unset` 줄부터 다시 한다.
+
+다 지웠으면 `main.tf`를 원래대로 되돌린다. `prevent_destroy = true`가 두 번 나오면 된다. 되돌리지 않으면 다음에 만든 서버는 실수로 지워도 막아 주지 않는다.
+
+```
+mv main.tf.bak main.tf
+grep prevent_destroy main.tf
+```
+
+끝으로 확인한다.
+
+1. AWS 콘솔의 EC2에서 인스턴스, 볼륨, 탄력적 IP가 남지 않았는지 본다. 남으면 요금이 계속 나온다.
+2. 더 쓰지 않을 거면 IAM에서 사용자와 정책 `mailbox-deploy`도 지운다.

@@ -121,9 +121,31 @@ These should stay off:
 
 ## Remove the server
 
-This erases every member's chats and cannot be undone. The fixed IP and the disk are locked against accidental deletion, so unlock them first.
+This erases every member's chats and cannot be undone. Work in the folder you created the server from, the one that holds `terraform.tfstate`. The fixed IP and the disk are locked against accidental deletion, so unlock them first.
 
-1. In `main.tf`, change `prevent_destroy = true` to `false` in both places.
-2. Sign in as in step 2, then run `terraform destroy`.
-3. In EC2 in the AWS console, check that no instance, volume or Elastic IP is left. Anything left keeps costing money.
-4. If you will not use it again, also delete the `mailbox-deploy` user and policy in IAM.
+```
+cd thyrida/infra
+sed -i.bak 's/prevent_destroy = true/prevent_destroy = false/' main.tf
+grep prevent_destroy main.tf
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+aws login --profile mailbox --region ap-northeast-2
+eval "$(aws configure export-credentials --profile mailbox --format env)"
+aws sts get-caller-identity --query Arn
+terraform destroy
+```
+
+- The `sed` line removes the two locks in `main.tf` and keeps the original as `main.tf.bak`. The next line should print `prevent_destroy = false` twice.
+- The lines from `unset` to `eval` drop old credentials and sign in again. When `aws login` opens the browser, sign in as `mailbox-deploy`. Check that the line after that prints a result ending in `:user/mailbox-deploy`.
+- `terraform destroy` lists what it will delete. Check that it says `0 to add, 0 to change`, then type `yes`. It is finished only when it prints `Destroy complete!`. If you see `ExpiredToken`, start again from the `unset` line.
+
+Once everything is deleted, restore `main.tf`. It should print `prevent_destroy = true` twice. If you skip this, the next server you create is not protected against accidental deletion.
+
+```
+mv main.tf.bak main.tf
+grep prevent_destroy main.tf
+```
+
+Finally, check two things.
+
+1. In EC2 in the AWS console, check that no instance, volume or Elastic IP is left. Anything left keeps costing money.
+2. If you will not use it again, also delete the `mailbox-deploy` user and policy in IAM.
