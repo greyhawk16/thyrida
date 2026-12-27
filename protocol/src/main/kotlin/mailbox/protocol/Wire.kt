@@ -47,6 +47,9 @@ object Limits {
     /** 한 가입자가 하루에 올릴 수 있는 사진과 파일. [DAILY_PUT]과 따로 세어, 사진을 많이 보내도 글은 보낼 수 있다. */
     const val DAILY_PARCELS = 50L shl 20
 
+    /** 한 가입자가 하루에 사진 자리에 쓰거나 덮을 수 있는 바이트. 자리 전체의 20배다. 서버의 디스크를 쉬지 않고 쓰게 하지 못한다. */
+    const val DAILY_ALBUM = 400L shl 20
+
     const val INVITE_SECRET = 32
     const val VERIFIER = 32
     const val SHARE = 32

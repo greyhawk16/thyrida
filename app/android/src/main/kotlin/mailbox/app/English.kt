@@ -328,8 +328,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Open the app once to start getting alerts",
     "자동 잠금" to
         "Auto-lock",
-    "화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요." to
-        "The app locks when the screen turns off, 5 seconds after you switch apps, or after 5 minutes without a touch. Locking also removes any open disappearing messages.",
+    "화면을 끄거나, 다른 앱으로 옮기고 5초(사진이나 파일을 고르는 동안에는 60초)가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요." to
+        "The app locks when the screen turns off, 5 seconds after you switch apps (60 seconds while you choose a photo or file), or after 5 minutes without a touch. Locking also removes any open disappearing messages.",
     "지금 잠그기" to
         "Lock now",
     "윗글자" to
@@ -491,8 +491,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "The photo stays in both people's chats.",
     "위치 같은 정보는 빼고 보내요. 원본은 이 폰의 사진 앱에 그대로 있어요." to
         "Details such as location are removed before sending. The original stays in this phone's photo app.",
-    "사진 공간이 거의 찼어요. 더 보내거나 받으면 오래된 사진부터 지워져요." to
-        "Your photo space is almost full. Sending or receiving more erases the oldest photos first.",
+    "사진 공간이 거의 찼어요. 더 보내거나 받으면 사진이 가장 많은 대화의 오래된 사진부터 지워져요." to
+        "Your photo space is almost full. Sending or receiving more erases the oldest photos of the chat with the most photos first.",
     "사라지는 메시지를 켠 동안에는 파일을 보낼 수 없어요." to
         "Files cannot be sent while disappearing messages are on.",
     "파일은 10 MB까지 보낼 수 있고, 상대가 7일 안에 저장해야 해요. 만든 사람, 기기, 위치 같은 정보는 지우고 보내요." to
@@ -555,8 +555,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Your contact turned this on. It stays in effect even if you turn yours off, and only they can turn theirs off.",
     "사진 공간" to
         "Photo space",
-    "20 MB 중 {0}%를 쓰고 있어요. 다 차면 오래된 사진부터 지워져요. 7일 뒤에 지우는 사진과 파일은 여기에 들어가지 않아요." to
-        "{0}% of 20 MB used. When it is full, the oldest photos are erased first. Photos set to disappear after 7 days, and files, do not count.",
+    "20 MB 중 {0}%를 쓰고 있어요. 다 차면 사진이 가장 많은 대화의 오래된 사진부터 지워져요. 7일 뒤에 지우는 사진과 파일은 여기에 들어가지 않아요." to
+        "{0}% of 20 MB used. When it is full, the oldest photos of the chat with the most photos are erased first. Photos set to disappear after 7 days, and files, do not count.",
 
     "붙여넣기" to
         "Paste",
@@ -579,8 +579,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "This file is damaged, so details such as its author or location could not be removed. It was not sent.",
     "정보가 남을 수 있는 파일이에요" to
         "Some details may remain in this file",
-    "{0}에서 만든 사람의 이름이나 기기 같은 정보를 다 지웠는지 확인할 수 없어요. 그래도 보낼까요?" to
-        "The app cannot tell whether details such as the author or device were all removed from {0}. Send it anyway?",
+    "{0}에서 만든 사람의 이름이나 기기 같은 정보를 다 지웠는지 확인할 수 없어요. 암호를 건 파일도 안을 볼 수 없어요. 그래도 보낼까요?" to
+        "The app cannot tell whether details such as the author or device were all removed from {0}. It cannot look inside password-protected files either. Send it anyway?",
     "그래도 보내기" to
         "Send anyway",
 )

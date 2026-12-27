@@ -28,10 +28,12 @@ internal fun cleanJpeg(d: ByteArray): Done {
                 out.write(byteArrayOf(0, 0))
             }
             0xE2 -> if (d.hasText(at + 4, "ICC_PROFILE\u0000")) out.write(d, at, n + 2)
-            0xEE -> if (d.hasText(at + 4, "Adobe")) out.write(d, at, n + 2)
-            in 0xE1..0xEF, 0xFE -> Unit
+            0xEE -> if (d.hasText(at + 4, "Adobe") && n >= 14) {
+                out.write(byteArrayOf(-1, 0xEE.toByte(), 0, 14))
+                out.write(d, at + 4, 12)
+            }
             0xD9 -> out.write(byteArrayOf(-1, 0xD9.toByte()))
-            else -> {
+            in 0xC0..0xDD -> {
                 writeTurn()
                 out.write(d, at, n + 2)
             }
@@ -154,24 +156,44 @@ private fun riff(d: ByteArray, keep: Set<String>): ByteArray {
     return out.toByteArray().also { b -> (b.size - 8).let { n -> repeat(4) { i -> b[4 + i] = (n ushr (8 * i)).toByte() } } }
 }
 
-/** 곡 이름과 부른 사람까지 모두 뺀다. */
+/** 소리 조각(프레임)만 이어 붙인다. 곡 이름과 부른 사람, 앨범 그림처럼 그 앞뒤와 사이에 낀 것은 모두 빠진다. */
 internal fun cleanMp3(d: ByteArray): Done {
-    var from = 0
-    while (d.hasText(from, "ID3")) {
-        val size = (0..3).fold(0) { n, i -> (n shl 7) or (d.u8(from + 6 + i) and 0x7f) }
-        from += 10 + size + if (d.u8(from + 5) and 0x10 != 0) 10 else 0
+    val out = ByteArrayOutputStream(d.size)
+    var at = 0
+    var kind = -1
+    var frames = 0
+    while (at + 4 <= d.size) {
+        val n = mp3Frame(d, at)
+        val here = if (n == null) -1 else d.u16(at) and 0xFFFE shl 8 or (d.u8(at + 2) and 0x0C)
+        // 우연히 프레임처럼 보이는 바이트를 거르려고, 앞뒤 프레임과 종류가 같은지 본다.
+        val next = if (n == null) null else at + n
+        val fits = next != null && next <= d.size && (kind == here || kind == -1 && next + 4 <= d.size && mp3Frame(d, next) != null)
+        if (fits) {
+            out.write(d, at, n!!)
+            kind = here
+            frames++
+            at += n
+        } else {
+            at++
+        }
     }
-    ensure(from < d.size)
-    while (d.u8(from) == 0) from++
-    var to = d.size
-    if (to - from > 128 && d.hasText(to - 128, "TAG")) to -= 128
-    if (to - from > 32 && d.hasText(to - 32, "APETAGEX")) {
-        val at = to - 32
-        val size = d.u8(at + 12) or (d.u8(at + 13) shl 8) or (d.u8(at + 14) shl 16) or (d.u8(at + 15) shl 24)
-        val header = if (d.u8(at + 23) and 0x80 != 0) 32 else 0
-        ensure(size >= 32 && size + header <= to - from)
-        to -= size + header
-    }
-    val clean = d.copyOfRange(from, to)
-    return Done(clean, all = clean.size > 1 && clean.u8(0) == 0xFF && clean.u8(1) and 0xE0 == 0xE0)
+    ensure(frames > 1)
+    return Done(out.toByteArray(), all = true)
+}
+
+private val MP3_RATES = listOf(
+    listOf(32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    listOf(8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+)
+
+/** MPEG Layer III 프레임이면 그 길이. */
+private fun mp3Frame(d: ByteArray, at: Int): Int? {
+    if (d.u8(at) != 0xFF || d.u8(at + 1) and 0xE6 != 0xE2) return null
+    val version = d.u8(at + 1) shr 3 and 3
+    val rate = d.u8(at + 2) shr 4
+    val sampling = d.u8(at + 2) shr 2 and 3
+    if (version == 1 || rate == 0 || rate == 15 || sampling == 3) return null
+    val first = version == 3
+    val hertz = listOf(44100, 48000, 32000)[sampling] / when (version) { 3 -> 1; 2 -> 2; else -> 4 }
+    return (if (first) 144_000 else 72_000) * MP3_RATES[if (first) 0 else 1][rate - 1] / hertz + (d.u8(at + 2) shr 1 and 1)
 }

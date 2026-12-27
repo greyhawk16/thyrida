@@ -194,6 +194,35 @@ class EngineTest {
     }
 
     @Test
+    @DisplayName("한 상대가 보낸 사진은 다른 상대의 사진을 밀어내지 못하고, 이미 없는 사진은 자리를 차지하지 않는다")
+    fun othersPhotosStay() = connected {
+        val c = Phone(world, "c")
+        c.connect()
+        link(c, b)
+        c.open("b")
+        val big = ByteArray(780_000)
+        c.sendPicture("b", big)
+        b.engine.sync()
+        val dear = b.fullHistory("c").single()
+        a.open("b")
+        val expired = (0 until 27).map { a.engine.uploadPhoto(a.id("b"), "p".toByteArray(), big, 40, 30) }
+        val use = b.engine.albumUse()
+        world.now += 9 * TimeUnit.DAYS.toMillis(1)
+        world.core.housekeeping()
+        expired.forEach { a.engine.send(it) }
+        b.engine.sync()
+        assertEquals(use, b.engine.albumUse())
+        // 사흘이면 하루 몫으로도 자리가 넘친다.
+        repeat(3) {
+            repeat(13) { a.sendPicture("b", big) }
+            b.engine.sync()
+            world.now += TimeUnit.DAYS.toMillis(1)
+        }
+        assertTrue(b.engine.albumUse() > 0.9f)
+        assertTrue(b.engine.photo(dear, full = true)!!.full!!.contentEquals(big))
+    }
+
+    @Test
     @DisplayName("burn 메시지는 열 때 보이고 보관함과 디스크에 남지 않는다")
     fun burnLeavesNothingBehind() = connected {
         a.open("b")

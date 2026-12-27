@@ -364,10 +364,10 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         AlertChoice(view.alert, session)
         HorizontalDivider()
         Text(tr("사진 공간"), style = MaterialTheme.typography.titleMedium)
-        Note(tr("20 MB 중 {0}%를 쓰고 있어요. 다 차면 오래된 사진부터 지워져요. 7일 뒤에 지우는 사진과 파일은 여기에 들어가지 않아요.", (view.albumUse * 100).roundToInt()))
+        Note(tr("20 MB 중 {0}%를 쓰고 있어요. 다 차면 사진이 가장 많은 대화의 오래된 사진부터 지워져요. 7일 뒤에 지우는 사진과 파일은 여기에 들어가지 않아요.", (view.albumUse * 100).roundToInt()))
         HorizontalDivider()
         Text(tr("자동 잠금"), style = MaterialTheme.typography.titleMedium)
-        Note(tr("화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요."))
+        Note(tr("화면을 끄거나, 다른 앱으로 옮기고 5초(사진이나 파일을 고르는 동안에는 60초)가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요."))
         WideButton(tr("지금 잠그기"), onClick = onLock)
         if (!session.guarded) {
             HorizontalDivider()

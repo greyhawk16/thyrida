@@ -48,11 +48,14 @@ fun findLinks(text: String): List<WebLink> {
         from = start.range.last + 1 + body.length
         val typed = body.takeWhile { it !in "/?#" }
         // 주소에 붙여 쓴 조사("example.com에서")는 뺀다. 한글로 끝나는 주소(".한국")는 그대로 둔다.
+        if (typed.length > 600) continue
         val bare = if (typed.length == body.length) typed.trimEnd { it in '가'..'힣' }.takeIf { HOST.matches(it.substringBefore(':').lowercase()) } ?: typed else typed
+        if (bare.length > 260) continue
         val name = bare.substringBefore(':')
         val port = bare.substring(name.length)
         val host = runCatching { IDN.toASCII(name, IDN.USE_STD3_ASCII_RULES).lowercase() }.getOrNull() ?: continue
-        if (!HOST.matches(host) || !Regex("(:\\d{1,5})?").matches(port)) continue
+        // 도메인은 253자를 넘을 수 없다. 긴 글은 정규식에 넣지 않는다.
+        if (host.length > 253 || !HOST.matches(host) || !Regex("(:\\d{1,5})?").matches(port)) continue
         val tail = body.substring(typed.length)
         val first = start.range.first
         val url = start.value.lowercase() + host + port + tail

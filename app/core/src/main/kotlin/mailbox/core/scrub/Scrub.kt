@@ -24,8 +24,8 @@ object Scrub {
         return if (end in MEDIA && TIMESTAMP.containsMatchIn(name)) "media.$end" else name
     }
 
-    private val MEDIA = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "mp4", "mov", "m4v", "3gp", "m4a")
-    private val TIMESTAMP = Regex("(19|20)\\d{2}[-_.]?[01]\\d[-_.]?[0-3]\\d")
+    private val MEDIA = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "mp4", "mov", "m4v", "3gp", "m4a", "mp3", "wav")
+    private val TIMESTAMP = Regex("(19|20)\\d{2}[-_.]?[01]\\d[-_.]?[0-3]\\d|\\d{10}")
 
     private fun cleaner(d: ByteArray): ((ByteArray) -> Done)? = when {
         d.has(0, 0xFF, 0xD8, 0xFF) -> ::cleanJpeg
@@ -44,7 +44,9 @@ object Scrub {
 
     private val IMAGE_BRANDS = listOf("heic", "heix", "heim", "heis", "hevc", "mif1", "msf1", "avif", "avis")
 
-    /** HTML, SVG, RTF에는 만든 사람을 적는 자리가 있으므로 뺀다. */
+    private val HEADERS = Regex("^(?:(?:Received|Return-Path|Message-ID|Delivered-To|From|Date|X-[\\w-]+): |BEGIN:V)", setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE))
+
+    /** HTML, SVG, RTF, 메일, 일정, 연락처에는 사람과 시각을 적는 자리가 있으므로 뺀다. */
     private fun isPlainText(d: ByteArray): Boolean {
         if (d.any { it in 0..8 }) return false
         val text = try {
@@ -52,6 +54,7 @@ object Scrub {
         } catch (_: java.nio.charset.CharacterCodingException) {
             return false
         }
+        if (HEADERS.containsMatchIn(text.take(4096))) return false
         return !text.startsWith("<") && !text.startsWith("{\\rtf") && !text.startsWith("%!")
     }
 }

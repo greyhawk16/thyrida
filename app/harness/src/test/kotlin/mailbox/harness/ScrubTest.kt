@@ -54,6 +54,26 @@ class ScrubTest {
         }
     }
 
+    /** 리뷰에서 나온 파일들. 실제 프로그램의 구조를 본떠 드문 자리에 [NEEDLE]을 넣었다. */
+    @Test
+    @DisplayName("드문 자리에 남은 것이 있으면 다 지웠다고 하지 않는다")
+    fun hiddenPlaces() {
+        val out = Path("build/scrub-hidden").createDirectories()
+        val cleaned = Path("src/test/resources/scrub-hidden").listDirectoryEntries().filter { file ->
+            val done = clean(file.readBytes())
+            out.resolve(file.name).writeBytes(done.data)
+            assertTrue(!done.all || count(done.data) == 0, file.name)
+            done.all
+        }.map { it.name.substringBeforeLast('.') }.toSet()
+        // 지울 수 있는 것까지 묻기만 하면 사용자가 묻는 창을 읽지 않게 된다.
+        val expected = setOf(
+            "docx-attached-template", "docx-comment-dateutc", "docx-sharepoint-customxml", "docx-signature", "pptx-changesinfo", "xlsx-external-link", "xlsx-pivot-refreshedby",
+            "heic-free", "jpg-app14-tail", "mp3-ape-then-id3end", "mp3-id3-middle", "mp3-lyrics3", "mp4-free-in-moov", "mp4-gps-in-mdat",
+            "pdf-after-eof", "pdf-flate-dct", "pdf-info-direct", "pdf-quartz-indirect-info",
+        )
+        assertEquals(expected, cleaned)
+    }
+
     @Test
     @DisplayName("그림은 그대로고 사진의 방향이 남는다")
     fun picturesStay() {
@@ -96,6 +116,8 @@ class ScrubTest {
     fun names() {
         assertEquals("media.jpg", Scrub.name("IMG_20261227_101500.jpg"))
         assertEquals("media.mp4", Scrub.name("2026-12-27 10.15.mp4"))
+        assertEquals("media.jpg", Scrub.name("1766822400000.jpg"))
+        assertEquals("media.mp3", Scrub.name("녹음_20261227.mp3"))
         assertEquals("고래.jpg", Scrub.name("고래.jpg"))
         assertEquals("회의록 20261227.docx", Scrub.name("회의록 20261227.docx"))
     }

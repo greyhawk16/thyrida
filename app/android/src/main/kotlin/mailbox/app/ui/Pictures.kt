@@ -59,6 +59,7 @@ import mailbox.app.tr
 import mailbox.core.Attachment
 import mailbox.core.Engine
 import mailbox.core.Message
+import mailbox.core.scrub.Scrub
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.math.max
@@ -105,7 +106,7 @@ fun Attach(session: Session, contact: Long, burn: Boolean, week: Boolean, albumU
                         else -> tr("사진은 두 사람의 대화에 남아요.")
                     } + " " + tr("위치 같은 정보는 빼고 보내요. 원본은 이 폰의 사진 앱에 그대로 있어요."),
                 )
-                if (!burn && !week && albumUse >= NEARLY_FULL) ErrorNote(tr("사진 공간이 거의 찼어요. 더 보내거나 받으면 오래된 사진부터 지워져요."))
+                if (!burn && !week && albumUse >= NEARLY_FULL) ErrorNote(tr("사진 공간이 거의 찼어요. 더 보내거나 받으면 사진이 가장 많은 대화의 오래된 사진부터 지워져요."))
                 WideButton(tr("사진 고르기")) { photo.pick(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
                 Text(if (burn) tr("사라지는 메시지를 켠 동안에는 파일을 보낼 수 없어요.") else tr("파일은 10 MB까지 보낼 수 있고, 상대가 7일 안에 저장해야 해요. 만든 사람, 기기, 위치 같은 정보는 지우고 보내요."))
                 if (!burn) WideButton(tr("파일 고르기")) { file.pick(context, arrayOf("*/*")) }
@@ -119,7 +120,7 @@ fun Attach(session: Session, contact: Long, burn: Boolean, week: Boolean, albumU
 @Composable
 fun AskUnsure(file: UnsureFile, session: Session) = Confirm(
     tr("정보가 남을 수 있는 파일이에요"),
-    tr("{0}에서 만든 사람의 이름이나 기기 같은 정보를 다 지웠는지 확인할 수 없어요. 그래도 보낼까요?", file.name.ifEmpty { tr("이름 없는 파일") }),
+    tr("{0}에서 만든 사람의 이름이나 기기 같은 정보를 다 지웠는지 확인할 수 없어요. 암호를 건 파일도 안을 볼 수 없어요. 그래도 보낼까요?", file.name.ifEmpty { tr("이름 없는 파일") }),
     tr("그래도 보내기"), session::dropUnsure,
 ) { session.sendUnsure(file) }
 
@@ -196,8 +197,10 @@ private fun Context.saveFile(name: String, data: ByteArray) {
 /** 받은 사진은 상대가 만든 것이다. JPEG만 받고, 크기를 먼저 확인하고, 다른 형식의 해독기는 부르지 않는다. */
 fun decodePicture(data: ByteArray): Bitmap? {
     if (data.size < 3 || data[0] != 0xFF.toByte() || data[1] != 0xD8.toByte() || data[2] != 0xFF.toByte()) return null
+    // 그림이 아닌 조각을 먼저 뺀다. 상대가 만든 EXIF 같은 것이 폰의 해독기까지 가지 않는다.
+    val plain = (Scrub.clean(data) as? Scrub.Done)?.data ?: return null
     return try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(data))) { decoder, info, _ ->
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(plain))) { decoder, info, _ ->
             if (info.mimeType != "image/jpeg" || max(info.size.width, info.size.height) > MOST_SIDE) throw TooBig()
             // 그래픽 메모리는 잠글 때 앱이 지울 수 없다.
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE

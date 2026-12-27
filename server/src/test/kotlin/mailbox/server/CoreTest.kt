@@ -503,7 +503,7 @@ class CoreTest {
     fun parcelLimits() {
         stop()
         Files.delete(dir.resolve("parcels.bin"))
-        core = Core(dir, { now }, dailyPut = 1024, capacity = 8, parcelCapacity = 4, fill = false, dailyParcels = 5L * Limits.PARCEL_CHUNK)
+        core = Core(dir, { now }, dailyPut = 1024, capacity = 8, parcelCapacity = 4, fill = false, dailyParcels = 5L * Limits.PARCEL_CHUNK, dailyAlbum = 3L * Limits.PARCEL_CHUNK)
         val a = Client().also { it.auth() }
         val b = Client().also { it.auth() }
         val first = box()
@@ -513,6 +513,9 @@ class CoreTest {
         assertEquals(Response.Ok, a.ask(Request.ParcelDelete(first)))
         assertEquals(Response.MailboxFull, a.ask(Request.ParcelOpen(box(), 3)))
         assertEquals(Response.Ok, a.ask(Request.ParcelOpen(box(), 2)))
+        assertEquals(Response.Ok, a.ask(Request.PhotoWipe(listOf(1, 2, 3))))
+        assertEquals(Response.MailboxFull, a.ask(Request.PhotoWipe(listOf(1))))
+        assertEquals(Response.Ok, b.ask(Request.PhotoWipe(listOf(1))))
         assertEquals(Response.Ok, a.ask(Request.Put(box(), 1, ByteArray(1024))))
     }
 

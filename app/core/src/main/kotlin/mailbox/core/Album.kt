@@ -16,25 +16,32 @@ internal class Album(private val db: Db) {
         }
     }
 
-    private class Row(val n: Long, val slots: List<Int>)
+    private class Row(val n: Long, val contact: Long, val slots: List<Int>)
 
     private fun rows(where: String = "", vararg args: Any?) =
-        db.query("SELECT n, slots FROM photo $where ORDER BY n", *args) { Row(it.long(0), decode(it.blob(1))) }
+        db.query("SELECT n, contact, slots FROM photo $where ORDER BY n", *args) { Row(it.long(0), it.long(1), decode(it.blob(2))) }
 
     private fun row(contact: Long, id: Id, mine: Boolean) =
         rows("WHERE contact = ? AND id = ? AND mine = ?", contact, id.bytes, if (mine) 1L else 0L).firstOrNull()
 
     /**
-     * 칸을 잡는다. 모자라면 가장 오래된 사진부터 놓아준다. 놓아준 사진은 이때부터 "지워진 사진"이고, 곧 새 사진이 덮어쓴다.
+     * 칸을 잡는다. 모자라면 자리를 가장 많이 쓰는 상대의 오래된 사진부터 놓아준다. 한 사람이 많이 보내 다른 사람의 사진을 밀어내지 못한다. 놓아준 사진은 이때부터 "지워진 사진"이고, 곧 새 사진이 덮어쓴다.
      * 도중에 끊겨 다시 부르면 같은 칸을 준다. 메시지가 끝내 저장되지 않은 자리도 오래되면 이렇게 돌아온다.
+     * 새로 잡았을 때만 [onNew]를 부른다.
      */
-    fun reserve(contact: Long, id: Id, mine: Boolean, count: Int): List<Int> = db.tx {
+    fun reserve(contact: Long, id: Id, mine: Boolean, count: Int, onNew: () -> Unit = {}): List<Int> = db.tx {
         row(contact, id, mine)?.let { if (it.slots.size == count) return@tx it.slots else db.run("DELETE FROM photo WHERE n = ?", it.n) }
-        val held = ArrayDeque(rows())
-        while (Limits.ALBUM_SLOTS - held.sumOf { it.slots.size } < count) db.run("DELETE FROM photo WHERE n = ?", held.removeFirst().n)
+        val held = rows().toMutableList()
+        while (Limits.ALBUM_SLOTS - held.sumOf { it.slots.size } < count) {
+            val most = held.groupBy { it.contact }.maxBy { (who, theirs) -> theirs.sumOf { it.slots.size } + if (who == contact) count else 0 }.key
+            val oldest = held.first { it.contact == most }
+            db.run("DELETE FROM photo WHERE n = ?", oldest.n)
+            held -= oldest
+        }
         val used = held.flatMap { it.slots }.toSet()
         val slots = (0 until Limits.ALBUM_SLOTS).filter { it !in used }.shuffled(random).take(count)
         db.run("INSERT INTO photo(contact, id, mine, slots) VALUES(?, ?, ?, ?)", contact, id.bytes, if (mine) 1L else 0L, encode(slots))
+        onNew()
         slots
     }
 
@@ -42,6 +49,7 @@ internal class Album(private val db: Db) {
     fun holds(contact: Long, id: Id, mine: Boolean, slots: List<Int>) = row(contact, id, mine)?.slots == slots
 
     fun slots(contact: Long): List<Int> = rows("WHERE contact = ?", contact).flatMap { it.slots }
+    fun forget(contact: Long, id: Id, mine: Boolean) = db.run("DELETE FROM photo WHERE contact = ? AND id = ? AND mine = ?", contact, id.bytes, if (mine) 1L else 0L)
     fun forget(contact: Long) = db.tx { db.run("DELETE FROM photo WHERE contact = ?", contact) }
 
     /** 차 있는 칸 수. */

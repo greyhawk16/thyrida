@@ -92,6 +92,12 @@ Use these after you connect.
 
 For `<version>`, use the whole line in [`INSTALL`](INSTALL), such as `0.1.10@sha256:…`. The hash makes sure you get exactly the image that was published.
 
+When you update from 0.1.10 or older, first run the command below once on the server. At its first start the new version fills 3 GB of space for photos, which takes a while, and the old `msgctl` goes back to the previous version after about 30 seconds.
+
+```
+sudo sed -i 's/seq 30/seq 240/' /usr/local/bin/msgctl
+```
+
 After the server restarts, people who use “New message alerts” have to open the app once before they get alerts again.
 
 Install system security updates every two or three months. The server is unreachable for 1 to 2 minutes.

@@ -289,7 +289,6 @@ class Engine(
                 work.save()
                 store.markReceived(p.id, env.id, clock())
                 store.addIntake(p.id, Record.HEADER + plain.size, clock())
-                attachment?.kept?.let { store.addPhotoIntake(p.id, it.slots.size, clock()) }
             }
             probe.at(Step.RECEIVE_SAVED)
             events.onMessage(Message(env.id, p.id, false, Status.RECEIVED, time, text, burn = false, attachment))
@@ -779,12 +778,15 @@ class Engine(
      * 이미 만료됐으면 옮기지 않은 그대로 돌려준다.
      */
     private suspend fun keepPhoto(contact: Long, id: Id, a: Attachment, mine: Boolean): Attachment {
-        val slots = album.reserve(contact, id, mine, a.chunks)
+        // 없는 사진을 보냈다고 내 사진을 놓아주지 않는다.
+        if (!mine && chunk(a, 0) == null) return a
+        // 옮기지 못해도 하루 몫에서 뺀다. 그러지 않으면 있다가 사라지는 사진으로 끝없이 밀어낼 수 있다.
+        val slots = album.reserve(contact, id, mine, a.chunks) { if (!mine) store.addPhotoIntake(contact, a.chunks, clock()) }
         probe.at(Step.PHOTO_RESERVED)
         val kept = Attachment.Kept(randomBytes(Limits.ALBUM_KEY), slots)
         return when (request(Request.PhotoKeep(a.parcel, kept.key, slots))) {
             Response.Ok -> a.keptIn(kept).also { probe.at(Step.PHOTO_KEPT) }
-            Response.Gone -> a
+            Response.Gone, Response.MailboxFull -> a.also { album.forget(contact, id, mine) }
             else -> throw LinkLost()
         }
     }

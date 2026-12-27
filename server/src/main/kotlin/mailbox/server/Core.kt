@@ -27,6 +27,7 @@ class Core(
     capacity: Int = Limits.MAX_MEMBERS,
     parcelCapacity: Int = Limits.PARCEL_CAPACITY,
     dailyParcels: Long = Limits.DAILY_PARCELS,
+    dailyAlbum: Long = Limits.DAILY_ALBUM,
     /** 사진 자리를 무작위 값으로 채울지. 시험에서만 끈다. */
     fill: Boolean = true,
 ) : AutoCloseable {
@@ -98,6 +99,7 @@ class Core(
 
     private val putQuota = Quota(dailyPut)
     private val parcelQuota = Quota(dailyParcels)
+    private val albumQuota = Quota(dailyAlbum)
 
     /** 가입 초대. 비밀은 한 번만 보여 주고 서버에는 해시만 둔다. */
     fun invite(): ByteArray = members.invite(clock())
@@ -189,11 +191,13 @@ class Core(
                 }
                 is Request.PhotoKeep -> {
                     if (req.key.size != Limits.ALBUM_KEY || !photoSlots(req.slots)) return Response.Refused
+                    if (!albumQuota.take(me, req.slots.size.toLong() * Limits.PARCEL_CHUNK)) return Response.MailboxFull
                     if (members.keepPhoto(me, req.slots, req.key) { parcels.read(req.parcel, it) }) Response.Ok else Response.Gone
                 }
                 is Request.PhotoRead -> if (photoSlots(listOf(req.slot))) Response.Chunk(members.photo(me, req.slot)) else Response.Refused
                 is Request.PhotoWipe -> {
                     if (!photoSlots(req.slots)) return Response.Refused
+                    if (!albumQuota.take(me, req.slots.size.toLong() * Limits.PARCEL_CHUNK)) return Response.MailboxFull
                     members.wipePhotos(me, req.slots)
                     Response.Ok
                 }

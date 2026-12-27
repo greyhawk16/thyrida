@@ -490,6 +490,7 @@ class ScreenTest {
         for (bad in listOf("https://good.com@evil.com/", "https://evil.com\\@good.com", "javascript:alert(1)", "file:///etc", "https://localhost/", "https://", "https://a..b/", "https://a.com:99x/")) {
             assertFalse(bad, links(bad).any { "@" in it || "good.com" in it || "x/" in it || "localhost" in it })
         }
+        assertTrue(links("https://" + "a.".repeat(5990) + "com").isEmpty())
         // 글의 방향을 바꾸는 글자부터는 주소가 아니다.
         assertEquals(listOf("https://a.com/x"), links("https://a.com/x\u202Egnp.exe"))
         for (l in findLinks("가 https://a.com/b 나 https://c.com에서")) assertTrue(l.range.last < 40)

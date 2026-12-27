@@ -7,6 +7,8 @@ import mailbox.core.scrub.Scrub.Done
 /** [body]부터 [end] 앞까지가 내용이다. */
 private class Box(val type: String, val at: Int, val body: Int, val end: Int)
 
+private fun Box.copyAt(body: Int) = Box(type, at, body, end)
+
 private fun boxes(d: ByteArray, from: Int, to: Int): List<Box> {
     val found = mutableListOf<Box>()
     var at = from
@@ -36,26 +38,41 @@ private fun ByteArray.blank(b: Box) {
 }
 
 private val PARENTS = setOf("moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex", "moof", "traf")
-private val TOP = setOf("ftyp", "styp", "moov", "moof", "mdat", "sidx", "mfra", "wide")
+private val TOP = setOf("ftyp", "styp", "moov", "moof", "mdat", "sidx", "mfra")
 private val KEEP = PARENTS + setOf(
     "mvhd", "tkhd", "mdhd", "hdlr", "vmhd", "smhd", "nmhd", "sthd", "gmhd", "dref", "stsd", "stts", "ctts", "cslg", "stss", "stsc", "stsz", "stz2", "stco", "co64",
     "sgpd", "sbgp", "sdtp", "elst", "mehd", "trex", "mfhd", "tfhd", "tfdt", "trun", "saiz", "saio", "senc", "subs",
 )
-private val WATCHED = setOf("vide", "soun", "text", "sbtl", "subt", "clcp")
+/** 자막에 위치와 촬영값을 적는 드론이 있어, 자막은 남기되 다 지웠다고 하지 않는다. */
+private val WORDS = setOf("text", "sbtl", "subt", "clcp")
+private val WATCHED = WORDS + setOf("vide", "soun")
 
-/** 위치와 기기 이름이 든 상자, 만든 시각, 위치를 따라 적은 트랙을 지운다. 화면과 소리 데이터 안쪽은 보지 않는다. */
+/** 화면과 소리를 푸는 데 필요한 값. */
+private val CODEC = setOf(
+    "avcC", "hvcC", "av1C", "vpcC", "esds", "colr", "pasp", "btrt", "fiel", "clap", "dvcC", "dvvC", "mdcv", "clli", "gama", "SmDm", "CoLL", "wave", "chan",
+    "dOps", "dac3", "dec3", "dac4", "alac", "dfLa", "damr", "free",
+)
+
+/** 위치와 기기 이름이 든 상자, 만든 시각, 위치를 따라 적은 트랙을 지운다. 어느 트랙도 가리키지 않는 데이터도 지운다. 화면과 소리 데이터 안쪽은 보지 않는다. */
 internal fun cleanMovie(data: ByteArray): Done {
     val d = data.copyOf()
     val top = boxes(d, 0, d.size)
     ensure(top.any { it.type == "moov" })
     for (b in top) if (b.type !in TOP) d.blank(b)
-    val pieces = top.any { it.type == "moof" }
-    var all = true
+    // 조각으로 나눈 파일은 데이터의 자리를 다르게 적는다. 거기까지는 읽지 않는다.
+    var all = top.none { it.type == "moof" }
+    val used = mutableListOf<LongRange>()
     for (moov in top.filter { it.type == "moov" }) for (trak in boxes(d, moov.body, moov.end).filter { it.type == "trak" }) {
-        if (handler(d, trak) in WATCHED) continue
-        if (pieces || !eraseSamples(d, trak)) all = false
-        d.blank(trak)
+        val type = handler(d, trak)
+        if (type !in WATCHED) {
+            d.blank(trak)
+            continue
+        }
+        if (type in WORDS || !plainEntries(d, trak)) all = false
+        val samples = samples(d, trak)
+        if (samples == null) all = false else used += samples
     }
+    if (all || used.isNotEmpty() && top.none { it.type == "moof" }) d.keepOnly(used, top)
     for (b in top) if (b.type in PARENTS) walk(d, b)
     // 다른 파일을 가리키는 트랙에는 경로가 적혀 있다.
     for (moov in top.filter { it.type == "moov" }) for (trak in boxes(d, moov.body, moov.end).filter { it.type == "trak" }) {
@@ -73,7 +90,7 @@ private fun handler(d: ByteArray, trak: Box) = d.find(trak, "mdia", "hdlr")?.let
 private fun walk(d: ByteArray, parent: Box) {
     for (b in boxes(d, parent.body, parent.end)) when (b.type) {
         in PARENTS -> walk(d, b)
-        !in KEEP -> if (b.type != "free") d.blank(b)
+        !in KEEP -> d.blank(b)
         "mvhd", "tkhd", "mdhd" -> d.fill(0, b.body + 4, b.body + if (d.u8(b.body) == 1) 20 else 12)
         // 만든 프로그램의 이름이 적힌다.
         "hdlr" -> d.fill(0, minOf(b.body + 12, b.end), b.end)
@@ -98,31 +115,70 @@ private fun handlerOf(d: ByteArray, stbl: Box): String? {
     return null
 }
 
-/** 화면에도 소리에도 쓰지 않는 트랙의 내용을 파일에서 지운다. 어디 있는지 다 알 수 없으면 false. */
-private fun eraseSamples(d: ByteArray, trak: Box): Boolean {
-    val stbl = d.find(trak, "mdia", "minf", "stbl") ?: return false
+/** 이 트랙의 데이터가 있는 자리. 표가 맞지 않으면 null. */
+private fun samples(d: ByteArray, trak: Box): List<LongRange>? {
+    val stbl = d.find(trak, "mdia", "minf", "stbl") ?: return null
     fun table(type: String) = d.find(stbl, type)
-    val sizes = table("stsz") ?: return false
-    val runs = table("stsc") ?: return false
+    val sizes = table("stsz") ?: return null
+    val runs = table("stsc") ?: return null
     val wide = table("co64")
-    val offsets = wide ?: table("stco") ?: return false
+    val offsets = wide ?: table("stco") ?: return null
     val same = d.u32(sizes.body + 4)
     val count = d.u32(sizes.body + 8)
+    val found = mutableListOf<LongRange>()
     var sample = 0L
     var run = 0
     for (chunk in 0 until d.u32(offsets.body + 4).toInt()) {
         while (run + 1 < d.u32(runs.body + 4) && d.u32(runs.body + 8 + 12 * (run + 1)) <= chunk + 1) run++
         val from = if (wide != null) d.u64(offsets.body + 8 + 8 * chunk) else d.u32(offsets.body + 8 + 4 * chunk)
         var length = 0L
-        repeat(d.u32(runs.body + 8 + 12 * run + 4).toInt()) {
+        val each = d.u32(runs.body + 8 + 12 * run + 4)
+        ensure(each <= d.size)
+        repeat(each.toInt()) {
             if (sample < count) length += if (same != 0L) same else d.u32(sizes.body + 12 + 4 * sample.toInt())
             sample++
         }
         ensure(from >= 0 && length <= d.size - from)
-        d.fill(0, from.toInt(), (from + length).toInt())
+        if (length > 0) found += from until from + length
     }
-    return sample >= count
+    return found.takeIf { sample >= count }
 }
+
+/** mdat에서 [used] 밖을 0으로 덮는다. */
+private fun ByteArray.keepOnly(used: List<LongRange>, top: List<Box>) {
+    val sorted = used.sortedBy { it.first }
+    for (mdat in top.filter { it.type == "mdat" }) {
+        var at = mdat.body.toLong()
+        for (r in sorted) {
+            if (r.first >= mdat.end) break
+            if (r.first > at) fill(0, at.toInt(), r.first.toInt())
+            at = maxOf(at, r.last + 1)
+        }
+        if (at < mdat.end) fill(0, at.toInt(), mdat.end)
+    }
+}
+
+/** 코덱 설명 안에 모르는 상자가 있으면 false. */
+private fun plainEntries(d: ByteArray, trak: Box): Boolean {
+    val stsd = d.find(trak, "mdia", "minf", "stbl", "stsd") ?: return false
+    val head = if (handler(d, trak) == "vide") 78 else 28
+    return try {
+        boxes(d, stsd.body + 8, stsd.end).all { entry ->
+            val more = if (head == 28) mapOf(1 to 16, 2 to 36)[d.u16(entry.body + 8)] ?: 0 else 0
+            boxes(d, entry.body + head + more, entry.end).all { it.type in CODEC }
+        }
+    } catch (_: Malformed) {
+        false
+    }
+}
+
+private val ITEM_BOXES = setOf("hdlr", "pitm", "iinf", "iloc", "iref", "iprp", "idat", "dinf", "grpl")
+private val PICTURES = setOf("hvc1", "av01", "grid", "iden", "iovl", "tmap", "jpeg")
+
+/** 그림의 크기, 색, 방향. */
+private val LOOKS = setOf(
+    "hvcC", "av1C", "ispe", "pixi", "colr", "irot", "imir", "clap", "pasp", "auxC", "clli", "mdcv", "cclv", "lsel", "a1lx", "a1op", "amve", "rloc", "free",
+)
 
 /** EXIF는 빈 것으로 바꾸고 XMP는 빈칸으로 덮는다. 방향은 다른 상자에 있어 그대로다. */
 internal fun cleanHeif(data: ByteArray): Done {
@@ -130,8 +186,12 @@ internal fun cleanHeif(data: ByteArray): Done {
     val top = boxes(d, 0, d.size)
     val meta = top.find { it.type == "meta" } ?: throw Malformed()
     // 그림 하나에 딸린 동영상과 제조사의 정보가 뒤에 붙기도 한다.
-    for (b in top) if (b.type !in setOf("ftyp", "meta", "mdat", "free")) d.blank(b)
+    for (b in top) if (b.type !in setOf("ftyp", "meta", "mdat")) d.blank(b)
     val inner = boxes(d, meta.body + 4, meta.end)
+    for (b in inner) if (b.type !in ITEM_BOXES) d.blank(b)
+    val looks = d.find(meta.copyAt(meta.body + 4), "iprp", "ipco")
+    var all = looks == null || boxes(d, looks.body, looks.end).all { it.type in LOOKS }
+    val used = mutableListOf<LongRange>()
     val hidden = HashMap<Long, String>()
     val items = inner.find { it.type == "iinf" } ?: throw Malformed()
     for (item in boxes(d, items.body + if (d.u8(items.body) == 0) 6 else 8, items.end)) {
@@ -141,8 +201,8 @@ internal fun cleanHeif(data: ByteArray): Done {
         val id = if (wide == 2) d.u32(item.body + 4) else d.u16(item.body + 4).toLong()
         val type = d.text(item.body + 8 + wide, 4)
         if (type in setOf("Exif", "mime", "uri ")) hidden[id] = type
+        else if (type !in PICTURES) all = false
     }
-    if (hidden.isEmpty()) return Done(d, all = true)
     val at = Reader(d, (inner.find { it.type == "iloc" } ?: throw Malformed()).body)
     val version = at.take(1).toInt()
     ensure(version in 0..2)
@@ -156,19 +216,24 @@ internal fun cleanHeif(data: ByteArray): Done {
         val method = if (version > 0) at.take(2).toInt() and 15 else 0
         at.take(2)
         val base = at.take(baseSize)
-        repeat(at.take(2).toInt()) {
+        for (extent in 0 until at.take(2).toInt()) {
             at.take(indexSize)
             val from = base + at.take(offsetSize)
             val length = at.take(lengthSize)
+            ensure(method in 0..2)
+            // 다른 그림을 이어 붙여 만든 그림은 자기 데이터가 없다.
+            if (method == 2) continue
+            val start = if (method == 1) from + (idat ?: throw Malformed()).body else from
+            ensure(length > 0 && start >= 0 && length <= d.size - start)
+            used += start until start + length
             if (id in hidden) {
-                val start = if (method == 1) from + (idat ?: throw Malformed()).body else from
-                ensure(method < 2 && length > 0 && start >= 0 && length <= d.size - start)
                 d.fill(if (hidden[id] == "Exif") 0 else ' '.code.toByte(), start.toInt(), (start + length).toInt())
                 if (hidden[id] == "Exif" && length >= 4 + EMPTY_EXIF.size) EMPTY_EXIF.copyInto(d, start.toInt() + 4)
             }
         }
     }
-    return Done(d, all = true)
+    d.keepOnly(used, top)
+    return Done(d, all)
 }
 
 /** 항목이 하나도 없는 EXIF. 모두 0이면 오류를 내는 프로그램이 있다. */
