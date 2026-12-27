@@ -1,3 +1,6 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
@@ -32,5 +35,25 @@ subprojects {
                 exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             }
         }
+    }
+}
+
+// 사람에게 나가는 앱과 서버에 실제로 들어가는 라이브러리만 적는다. osv-scanner가 읽는 gradle.lockfile 형식이다.
+// verification-metadata.xml에는 빌드 도구와 쓰지 않게 된 옛 버전도 있어서, 그것만으로는 무엇이 나가는지 알 수 없다.
+subprojects {
+    val shipped = mapOf(":server" to "runtimeClasspath", ":app:android" to "releaseRuntimeClasspath")[path] ?: return@subprojects
+    tasks.register("shippedLibraries") {
+        val libraries = provider { configurations.getByName(shipped) }.flatMap { it.incoming.resolutionResult.rootComponent }.map { root ->
+            val seen = mutableSetOf<ResolvedComponentResult>()
+            fun visit(c: ResolvedComponentResult) {
+                if (seen.add(c)) c.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { visit(it.selected) }
+            }
+            visit(root)
+            seen.mapNotNull { it.id as? ModuleComponentIdentifier }.map { "${it.group}:${it.module}:${it.version}=$shipped" }.sorted()
+        }
+        val file = layout.buildDirectory.file("shipped/gradle.lockfile")
+        inputs.property("libraries", libraries)
+        outputs.file(file)
+        doLast { file.get().asFile.writeText(libraries.get().joinToString("\n", postfix = "\n")) }
     }
 }

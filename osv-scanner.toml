@@ -1,0 +1,7 @@
+# 취약점 검사(tests.yml의 vulnerabilities)에서 뺄 것. 지금은 없다.
+# 우리 코드에서 닿지 않는다고 확인한 것만 까닭과 기한(90일 안)을 적어 넣는다. 기한이 지나면 다시 실패한다.
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# effectiveUntil = 2027-03-01
+# reason = "어디에 들어 있고, 왜 닿지 않는지"
