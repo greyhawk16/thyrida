@@ -30,7 +30,9 @@ class ApiLevelTest {
 
     /** 이 함수가 생긴 버전. 표에 없으면 null. */
     private fun since(owner: String, member: String): Int? {
-        val api = table[owner] ?: return null
+        // 표에는 Android의 것만 있다. 앱과 라이브러리의 클래스는 물려받은 곳까지 올라가서 찾는다.
+        val api = table[owner] ?: return runCatching { Class.forName(owner.replace('/', '.'), false, javaClass.classLoader) }.getOrNull()
+            ?.let { c -> (listOfNotNull(c.superclass) + c.interfaces).mapNotNull { since(it.name.replace('.', '/'), member) }.minOrNull() }
         val first = (listOfNotNull(api.members[member]) + api.parents.mapNotNull { since(it, member) }).minOrNull() ?: return null
         return maxOf(first, api.since)
     }
@@ -41,22 +43,24 @@ class ApiLevelTest {
         val out = StringWriter()
         val classes = names.filter { it.endsWith(".class") && it.startsWith("mailbox/") }.map { it.removeSuffix(".class").replace('/', '.') }
         assertTrue(classes.size > 20)
-        PrintWriter(out).use { ToolProvider.findFirst("javap").get().run(it, it, "-c", "-p", "-cp", place.path, *classes.toTypedArray()) }
+        PrintWriter(out).use { ToolProvider.findFirst("javap").get().run(it, it, "-v", "-p", "-cp", place.path, *classes.toTypedArray()) }
         return out.toString()
     }
 
     @Test
     fun nothingNewerThanTheOldestPhone() {
-        val call = Regex("// (?:Interface)?(Method|Field) ([\\w/$]+)\\.\"?([\\w<>$]+)\"?:(\\S+)")
+        val call = Regex("= (?:Interface)?(Method|Field)ref +\\S+ +// ([\\w/$]+)\\.\"?([\\w<>$]+)\"?:(\\S+)")
         val newer = listOf(mailbox.protocol.Wire::class.java, mailbox.core.Lock::class.java, Session::class.java).flatMap { module ->
             call.findAll(code(module)).mapNotNull { m ->
                 val (kind, owner, name, type) = m.destructured
+                // `when`를 컴파일한 것이고, APK를 만들 때 옛 Android에서도 되는 코드로 바뀐다.
+                if (owner == "java/lang/runtime/SwitchBootstraps") return@mapNotNull null
                 val n = since(owner, if (kind == "Method") name + type else name)
                 if (n != null && n > OLDEST) "$owner.$name $n" else null
             }
         }.toSet()
         // SDK_INT를 보고 부르는 것.
-        assertEquals(setOf("android/view/View.setAccessibilityDataSensitive 34"), newer)
+        assertEquals(setOf("android/view/View.setAccessibilityDataSensitive 34", "mailbox/app/MainActivity.setRecentsScreenshotEnabled 33"), newer)
     }
 
     private companion object {

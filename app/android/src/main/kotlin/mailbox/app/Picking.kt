@@ -33,9 +33,10 @@ class Picking : Service() {
     companion object {
         private const val CHANNEL = "picking"
         private const val ID = 3
+        const val LONGEST_MS = 60_000L
 
         /** 앱을 떠난 뒤 잠그기까지 기다릴 시간. */
-        val leaveMs get() = if (open) 60_000L else 5_000L
+        val leaveMs get() = if (open) LONGEST_MS else 5_000L
 
         @Volatile
         var open = false

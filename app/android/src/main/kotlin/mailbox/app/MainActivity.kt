@@ -118,10 +118,17 @@ class MainActivity : ComponentActivity() {
         shown = this
     }
 
-    /** 그때는 [onStop]도 불리지 않으므로 고르는 시간을 여기서부터 잰다. */
+    /**
+     * 그때는 [onStop]도 불리지 않으므로 여기서부터 센다. 고르는 중에 폰을 돌리면 새 화면은 고르는 중인지 모르므로 늘 건다.
+     */
     override fun onPause() {
         super.onPause()
-        if (Picking.open && !isChangingConfigurations && shown === this) timer.postDelayed(leave, Picking.leaveMs)
+        if (!isChangingConfigurations && shown === this) lockIn(Picking.LONGEST_MS)
+    }
+
+    private fun lockIn(ms: Long) {
+        timer.removeCallbacks(leave)
+        timer.postDelayed(leave, ms)
     }
 
     /**
@@ -131,7 +138,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // 다시 열면 새 화면이 먼저 나타난 뒤에 이 화면이 멈추기도 한다.
-        if (!isChangingConfigurations && shown === this && !(Picking.open && timer.hasCallbacks(leave))) timer.postDelayed(leave, Picking.leaveMs)
+        // 고르는 중이면 [onPause]에서 건 것을 그대로 둔다.
+        if (!isChangingConfigurations && shown === this && !(Picking.open && timer.hasCallbacks(leave))) lockIn(Picking.leaveMs)
     }
 
     override fun onUserInteraction() {
