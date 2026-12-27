@@ -10,7 +10,7 @@ import kotlin.io.path.readLines
 private class Needle(val kind: String, val value: Int, val form: String, val bytes: ByteArray)
 
 /**
- * 메모리나 저장장치를 통째로 읽어 `종류 16진수` 목록의 값을 찾는다. 글은 UTF-8과 UTF-16으로, 열쇠는 원래 값과 16진수 글로 찾는다.
+ * 메모리나 저장장치를 통째로 읽어 `종류 16진수` 목록의 값을 찾는다. 글은 UTF-8과 UTF-16으로, 열쇠와 사진은 원래 값과 16진수 글로 찾는다.
  * 인자: 목록, 찾아볼 파일(`-`이면 표준 입력). 종류마다 `찾은 값/전체 값(찾은 곳의 수)`을 적고, 찾은 곳은 표준 오류에 적는다.
  */
 fun main(args: Array<String>) {
@@ -35,7 +35,8 @@ fun main(args: Array<String>) {
 
 private fun forms(kind: String, value: Int, hex: String): List<Needle> {
     val raw = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-    if (kind.endsWith("-key")) {
+    // 사진은 글로 바꾸면 깨져서 메모리에 있어도 찾지 못한다.
+    if (kind.endsWith("-key") || "photo" in kind) {
         return raw.pieces(16).map { Needle(kind, value, "raw", it) } +
             hex.toByteArray().pieces(32).map { Needle(kind, value, "hex", it) }
     }
