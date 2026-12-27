@@ -45,6 +45,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
 import mailbox.app.tr
 
 /** QR을 그린다. 어두운 화면에서도 읽히도록 항상 흰 바탕에 검게 그린다. */
@@ -92,7 +93,6 @@ private fun CameraView(onText: (String) -> Unit) {
     var camera by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(owner) {
-        val provider = ProcessCameraProvider.awaitInstance(context)
         val preview = Preview.Builder().build().apply { surfaceProvider = view.surfaceProvider }
         val analysis = ImageAnalysis.Builder().build()
         var last: String? = null
@@ -105,10 +105,14 @@ private fun CameraView(onText: (String) -> Unit) {
             }
         }
         try {
+            val provider = ProcessCameraProvider.awaitInstance(context)
             provider.unbindAll()
             provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
             camera = provider
-        } catch (_: IllegalArgumentException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 카메라가 없거나, 다른 앱이 쓰거나, 잠시 고장 났다. 문구로 할 수 있으므로 앱을 끝내지 않는다.
             failed = true
         }
     }
