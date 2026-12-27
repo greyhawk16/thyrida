@@ -110,13 +110,15 @@ fun ChatPage(view: View, session: Session, id: Long) {
 @Composable
 private fun Bubble(m: Message, online: Boolean, session: Session, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    var opening by remember { mutableStateOf<WebLink?>(null) }
+    opening?.let { OpenLink(it, m.burn, { opening = null }, session::notify) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
         val attachment = m.attachment
         // 글을 선택하거나 복사하는 기능은 일부러 넣지 않았다. 클립보드는 다른 앱도 볼 수 있다.
         if (attachment?.type == Attachment.Type.PHOTO) PhotoBubble(m, online, session, onOpen)
         else if (attachment != null) FileBubble(m, session)
         else Text(
-            m.text,
+            linked(m.text) { opening = it },
             Modifier.widthIn(max = 300.dp)
                 .background(if (m.outgoing) colors.primaryContainer else colors.secondaryContainer, RoundedCornerShape(16.dp))
                 .padding(horizontal = 14.dp, vertical = 9.dp),
@@ -169,7 +171,7 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
     if (attaching) Attach(session, contact, burn, week, view.albumUse) { attaching = false }
     PrivateTyping(typed, multiline = true, system = view.systemKeyboard) {
         OutlinedTextField(
-            typed, it.weight(1f), placeholder = { Text(tr("메시지")) }, shape = RoundedCornerShape(24.dp),
+            typed, it.weight(1f), trailingIcon = { PasteMessage(typed, session::notify) }, placeholder = { Text(tr("메시지")) }, shape = RoundedCornerShape(24.dp),
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
             isError = tooLong, supportingText = if (tooLong) ({ Text(tr("너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요.")) }) else null,
         )

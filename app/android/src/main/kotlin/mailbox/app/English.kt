@@ -557,4 +557,21 @@ internal val ENGLISH_TEXTS = mapOf(
         "Photo space",
     "20 MB 중 {0}%를 쓰고 있어요. 다 차면 오래된 사진부터 지워져요. 7일 뒤에 지우는 사진과 파일은 여기에 들어가지 않아요." to
         "{0}% of 20 MB used. When it is full, the oldest photos are erased first. Photos set to disappear after 7 days, and files, do not count.",
+
+    "붙여넣기" to
+        "Paste",
+    "붙여넣을 글이 너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요." to
+        "The text to paste is too long. A message can be about 12,000 English letters.",
+    "이 주소에는 영문이 아닌 글자가 있어요. 아는 사이트와 비슷하게 꾸민 가짜일 수 있어요." to
+        "This address contains characters outside the English alphabet. It may be a fake made to look like a site you know.",
+    "암호화하지 않는 주소예요. 같은 와이파이를 쓰는 사람이 내용을 볼 수 있어요." to
+        "This address is not encrypted. People on the same Wi-Fi may see what you view.",
+    "사라지는 메시지로 받은 주소라도 브라우저의 방문 기록에는 남아요. 사이트는 내 IP 주소를 알게 되고, 이 앱은 5초 뒤에 잠겨요." to
+        "The address stays in your browser's history even though the message disappears. The site learns your IP address, and this app locks after 5 seconds.",
+    "브라우저의 방문 기록에 이 주소가 남아요. 사이트는 내 IP 주소를 알게 되고, 이 앱은 5초 뒤에 잠겨요." to
+        "The address stays in your browser's history. The site learns your IP address, and this app locks after 5 seconds.",
+    "주소를 열 브라우저가 없어요." to
+        "There is no browser to open this address.",
+    "브라우저로 열기" to
+        "Open in browser",
 )

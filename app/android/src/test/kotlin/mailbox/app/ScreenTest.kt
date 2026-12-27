@@ -32,6 +32,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -47,6 +48,7 @@ import mailbox.app.ui.App
 import mailbox.app.ui.LocalScanner
 import mailbox.app.ui.WideButton
 import mailbox.app.ui.decodePicture
+import mailbox.app.ui.findLinks
 import mailbox.app.ui.picture
 import mailbox.app.ui.qrBitmap
 import mailbox.app.ui.qrText
@@ -453,6 +455,51 @@ class ScreenTest {
         assertNull(decodePicture(encoded(Bitmap.CompressFormat.JPEG, 4000)))
         assertNull(decodePicture(p.full.copyOf(200)))
         assertNull(decodePicture(ByteArray(0)))
+    }
+
+    @Test
+    fun linksShowWhereTheyReallyGo() {
+        fun links(text: String) = findLinks(text).map { it.url }
+        assertEquals(listOf("https://example.com/a?b=1"), links("여기 봐 https://example.com/a?b=1, 재밌어"))
+        assertEquals(listOf("https://example.com"), links("https://example.com에서 샀어"))
+        assertEquals(listOf("https://ko.wikipedia.org/wiki/고래"), links("(HTTPS://ko.wikipedia.org/wiki/고래)"))
+        assertEquals(listOf("http://a.kr:8080/x", "https://b.kr"), links("http://a.kr:8080/x https://b.kr."))
+        val fake = findLinks("https://\u0430pple.com/login").single()
+        assertEquals("xn--pple-43d.com", fake.host)
+        assertTrue(fake.foreign && fake.url.startsWith("https://xn--pple-43d.com/"))
+        for (bad in listOf("https://good.com@evil.com/", "https://evil.com\\@good.com", "javascript:alert(1)", "file:///etc", "https://localhost/", "https://", "https://a..b/", "https://a.com:99x/")) {
+            assertFalse(bad, links(bad).any { "@" in it || "good.com" in it || "x/" in it || "localhost" in it })
+        }
+        // 글의 방향을 바꾸는 글자부터는 주소가 아니다.
+        assertEquals(listOf("https://a.com/x"), links("https://a.com/x\u202Egnp.exe"))
+        for (l in findLinks("가 https://a.com/b 나 https://c.com에서")) assertTrue(l.range.last < 40)
+    }
+
+    @Test
+    fun pasteAndOpenLink() {
+        joinAndOpen()
+        meetFriend()
+        friendSends("이거 봐 https://example.com/whale 어때?")
+        tap("지우")
+        see("https://example.com/whale")
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("", "가".repeat(5_000)))
+        compose.onNodeWithContentDescription("붙여넣기").performClick()
+        see("붙여넣을 글이 너무 길어요")
+        tap("닫기")
+        clipboard.setPrimaryClip(ClipData.newPlainText("", "붙인 글"))
+        compose.onNodeWithContentDescription("붙여넣기").performClick()
+        compose.onNodeWithContentDescription("보내기").performClick()
+        see("받음")
+        assertEquals("붙인 글", runBlocking { friend.history(friend.contacts().single().id).last().text })
+        picture("44-link")
+        compose.onNode(hasText("이거 봐", substring = true)).performFirstLinkClick()
+        see("브라우저의 방문 기록에")
+        picture("45-open-link")
+        tap("브라우저로 열기")
+        gone("브라우저의 방문 기록에")
+        val sent = shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertEquals("https://example.com/whale", sent?.dataString)
     }
 
     private fun changePassword(current: String, next: String) {

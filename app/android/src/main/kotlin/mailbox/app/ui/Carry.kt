@@ -26,11 +26,13 @@ import com.google.zxing.RGBLuminanceSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mailbox.app.R
 import mailbox.app.tr
+import mailbox.core.Engine
 import java.io.IOException
 import kotlin.math.max
 
-// 초대만 앱 밖으로 내보내거나 밖에서 가져온다. 대화와 비밀번호에는 쓰지 않는다.
+// 앱 밖으로 내보내는 것은 초대뿐이다. 대화에는 밖에서 붙여넣기만 할 수 있고, 비밀번호에는 둘 다 쓰지 않는다.
 
 /** [text]는 초대 문구나 초대 코드. 경고를 읽고 확인해야 복사한다. */
 @Composable
@@ -110,6 +112,22 @@ fun PastePhrase(state: TextFieldState) {
     ErrorNote(error)
 }
 
+/** 단추를 누를 때만 폰의 클립보드를 읽어 커서 자리에 넣는다. 잘라서 넣으면 모르고 보낼 수 있으므로 너무 길면 넣지 않는다. */
+@Composable
+fun PasteMessage(state: TextFieldState, onError: (String) -> Unit) {
+    val context = LocalContext.current
+    IconAction(R.drawable.ic_paste, tr("붙여넣기")) {
+        val text = context.clipboard().raw()
+        when {
+            text.isNullOrBlank() -> onError(NOTHING_COPIED)
+            // 바이트로 바꾸기 전에 글자 수부터 본다. 클립보드에는 아주 긴 글도 들어 있을 수 있다.
+            text.length > Engine.MAX_TEXT || state.text.toString().toByteArray().size + text.toByteArray().size > Engine.MAX_TEXT ->
+                onError(tr("붙여넣을 글이 너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요."))
+            else -> state.edit { replace(selection.min, selection.max, text) }
+        }
+    }
+}
+
 private val NOTHING_COPIED get() = tr("복사한 글이 없어요.")
 private val BLANK = Regex("\\s+")
 
@@ -120,7 +138,8 @@ private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
 private const val LONGEST = 1000
 
 private fun Context.clipboard() = getSystemService(ClipboardManager::class.java)
-private fun ClipboardManager.text(): String? = primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()?.take(LONGEST)?.ifEmpty { null }
+private fun ClipboardManager.raw(): String? = primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+private fun ClipboardManager.text(): String? = raw()?.trim()?.take(LONGEST)?.ifEmpty { null }
 
 internal fun qrBitmap(text: String): Bitmap {
     val m = qrMatrix(text)
