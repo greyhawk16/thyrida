@@ -168,6 +168,18 @@ class Members(
         return Response.WrongPassword(Limits.MAX_FAILURES - failures, waits.failed(member, failures, now))
     }
 
+    /**
+     * 잠금을 푼 연결에서만 부른다. 그 연결은 이미 [verifier]를 증명했으므로 틀린 횟수를 세지 않는다.
+     * 다른 값으로 바뀐 뒤에 온 늦은 요청이면 false.
+     */
+    @Synchronized
+    fun changePassword(member: Id, verifier: ByteArray, next: ByteArray, share: ByteArray): Boolean {
+        val lock = lock(member)
+        if (!MessageDigest.isEqual(sha256(verifier), lock.verifierHash())) return false
+        lock.replace(share, sha256(next))
+        return true
+    }
+
     @Synchronized
     fun vault(member: Id): VaultFile = open.getOrPut(member) {
         val seat = seat(member)

@@ -11,6 +11,7 @@ import mailbox.protocol.hex
 import mailbox.protocol.joinPayload
 import mailbox.protocol.watchPayload
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -329,6 +330,32 @@ class CoreTest {
         now += 3_600_000
         assertTrue(core.members.unlock(c.member, Id(randomBytes(16)), c.verifier, now) is Response.Unlocked)
         assertEquals(9, (core.members.unlock(c.member, Id(randomBytes(16)), randomBytes(32), now) as Response.WrongPassword).remaining)
+    }
+
+    @Test
+    @DisplayName("비밀번호는 잠금을 푼 연결에서만 바꾸고, 바꾸면 예전 조각을 덮어쓴다")
+    fun changesPassword() {
+        val c = Client()
+        val next = randomBytes(32)
+        val share = randomBytes(32)
+        fun change(from: ByteArray = c.verifier, to: ByteArray = next, with: ByteArray = share) = c.ask(Request.ChangePassword(from, to, with))
+        assertEquals(Response.Refused, change())
+        c.device()
+        assertEquals(Response.Refused, change())
+        val old = (c.unlock() as Response.Unlocked).share
+        assertEquals(Response.Refused, change(from = randomBytes(32)))
+        assertEquals(Response.Refused, change(to = randomBytes(31)))
+        assertEquals(Response.Refused, change(with = randomBytes(33)))
+        fun file() = String(Files.readAllBytes(dir.resolve("seats.bin")), Charsets.ISO_8859_1)
+        assertTrue(String(old, Charsets.ISO_8859_1) in file())
+        assertEquals(Response.Ok, change())
+        assertFalse(String(old, Charsets.ISO_8859_1) in file())
+        assertEquals(Response.Refused, change())
+
+        val again = c.again()
+        again.device()
+        assertEquals(9, (again.unlock() as Response.WrongPassword).remaining)
+        assertArrayEquals(share, (again.unlock(next) as Response.Unlocked).share)
     }
 
     @Test

@@ -72,7 +72,7 @@ class Engine(
         this.link?.close()
         this.link = link
         guard {
-            access.authenticate(link)
+            access.authenticate(link)?.let(events::onPasswordSettled)
             listening = emptySet()
             alerting = null
             skip.clear()
@@ -85,6 +85,17 @@ class Engine(
             syncAll()
         }
         events.onLink(true)
+    }
+
+    /**
+     * 비밀번호를 바꾼다. 어디서 끊겨도 예전 것과 새것 가운데 하나로는 열린다.
+     * @throws LinkLost 바뀌었는지 모르면. 다시 연결된 뒤 [EngineEvents.onPasswordSettled]로 알린다.
+     */
+    suspend fun changePassword(current: CharArray, next: CharArray): PasswordChange {
+        if (!connected) throw LinkLost()
+        // 오래 걸리므로 엔진을 잠그지 않는다.
+        if (!access.prepare(current, next)) return PasswordChange.WRONG
+        return online { if (access.commit(link!!)) PasswordChange.CHANGED else PasswordChange.REFUSED }
     }
 
     suspend fun disconnect() = lock.withLock { drop() }

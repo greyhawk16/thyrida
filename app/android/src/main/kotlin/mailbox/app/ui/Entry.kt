@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
@@ -35,7 +37,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import mailbox.app.Language
+import mailbox.app.Session
 import mailbox.app.Stage
+import mailbox.app.View
 import mailbox.app.tr
 import mailbox.core.Passwords
 import mailbox.protocol.ServerPhrase
@@ -88,13 +92,42 @@ private fun TypeServerPhrase(busy: Boolean, onPhrase: (ServerPhrase) -> Unit) {
 
 @Composable
 fun NewPasswordPage(stage: Stage.NewPassword, onDone: (String) -> Unit) = FocusPage(tr("비밀번호를 정해 주세요")) {
+    if (stage.invite == null) Note(tr("가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요."))
+    SuggestedPassword()
+    Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
+    val typed = newPassword(tr("비밀번호"), !stage.busy)
+    ErrorNote(stage.error)
+    WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed != null) { onDone(typed!!) }
+}
+
+@Composable
+fun ChangePasswordPage(view: View, session: Session) = PageFrame(tr("비밀번호 바꾸기"), session::back) { padding ->
+    Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        val busy = view.changingPassword
+        val current = remember { TextFieldState() }
+        val focus = LocalFocusManager.current
+        PasswordField(current, tr("지금 비밀번호"), !busy) { focus.moveFocus(FocusDirection.Down) }
+        SuggestedPassword()
+        Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
+        val next = newPassword(tr("새 비밀번호"), !busy)
+        val unchanged = next != null && Passwords.normalize(next) == Passwords.normalize(current.text.toString())
+        if (unchanged) ErrorNote(tr("지금 비밀번호와 같아요."))
+        Note(tr("바꾸면 대화는 그대로 있고, 예전 비밀번호로는 열 수 없어요."))
+        ErrorNote(view.passwordError)
+        WideButton(if (busy) tr("바꾸는 중") else tr("바꾸기"), !busy && next != null && !unchanged && current.text.isNotBlank()) {
+            session.changePassword(current.text.toString(), next!!)
+        }
+    }
+}
+
+@Composable
+private fun SuggestedPassword() {
     // 단어를 종이에 적는 동안 화면이 꺼지면 앱이 끝나고 단어가 바뀐다.
     val screen = LocalView.current
     DisposableEffect(screen) {
         screen.keepScreenOn = true
         onDispose { screen.keepScreenOn = false }
     }
-    if (stage.invite == null) Note(tr("가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요."))
     var suggestion by remember { mutableStateOf(Passwords.suggest(Language.current.words)) }
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -104,19 +137,22 @@ fun NewPasswordPage(stage: Stage.NewPassword, onDone: (String) -> Unit) = FocusP
         }
     }
     Text(tr("이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요."))
-    Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
+}
+
+/** 새 비밀번호를 두 번 받는다. 쓸 수 있고 둘이 같을 때만 돌려준다. */
+@Composable
+private fun newPassword(label: String, enabled: Boolean): String? {
     val first = remember { TextFieldState() }
     val second = remember { TextFieldState() }
     val typed = first.text.toString()
     val problem = if (typed.isEmpty()) null else Passwords.check(typed)
     val focus = LocalFocusManager.current
-    PasswordField(first, tr("비밀번호"), !stage.busy) { focus.moveFocus(FocusDirection.Down) }
+    PasswordField(first, label, enabled) { focus.moveFocus(FocusDirection.Down) }
     ErrorNote(problem?.let(::explain))
-    PasswordField(second, tr("한 번 더"), !stage.busy) { focus.clearFocus() }
+    PasswordField(second, tr("한 번 더"), enabled) { focus.clearFocus() }
     val same = Passwords.normalize(typed) == Passwords.normalize(second.text.toString())
     if (problem == null && typed.isNotEmpty() && second.text.length >= typed.length && !same) ErrorNote(tr("두 비밀번호가 달라요."))
-    ErrorNote(stage.error)
-    WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed.isNotEmpty() && problem == null && same) { onDone(typed) }
+    return typed.takeIf { it.isNotEmpty() && problem == null && same }
 }
 
 private fun explain(problem: Passwords.Problem) = when (problem) {

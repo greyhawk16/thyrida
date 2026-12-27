@@ -145,6 +145,10 @@ class Core(
                     mailboxes.delete(req.mailbox, req.mail)
                     Response.Ok
                 }
+                is Request.ChangePassword -> {
+                    if (req.next.size != Limits.VERIFIER || req.share.size != Limits.SHARE) return Response.Refused
+                    if (members.changePassword(me, req.verifier, req.next, req.share)) Response.Ok else Response.Refused
+                }
                 Request.VaultHead -> Response.Vault(members.vault(me).tag, emptyList())
                 is Request.VaultRead -> {
                     if (req.slots.size > Limits.SLOTS_PER_READ || req.slots.any { it >= Limits.SLOT_COUNT }) return Response.Refused

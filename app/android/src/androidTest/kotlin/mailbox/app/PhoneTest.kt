@@ -17,6 +17,7 @@ import mailbox.core.EngineEvents
 import mailbox.core.KtorLink
 import mailbox.core.LinkListener
 import mailbox.core.Lock
+import mailbox.core.PasswordChange
 import mailbox.core.UnlockResult
 import mailbox.protocol.Id
 import mailbox.protocol.ServerInvite
@@ -144,6 +145,25 @@ class PhoneTest {
         report("폰 DB 열기와 엔진 시작: " + time(10) {
             access.databaseKey.use { CipherDb(phone.db, it) }.use { Engine(it, access, object : EngineEvents {}) }
         })
+    }
+
+    @Test
+    fun passwordChange() = runBlocking {
+        val phone = TrialPhone("change")
+        phone.join()
+        val access = phone.unlock()
+        val key = access.databaseKey.use { it.copyOf() }
+        val next = "새로 정한 비밀번호"
+        access.databaseKey.use { CipherDb(phone.db, it) }.use { db ->
+            val engine = Engine(db, access, object : EngineEvents {})
+            engine.connect(KtorLink.dial(access.url, engine))
+            assertEquals(PasswordChange.WRONG, engine.changePassword("틀린 비밀번호".toCharArray(), next.toCharArray()))
+            assertEquals(PasswordChange.CHANGED, engine.changePassword(PASSWORD.toCharArray(), next.toCharArray()))
+            engine.disconnect()
+        }
+        assertTrue(phone.lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Wrong)
+        val opened = phone.lock.unlock(next.toCharArray()) as UnlockResult.Unlocked
+        assertArrayEquals(key, opened.access.databaseKey.use { it.copyOf() })
     }
 
     @Test

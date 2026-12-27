@@ -23,10 +23,12 @@ import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Invite
 import mailbox.core.InviteCheck
+import mailbox.core.KeysBusy
 import mailbox.core.KeysGone
 import mailbox.core.LinkLost
 import mailbox.core.Message
 import mailbox.core.OutboxFull
+import mailbox.core.PasswordChange
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
 import mailbox.core.Status
@@ -35,6 +37,7 @@ import mailbox.core.Verification
 import mailbox.protocol.Id
 import mailbox.protocol.MalformedException
 import mailbox.protocol.hex
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 sealed interface Page {
@@ -47,6 +50,7 @@ sealed interface Page {
     data class TypePhrase(val name: String = "") : Page
     data class Verify(val contact: Long) : Page
     data object Settings : Page
+    data object ChangePassword : Page
 }
 
 class Person(val contact: Contact, val lastTime: Long?, val unread: Int)
@@ -68,6 +72,9 @@ data class View(
     val systemKeyboard: Boolean = false,
     /** 잠근 동안 새 메시지가 오면 알린다. */
     val alert: Boolean = false,
+    val changingPassword: Boolean = false,
+    /** 아래에 뜨는 알림은 단추를 가리므로 화면 안에 보인다. */
+    val passwordError: String? = null,
 ) {
     val page: Page get() = pages.last()
     fun person(id: Long): Person? = people.find { it.contact.id == id }
@@ -94,6 +101,7 @@ class Session(
     private var ready = false
     private val opening = Mutex()
     private var deadline: Job? = null
+    private var wrongPasswords = 0
 
     /** 지우는 중인 상대. 그동안 대화를 열지 못하게 목록에서 뺀다. */
     private val removing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
@@ -171,6 +179,8 @@ class Session(
 
     override fun onUndecryptable(contact: Long) = notify(tr("받은 메시지 하나를 풀 수 없어서 버렸어요. 상대에게 다시 보내 달라고 해 주세요."))
     override fun onUpdateNeeded() = notify(tr("상대가 더 새로운 앱으로 보낸 메시지가 있어요. 앱을 업데이트하면 보여요."))
+
+    override fun onPasswordSettled(changed: Boolean) = passwordResult(changed)
 
     private fun mark() {
         stale.trySend(Unit)
@@ -376,6 +386,44 @@ class Session(
         }
     }
 
+    /** 지금 비밀번호를 여러 번 틀리면 잠근다. 열린 폰을 든 사람이 비밀번호를 알아내는 데 쓰지 못하게 한다. */
+    fun changePassword(current: String, next: String) {
+        if (state.value.changingPassword) return
+        state.update { it.copy(changingPassword = true, passwordError = null) }
+        act(tr("연결이 끊겼어요. 다시 연결되면 비밀번호가 바뀌었는지 알려 드릴게요.")) {
+            try {
+                when (engine.changePassword(current.toCharArray(), next.toCharArray())) {
+                    PasswordChange.CHANGED -> passwordResult(true)
+                    PasswordChange.REFUSED -> passwordError(NOT_CHANGED)
+                    PasswordChange.WRONG -> if (++wrongPasswords < WRONG_LIMIT) {
+                        passwordError(tr("지금 비밀번호가 달라요. {0}번 더 틀리면 앱을 잠가요.", WRONG_LIMIT - wrongPasswords))
+                    } else {
+                        forget()
+                        platform.exit()
+                    }
+                }
+            } catch (_: KeysBusy) {
+                passwordError(KEYS_BUSY)
+            } catch (_: KeysGone) {
+                end(NO_KEYS)
+            } catch (_: IOException) {
+                passwordError(NOT_SAVED)
+            } catch (_: IllegalStateException) {
+                passwordError(NOT_SAVED)
+            } finally {
+                state.update { it.copy(changingPassword = false) }
+            }
+        }
+    }
+
+    private fun passwordError(text: String) = state.update { it.copy(passwordError = text) }
+
+    private fun passwordResult(changed: Boolean) {
+        if (!changed) return notify(NOT_CHANGED)
+        notify(tr("비밀번호를 바꿨어요. 이제 새 비밀번호로만 열려요."))
+        state.update { v -> v.copy(pages = v.pages.filter { it != Page.ChangePassword }) }
+    }
+
     private fun act(lost: String? = tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요."), body: suspend () -> Unit) {
         scope.launch(io) {
             try {
@@ -393,5 +441,8 @@ class Session(
 
     private companion object {
         const val SYSTEM_KEYBOARD = "system-keyboard"
+        const val WRONG_LIMIT = 5
+        val NOT_CHANGED get() = tr("비밀번호를 바꾸지 못했어요. 예전 비밀번호 그대로예요. 계속 안 되면 서버를 업데이트해야 할 수 있어요.")
+        val NOT_SAVED get() = tr("새 비밀번호를 이 폰에 저장하지 못해서 바꾸지 않았어요. 예전 비밀번호 그대로예요.")
     }
 }

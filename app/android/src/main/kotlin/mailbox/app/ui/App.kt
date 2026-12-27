@@ -69,6 +69,7 @@ private fun OpenPages(session: Session, onLock: () -> Unit, onLanguage: (Languag
             Page.ScanInvite -> ScanInvitePage(session)
             is Page.TypePhrase -> TypePhrasePage(session, page.name)
             is Page.Verify -> VerifyPage(view, session, page.contact)
+            Page.ChangePassword -> ChangePasswordPage(view, session)
             Page.Settings -> SettingsPage(view, session, onLock, onLanguage)
         }
         view.notice?.let { text ->

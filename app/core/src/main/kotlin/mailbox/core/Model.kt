@@ -137,6 +137,19 @@ interface EngineEvents {
 
     /** 상대가 더 새로운 앱으로 보낸 메시지가 있다. */
     fun onUpdateNeeded() {}
+
+    /** 비밀번호를 바꾸다 끊겼는데, 다시 연결해 보니 바뀌었거나 그대로다. */
+    fun onPasswordSettled(changed: Boolean) {}
+}
+
+enum class PasswordChange {
+    CHANGED,
+
+    /** 지금 비밀번호를 잘못 넣었다. */
+    WRONG,
+
+    /** 서버가 받아 주지 않았다. 예전 비밀번호 그대로다. */
+    REFUSED,
 }
 
 /** 서버가 준 보관함이 마지막으로 쓴 것과 다르다. 서버가 예전 내용을 돌려줬거나 고쳤다. */

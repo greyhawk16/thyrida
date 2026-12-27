@@ -68,6 +68,12 @@ sealed interface Request {
     class Unlock(val attempt: Id, val verifier: ByteArray) : Request
 
     /**
+     * 비밀번호를 바꾼다. 서버 조각과 확인용 값을 [share]와 [next]로 함께 바꾸고 예전 것은 덮어쓴다.
+     * 폰은 [share]로 잠근 새 열쇠를 저장한 뒤에 보낸다.
+     */
+    class ChangePassword(val verifier: ByteArray, val next: ByteArray, val share: ByteArray) : Request
+
+    /**
      * 잠긴 폰이 새 메시지가 왔는지만 듣는다. [Auth]와 달리 앱의 연결을 끊지 않고, 이 뒤로는 아무것도 요청할 수 없다.
      * [Response.NotWatched]면 앱이 [Listen]으로 목록을 다시 줘야 알림이 온다.
      */
@@ -160,6 +166,7 @@ object Wire {
             is Request.Unlock -> w.u8(10).raw(r.attempt.bytes).blob(r.verifier)
             is Request.Watch -> w.u8(11).raw(r.member.bytes).blob(r.signature)
             is Request.Meet -> w.u8(12).blob(r.proof)
+            is Request.ChangePassword -> w.u8(13).blob(r.verifier).blob(r.next).blob(r.share)
             is Request.VaultRead -> { w.u8(7).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultWrite -> { w.u8(8).raw(r.expected.bytes).raw(r.next.bytes); w.slots(r.slots) }
         }
@@ -187,6 +194,7 @@ object Wire {
             10 -> Request.Unlock(Id(r.raw(Limits.ATTEMPT_ID)), r.blob())
             11 -> Request.Watch(Id(r.raw(Limits.MEMBER_ID)), r.blob())
             12 -> Request.Meet(r.blob())
+            13 -> Request.ChangePassword(r.blob(), r.blob(), r.blob())
             else -> throw MalformedException("unknown request")
         }
         r.end()

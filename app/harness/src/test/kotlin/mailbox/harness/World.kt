@@ -2,12 +2,14 @@ package mailbox.harness
 
 import mailbox.core.Contact
 import mailbox.core.Access
+import mailbox.core.AtomicStateFile
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Message
 import mailbox.core.Probe
 import mailbox.core.Status
 import mailbox.protocol.ServerInvite
+import mailbox.core.StateFile
 import mailbox.core.Step
 import mailbox.core.UnlockResult
 import mailbox.protocol.Id
@@ -81,12 +83,12 @@ class World(val dir: Path) : AutoCloseable {
 }
 
 /** 폰 한 대. [restart]는 메모리를 모두 버리고 DB 파일만으로 다시 시작한다. */
-class Phone(val world: World, val name: String) : EngineEvents, Probe {
+class Phone(val world: World, val name: String, file: StateFile = AtomicStateFile(world.dir.resolve("$name.lock").toFile())) : EngineEvents, Probe {
     private val path = world.dir.resolve("$name.db")
     var fault: () -> LoopbackLink.Fault = { LoopbackLink.Fault.NONE }
-    val lock = testLock(world.dir, name) { LoopbackLink(world.core, NoListener) { fault() } }
+    val lock = testLock(world.dir, name, file = file) { LoopbackLink(world.core, NoListener) { fault() } }
 
-    private val access: Access = runBlocking {
+    val access: Access = runBlocking {
         lock.join(ServerInvite("test", world.core.invite()), PASSWORD.toCharArray())
         (lock.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access
     }
@@ -103,6 +105,7 @@ class Phone(val world: World, val name: String) : EngineEvents, Probe {
     val statuses = HashMap<Id, Status>()
     var undecryptable = 0
     var conflicts = 0
+    val settled = mutableListOf<Boolean>()
     var burnWaiting = 0
 
     var engine = build()
@@ -134,6 +137,7 @@ class Phone(val world: World, val name: String) : EngineEvents, Probe {
     override fun onStatus(contact: Long, message: Id, status: Status) { statuses[message] = status }
     override fun onUndecryptable(contact: Long) { undecryptable++ }
     override fun onInviteConflict(contact: Long) { conflicts++ }
+    override fun onPasswordSettled(changed: Boolean) { settled += changed }
     override fun onBurnWaiting(contact: Long) { burnWaiting++ }
 
     suspend fun contact(peer: String): Contact? = engine.contacts().find { it.name == peer }

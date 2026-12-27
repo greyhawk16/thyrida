@@ -414,4 +414,31 @@ internal val ENGLISH_TEXTS = mapOf(
         "Connecting",
     "30초 안에 연결되지 않으면 앱을 잠가요." to
         "The app locks if it cannot connect within 30 seconds.",
+
+    "비밀번호 바꾸기" to
+        "Change password",
+    "지금 비밀번호" to
+        "Current password",
+    "새 비밀번호" to
+        "New password",
+    "지금 비밀번호와 같아요." to
+        "This is the same as your current password.",
+    "바꾸면 대화는 그대로 있고, 예전 비밀번호로는 열 수 없어요." to
+        "Your chats stay as they are. The old password will no longer open the app.",
+    "바꾸는 중" to
+        "Changing",
+    "바꾸기" to
+        "Change",
+    "비밀번호를 바꿨어요. 이제 새 비밀번호로만 열려요." to
+        "Password changed. Only the new password opens the app now.",
+    "비밀번호를 바꾸지 못했어요. 예전 비밀번호 그대로예요. 계속 안 되면 서버를 업데이트해야 할 수 있어요." to
+        "The password was not changed. Your old password still works. If this keeps happening, the server may need an update.",
+    "지금 비밀번호가 달라요. {0}번 더 틀리면 앱을 잠가요." to
+        "Wrong current password. The app locks after {0} more wrong attempts.",
+    "새 비밀번호를 이 폰에 저장하지 못해서 바꾸지 않았어요. 예전 비밀번호 그대로예요." to
+        "The new password could not be saved on this phone, so nothing was changed. Your old password still works.",
+    "연결이 끊겼어요. 다시 연결되면 비밀번호가 바뀌었는지 알려 드릴게요." to
+        "Connection lost. Once you are back online, the app will tell you whether the password was changed.",
+    "비밀번호를 바꾸다가 끊겼어요. 예전 비밀번호와 새 비밀번호 가운데 하나로 열려요." to
+        "A password change was interrupted. Either the old or the new password opens the app.",
 )

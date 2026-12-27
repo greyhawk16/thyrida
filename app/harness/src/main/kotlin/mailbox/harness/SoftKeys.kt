@@ -6,6 +6,7 @@ import mailbox.core.Link
 import mailbox.core.LinkListener
 import mailbox.core.Lock
 import mailbox.core.PasswordHash
+import mailbox.core.StateFile
 import mailbox.protocol.ByteReader
 import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
@@ -75,9 +76,15 @@ object NoListener : LinkListener {
 }
 
 /** 시험을 빨리 돌리려고 Argon2id 대신 SHA-256을 쓴 잠금. */
-fun testLock(dir: Path, name: String, keys: DeviceKeys = SoftKeys(dir.resolve("$name.keys")), dial: suspend (String) -> Link) = Lock(
+fun testLock(
+    dir: Path,
+    name: String,
+    keys: DeviceKeys = SoftKeys(dir.resolve("$name.keys")),
+    file: StateFile = AtomicStateFile(dir.resolve("$name.lock").toFile()),
+    dial: suspend (String) -> Link,
+) = Lock(
     keys = keys,
-    file = AtomicStateFile(dir.resolve("$name.lock").toFile()),
+    file = file,
     hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) },
     deleteDatabase = { listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("$name.db$it")) } },
     dial = dial,

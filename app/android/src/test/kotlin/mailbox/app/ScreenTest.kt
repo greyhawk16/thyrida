@@ -327,6 +327,52 @@ class ScreenTest {
         compose.waitUntil(5_000) { runBlocking { friend.history(id).map { it.text } == listOf("이건 저장돼") } }
     }
 
+    private fun changePassword(current: String, next: String) {
+        for ((label, text) in listOf("지금 비밀번호" to current, "새 비밀번호" to next, "한 번 더" to next)) {
+            field(label).performScrollTo().performTextReplacement(text)
+        }
+        compose.onNodeWithText("바꾸기").performScrollTo().performClick()
+    }
+
+    @Test
+    fun passwordChange() {
+        val next = "새로 정한 비밀번호"
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
+        see("앱이 뽑은 비밀번호")
+        changePassword("틀린 비밀번호", next)
+        see("지금 비밀번호가 달라요. 4번 더")
+        picture("27-change-password")
+        // 같은 비밀번호로는 바꿀 수 없다.
+        for (label in listOf("새 비밀번호", "한 번 더")) field(label).performScrollTo().performTextReplacement(PASSWORD)
+        field("지금 비밀번호").performScrollTo().performTextReplacement(PASSWORD)
+        see("지금 비밀번호와 같아요")
+        compose.onNodeWithText("바꾸기").assertIsNotEnabled()
+        changePassword(PASSWORD, next)
+        see("비밀번호를 바꿨어요")
+        see("내 가입자 번호")
+        val lock = testLock(dir, "me") { LoopbackLink(core, NoListener) }
+        runBlocking {
+            assertTrue(lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Wrong)
+            assertTrue(lock.unlock(next.toCharArray()) is UnlockResult.Unlocked)
+        }
+    }
+
+    @Test
+    fun guessingCurrentPasswordLocks() {
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
+        for (left in 4 downTo 1) {
+            changePassword("틀린 비밀번호", "새로 정한 비밀번호")
+            see("${left}번 더 틀리면 앱을")
+        }
+        assertFalse(exited)
+        changePassword("틀린 비밀번호", "새로 정한 비밀번호")
+        compose.waitUntil(5_000) { exited }
+    }
+
     private fun keys(vararg labels: String) = labels.forEach { compose.onNodeWithContentDescription(it).performClick() }
 
     @Test

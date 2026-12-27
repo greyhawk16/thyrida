@@ -2,14 +2,19 @@ package mailbox.harness
 
 import kotlinx.coroutines.runBlocking
 import mailbox.core.AccessRefused
+import mailbox.core.AtomicStateFile
 import mailbox.core.DeviceKeys
 import mailbox.core.Link
 import mailbox.core.LinkLost
 import mailbox.core.Lock
+import mailbox.core.PasswordChange
 import mailbox.core.Secret
+import mailbox.core.StateFile
 import mailbox.protocol.ByteReader
 import mailbox.protocol.ByteWriter
+import mailbox.protocol.Id
 import mailbox.protocol.Request
+import mailbox.protocol.Response
 import mailbox.protocol.ServerInvite
 import mailbox.core.UnlockResult
 import mailbox.harness.LoopbackLink.Fault
@@ -28,6 +33,8 @@ import java.text.Normalizer
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import kotlin.text.Charsets.ISO_8859_1
+
+private const val NEW = "새로 정한 비밀번호"
 
 class LockTest {
     private val world = World(tempDir())
@@ -182,6 +189,119 @@ class LockTest {
         assertThrows<AccessRefused> { runBlocking { lock.join(ServerInvite("test", ByteArray(32)), PASSWORD.toCharArray()) } }
         assertEquals(Lock.State.NEW, lock.state())
         assertFalse(Files.exists(world.dir.resolve("p.keys")))
+    }
+
+    private suspend fun Phone.change() = engine.changePassword(PASSWORD.toCharArray(), NEW.toCharArray())
+    private fun Phone.lockFile() = String(SoftKeys(world.dir.resolve("$name.keys")).unwrap(Files.readAllBytes(world.dir.resolve("$name.lock"))), ISO_8859_1)
+
+    @Test
+    @DisplayName("비밀번호를 바꾸면 새것으로만 열리고, 열쇠는 그대로이며, 예전 서버 조각은 디스크에 없다")
+    fun changesPassword() = runBlocking {
+        val a = Phone(world, "a")
+        a.connect()
+        val before = a.lockFile()
+        val share = (world.core.members.unlock(a.member, Id(ByteArray(16)), proof(a, PASSWORD), world.now) as Response.Unlocked).share
+        assertTrue(String(share, ISO_8859_1) in seats())
+        assertEquals(PasswordChange.WRONG, a.engine.changePassword("틀린 비밀번호".toCharArray(), NEW.toCharArray()))
+        assertEquals(before, a.lockFile())
+        assertEquals(PasswordChange.CHANGED, a.change())
+        assertFalse(String(share, ISO_8859_1) in seats())
+        assertEquals(before.length, a.lockFile().length)
+        // 열린 채로 다시 연결하고, 이어서 또 바꿀 수 있다.
+        a.connect()
+        assertEquals(PasswordChange.CHANGED, a.engine.changePassword(NEW.toCharArray(), "세 번째로 정한 비밀번호".toCharArray()))
+        a.connect()
+        val old = a.access.databaseKey.use { it.copyOf() }
+        assertTrue(a.lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Wrong)
+        assertTrue(a.lock.unlock(NEW.toCharArray()) is UnlockResult.Wrong)
+        val opened = a.lock.unlock("세 번째로 정한 비밀번호".toCharArray()) as UnlockResult.Unlocked
+        assertArrayEquals(old, opened.access.databaseKey.use { it.copyOf() })
+    }
+
+    @Test
+    @DisplayName("비밀번호를 바꾸다 연결이 끊기면 다시 연결할 때 어느 쪽인지 정해지고, 틀린 횟수가 쌓이지 않는다")
+    fun lostChangeSettles() = runBlocking {
+        for ((name, fault) in listOf("a" to Fault.BEFORE, "b" to Fault.AFTER)) {
+            val p = Phone(world, name)
+            p.connect()
+            val size = p.lockFile().length
+            p.fault = { fault }
+            assertThrows<LinkLost> { runBlocking { p.change() } }
+            // 다시 연결하는 중에도 계속 끊긴다. Auth는 되고 비밀번호의 응답을 잃는다.
+            repeat(15) {
+                val f = ArrayDeque(listOf(Fault.NONE, Fault.AFTER))
+                p.fault = { f.removeFirstOrNull() ?: Fault.NONE }
+                assertThrows<LinkLost> { runBlocking { p.connect() } }
+            }
+            p.fault = { Fault.NONE }
+            p.connect()
+            assertEquals(listOf(fault == Fault.AFTER), p.settled)
+            assertEquals(size, p.lockFile().length)
+            val (works, not) = if (fault == Fault.AFTER) NEW to PASSWORD else PASSWORD to NEW
+            assertEquals(9, (p.lock.unlock(not.toCharArray()) as UnlockResult.Wrong).remaining)
+            assertTrue(p.lock.unlock(works.toCharArray()) is UnlockResult.Unlocked)
+        }
+    }
+
+    @Test
+    @DisplayName("비밀번호를 바꾸는 어느 단계에서 앱이 죽어도 예전 것이나 새것 하나로 열린다")
+    fun killedWhileChanging() = runBlocking {
+        // 저장 두 번(함께 저장, 예전 것 지우기)과 서버 요청의 앞뒤에서 죽인다.
+        for (at in Kill.entries) {
+            val name = "k$at"
+            val real = AtomicStateFile(world.dir.resolve("$name.lock").toFile())
+            var writes = 0
+            var changing = false
+            val file = object : StateFile by real {
+                override fun write(data: ByteArray) {
+                    if (changing) {
+                        writes++
+                        if (at == Kill.BEFORE_BOTH && writes == 1 || at == Kill.BEFORE_CLEANUP && writes == 2) throw Killed()
+                    }
+                    real.write(data)
+                    if (changing && at == Kill.AFTER_BOTH && writes == 1) throw Killed()
+                }
+            }
+            val phone = Phone(world, name, file)
+            phone.connect()
+            changing = true
+            if (at == Kill.BEFORE_COMMIT) phone.fault = { Fault.BEFORE }
+            if (at == Kill.AFTER_COMMIT) phone.fault = { Fault.AFTER }
+            val result = runCatching { phone.change() }
+            assertEquals(at == Kill.BEFORE_CLEANUP, result.isSuccess, "$at")
+            changing = false
+            world.restartServer()
+
+            val lock = testLock(world.dir, name) { dial() }
+            val (works, not) = if (at >= Kill.AFTER_COMMIT) NEW to PASSWORD else PASSWORD to NEW
+            val wrong = lock.unlock(not.toCharArray()) as UnlockResult.Wrong
+            assertEquals(at != Kill.BEFORE_BOTH, wrong.changing, "$at")
+            val opened = lock.unlock(works.toCharArray()) as UnlockResult.Unlocked
+            assertArrayEquals(phone.access.databaseKey.use { it.copyOf() }, opened.access.databaseKey.use { it.copyOf() })
+            assertFalse((lock.unlock(not.toCharArray()) as UnlockResult.Wrong).changing)
+            // 다시 바꾸기 시작해도 된다.
+            assertTrue(lock.unlock(works.toCharArray()) is UnlockResult.Unlocked)
+        }
+    }
+
+    private enum class Kill { BEFORE_BOTH, AFTER_BOTH, BEFORE_COMMIT, AFTER_COMMIT, BEFORE_CLEANUP }
+    private class Killed : Error()
+
+    @Test
+    @DisplayName("열쇠를 버린 뒤에는 비밀번호를 바꾸지 않는다")
+    fun noChangeAfterForget() = runBlocking {
+        val a = Phone(world, "a")
+        a.connect()
+        a.access.forget()
+        assertTrue(runCatching { a.change() }.getOrNull() != PasswordChange.CHANGED)
+        assertTrue(a.lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+    }
+
+    private fun seats() = String(Files.readAllBytes(world.dir.resolve("server/seats.bin")), ISO_8859_1)
+    private fun proof(p: Phone, password: String): ByteArray {
+        val keys = SoftKeys(world.dir.resolve("${p.name}.keys"))
+        val a = MessageDigest.getInstance("SHA-256").digest(saltOf(keys.unwrap(Files.readAllBytes(world.dir.resolve("${p.name}.lock")))) + password.toByteArray())
+        return hkdf(hkdf(a + keys.hmac(hkdf(a, "keystore")), "device"), "verifier")
     }
 
     @Test

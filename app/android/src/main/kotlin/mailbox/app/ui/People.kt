@@ -332,6 +332,9 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         Text(session.memberNumber.chunked(4).chunked(4).joinToString("\n") { it.joinToString(" ") }, fontFamily = FontFamily.Monospace)
         Note(tr("종이에 적어 다른 곳에 두세요. 폰을 잃어버렸을 때 서버를 운영하는 사람에게 이 번호를 알려 주면, 서버에서 내 열쇠와 대화를 지울 수 있어요."))
         HorizontalDivider()
+        Text(tr("비밀번호"), style = MaterialTheme.typography.titleMedium)
+        WideButton(tr("비밀번호 바꾸기")) { session.go(Page.ChangePassword) }
+        HorizontalDivider()
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(tr("대화에서 폰 키보드 쓰기"), style = MaterialTheme.typography.titleMedium)

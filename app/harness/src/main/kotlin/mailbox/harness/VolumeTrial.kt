@@ -32,7 +32,10 @@ private fun use(core: Core, secrets: Path) {
         val verifier = bytes(Limits.VERIFIER)
         val (member, share) = core.members.join(core.invite(), key.public.encoded, verifier, now)!!
         check(core.members.unlock(member, Id(bytes(16)), verifier, now) is Response.Unlocked)
-        secrets.appendText("share ${share.hex()}\nmember ${member.bytes.hex()}\n")
+        // 비밀번호를 바꾸기 전의 조각은 곧바로 없어져야 한다.
+        val (next, second) = bytes(Limits.VERIFIER) to bytes(Limits.SHARE)
+        check(core.members.changePassword(member, verifier, next, second))
+        secrets.appendText("replaced ${share.hex()}\nshare ${second.hex()}\nmember ${member.bytes.hex()}\n")
         val vault = core.members.vault(member)
         repeat(50) { i ->
             val slots = listOf(0, 1 + i % 5).map { SlotData(it, bytes(Limits.SLOT_SIZE)) }

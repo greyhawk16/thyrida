@@ -38,7 +38,7 @@ internal class LockFile(private val region: Region) {
     /** 읽을 수 없는 자리는 파기한 것으로 보지 않는다. 디스크 오류 때문에 보관함까지 지우면 안 된다. */
     fun isDestroyed() = runCatching { counter().destroyed }.getOrDefault(false)
 
-    /** 아직 쓰지 않은 가입의 조각과 확인용 값을 바꾼다. 한 섹터 안이라 한 번에 쓰인다. */
+    /** 조각과 확인용 값을 제자리에서 함께 바꾼다. 한 섹터 안이라 한 번에 쓰이고, 예전 조각은 남지 않는다. */
     fun replace(share: ByteArray, verifierHash: ByteArray) {
         region.writeAt(0, share + verifierHash)
         region.force()

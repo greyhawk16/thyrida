@@ -12,6 +12,7 @@ import mailbox.protocol.authPayload
 import mailbox.protocol.joinPayload
 import mailbox.protocol.watchPayload
 import org.signal.libsignal.protocol.kdf.HKDF
+import java.security.MessageDigest
 
 /** Argon2id (64 MiB, 3회, 병렬 4), 결과 32바이트. */
 fun interface PasswordHash {
@@ -37,23 +38,115 @@ class Access internal constructor(
     val url: String,
     val member: Id,
     private val keys: DeviceKeys,
-    private val verifier: Secret,
+    private val lock: Lock,
+    @Volatile private var entry: Entry,
     master: ByteArray,
 ) {
+    /** 비밀번호 하나로 들어오는 길. [wrapped]는 그 비밀번호와 서버 조각으로 잠근 마스터 키다. */
+    internal class Entry(val verifier: Secret, val wrapped: ByteArray)
+
+    /** 폰에는 저장했지만 서버도 바꿨는지 아직 모르는 새 비밀번호. */
+    private class Change(val entry: Entry, val share: Secret) {
+        /** 연결이 여러 번 끊겨도 서버가 한 번만 세게 한다. */
+        val attempt = randomId(Limits.ATTEMPT_ID)
+
+        fun wipe() {
+            entry.verifier.wipe()
+            share.wipe()
+        }
+    }
+
+    @Volatile private var change: Change? = null
+
+    /** 지운 열쇠를 읽으면 엉뚱한 값이 나온다. 그것으로 비밀번호를 바꾸면 다시는 열 수 없으므로, 열쇠를 읽은 뒤에 이 값을 본다. */
+    @Volatile private var forgotten = false
+
+    /** 비밀번호를 바꿀 때 다시 잠그려고 둔다. */
+    private val master = Secret(master.copyOf())
     val databaseKey = Secret(derive(master, "database"))
     internal val vaultKey = Secret(derive(master, "vault"))
 
-    /** 연결을 새로 맺을 때마다 기기와 비밀번호를 모두 다시 증명한다. */
-    internal suspend fun authenticate(link: Link) {
+    /**
+     * 연결을 새로 맺을 때마다 기기와 비밀번호를 모두 다시 증명한다.
+     * 비밀번호를 바꾸다 끊겼으면 어느 쪽이 됐는지 여기서 정해지고, 바뀌었는지를 돌려준다. 그 밖에는 null.
+     */
+    internal suspend fun authenticate(link: Link): Boolean? {
         login(link, keys, member)
-        val res = verifier.use { link.request(Request.Unlock(randomId(Limits.ATTEMPT_ID), it)) }
+        val c = change
+        if (c != null) {
+            when (val res = c.entry.verifier.use { link.request(Request.Unlock(c.attempt, it)) }) {
+                is Response.Unlocked -> {
+                    res.share.fill(0)
+                    settle(c, changed = true)
+                    return true
+                }
+                is Response.WrongPassword -> Unit
+                else -> throw AccessRefused()
+            }
+        }
+        val res = entry.verifier.use { link.request(Request.Unlock(randomId(Limits.ATTEMPT_ID), it)) }
         if (res !is Response.Unlocked) throw AccessRefused()
         res.share.fill(0)
+        if (c == null) return null
+        settle(c, changed = false)
+        return false
+    }
+
+    /**
+     * 새 비밀번호로도 열 수 있게 폰에 저장한다. 서버가 [commit]으로 바꾸기 전까지는 예전 비밀번호만 통한다.
+     * @return [current]가 지금 비밀번호가 아니면 false
+     */
+    @Synchronized
+    internal fun prepare(current: CharArray, next: CharArray): Boolean {
+        check(change == null) { "already changing" }
+        if (!entry.verifier.use { lock.matches(current, it) }) return false
+        val share = randomBytes(Limits.SHARE)
+        val new = master.use {
+            if (forgotten) throw LinkLost()
+            lock.addEntry(member, entry.wrapped, next, share, it)
+        }
+        change = Change(new, Secret(share))
+        return true
+    }
+
+    /**
+     * 서버의 조각을 바꿔 예전 비밀번호를 없앤다.
+     * @throws LinkLost 바뀌었는지 모르면. 다음 [authenticate]가 정한다.
+     */
+    internal suspend fun commit(link: Link): Boolean {
+        // 저장하는 사이에 다시 연결돼 이미 정해졌다.
+        val c = change ?: return false
+        val res = entry.verifier.use { old ->
+            c.entry.verifier.use { new ->
+                c.share.use {
+                    if (forgotten) throw LinkLost()
+                    link.request(Request.ChangePassword(old, new, it))
+                }
+            }
+        }
+        if (res != Response.Ok && res != Response.Refused) throw LinkLost()
+        settle(c, changed = res == Response.Ok)
+        return res == Response.Ok
+    }
+
+    private fun settle(c: Change, changed: Boolean) {
+        if (changed) {
+            entry.verifier.wipe()
+            c.share.wipe()
+            entry = c.entry
+        } else {
+            c.wipe()
+        }
+        change = null
+        lock.keepOnly(entry.wrapped)
     }
 
     /** 열쇠를 버린다. JVM이 이미 복사해 둔 것까지 지운다고 보장하지는 못하므로, 앱은 프로세스도 끝낸다. */
     fun forget() {
-        verifier.wipe()
+        forgotten = true
+        entry.verifier.wipe()
+        change?.wipe()
+        master.wipe()
         databaseKey.wipe()
         vaultKey.wipe()
     }
@@ -68,7 +161,9 @@ private suspend fun login(link: Link, keys: DeviceKeys, member: Id) {
 
 sealed interface UnlockResult {
     class Unlocked(val access: Access) : UnlockResult
-    class Wrong(val remaining: Int, val waitSeconds: Int) : UnlockResult
+
+    /** [changing]이면 비밀번호를 바꾸다 끊겨, 예전 것과 새것 가운데 어느 쪽이 맞는지 아직 모른다. */
+    class Wrong(val remaining: Int, val waitSeconds: Int, val changing: Boolean) : UnlockResult
     class Wait(val seconds: Int) : UnlockResult
 
     /** 서버 조각과 보관함이 사라졌고, 이 폰의 키와 DB도 지웠다. */
@@ -91,6 +186,10 @@ sealed interface UnlockResult {
  * 확인용 값 = HKDF(B)               서버에는 그 해시만 남는다
  * 마스터 키 = 해제(HKDF(B + 서버 조각))
  * ```
+ *
+ * 비밀번호를 바꾸면 마스터 키는 그대로 두고, 폰이 새로 뽑은 서버 조각과 새 비밀번호로 다시 잠근다.
+ * 폰에 예전 것과 새것을 함께 저장하고, 서버의 조각을 한 번에 바꾼 다음, 폰에서 예전 것을 지운다.
+ * 어디서 끊겨도 서버에 있는 조각과 맞는 비밀번호 하나로 열리고, 예전 조각이 없어지면 예전 비밀번호로는 폰의 옛 사본도 열 수 없다.
  */
 class Lock(
     private val keys: DeviceKeys,
@@ -102,16 +201,31 @@ class Lock(
 ) {
     enum class State { NEW, JOINING, READY }
 
-    /** [version]은 비밀번호에서 열쇠를 만드는 방법이다. [stretch]를 본다. */
-    private class Saved(val version: Int, val state: State, val url: String, val salt: ByteArray, val invite: ByteArray, val member: ByteArray, val wrapped: ByteArray) {
-        fun encode() = ByteWriter().u8(version).u8(state.ordinal).blob(url.toByteArray()).blob(salt).blob(invite).blob(member).blob(wrapped).done()
+    /**
+     * [version]은 비밀번호에서 열쇠를 만드는 방법이다. [stretch]를 본다.
+     * [next]는 비밀번호를 바꾸는 동안에만 있는, 새 비밀번호로 잠근 마스터 키다. 솔트는 함께 쓰므로 한 번 계산해 둘 다 열어 볼 수 있다.
+     */
+    private class Saved(
+        val version: Int, val state: State, val url: String, val salt: ByteArray, val invite: ByteArray, val member: ByteArray,
+        val wrapped: ByteArray, val next: ByteArray? = null,
+    ) {
+        fun encode(): ByteArray {
+            val w = ByteWriter().u8(version).u8(state.ordinal).blob(url.toByteArray()).blob(salt).blob(invite).blob(member).blob(wrapped)
+            next?.let(w::blob)
+            return w.done()
+        }
+
+        fun with(wrapped: ByteArray, next: ByteArray?) = Saved(version, state, url, salt, invite, member, wrapped, next)
 
         companion object {
             fun decode(data: ByteArray): Saved {
                 val r = ByteReader(data)
                 val version = r.u8()
                 if (version !in 1..VERSION) throw MalformedException("unknown lock version")
-                return Saved(version, State.entries[r.u8()], String(r.blob()), r.blob(), r.blob(), r.blob(), r.blob())
+                return Saved(
+                    version, State.entries[r.u8()], String(r.blob()), r.blob(), r.blob(), r.blob(), r.blob(),
+                    next = if (r.remaining > 0) r.blob() else null,
+                )
             }
         }
     }
@@ -206,10 +320,14 @@ class Lock(
         when (val res = link.request(Request.Unlock(attempt, verifier))) {
             is Response.Unlocked -> {
                 // 서버가 다른 조각을 주면 열리지 않는다.
-                val master = withLastKey(b, res.share) { Seal.open(it, member.bytes, s.wrapped) } ?: throw AccessRefused()
-                UnlockResult.Unlocked(Access(s.url, member, keys, Secret(verifier.copyOf()), master)).also { master.fill(0) }
+                val (master, wrapped) = withLastKey(b, res.share) { key ->
+                    listOfNotNull(s.wrapped, s.next).firstNotNullOfOrNull { w -> Seal.open(key, member.bytes, w)?.let { it to w } }
+                } ?: throw AccessRefused()
+                if (s.next != null) keepOnly(wrapped)
+                val entry = Access.Entry(Secret(verifier.copyOf()), wrapped)
+                UnlockResult.Unlocked(Access(s.url, member, keys, this, entry, master)).also { master.fill(0) }
             }
-            is Response.WrongPassword -> UnlockResult.Wrong(res.remaining, res.waitSeconds)
+            is Response.WrongPassword -> UnlockResult.Wrong(res.remaining, res.waitSeconds, changing = s.next != null)
             is Response.TooSoon -> UnlockResult.Wait(res.waitSeconds)
             Response.Destroyed -> {
                 wipe()
@@ -217,6 +335,37 @@ class Lock(
             }
             else -> throw LinkLost()
         }
+    }
+
+    internal fun matches(password: CharArray, verifier: ByteArray): Boolean {
+        val b = stretch(password, load()!!)
+        val typed = derive(b, "verifier")
+        b.fill(0)
+        return MessageDigest.isEqual(typed, verifier).also { typed.fill(0) }
+    }
+
+    /** 지금 쓰는 [current] 옆에 새 비밀번호로 잠근 [master]를 저장하고, 저장한 것이 열리는지 처음부터 다시 계산해 본다. */
+    internal fun addEntry(member: Id, current: ByteArray, password: CharArray, share: ByteArray, master: ByteArray): Access.Entry {
+        require(Passwords.check(String(password)) == null) { "weak password" }
+        val before = load()!!
+        val b = stretch(password, before)
+        val wrapped = withLastKey(b, share.copyOf()) { Seal.seal(it, member.bytes, master) }
+        val verifier = derive(b, "verifier")
+        b.fill(0)
+        save(before.with(current, wrapped))
+        val saved = load()!!
+        val again = stretch(password, saved)
+        val proof = derive(again, "verifier")
+        val opened = withLastKey(again, share.copyOf()) { Seal.open(it, member.bytes, saved.next!!) }
+        val works = opened != null && MessageDigest.isEqual(opened, master) && MessageDigest.isEqual(proof, verifier)
+        listOfNotNull(again, proof, opened).forEach { it.fill(0) }
+        check(works) { "new password does not open" }
+        return Access.Entry(Secret(verifier), wrapped)
+    }
+
+    /** 비밀번호를 바꾼 뒤 쓰지 않는 쪽을 지운다. 지우지 못해도 서버 조각이 없어 열리지 않고, 다음에 열 때 다시 지운다. */
+    internal fun keepOnly(wrapped: ByteArray) {
+        runCatching { save(load()!!.with(wrapped, null)) }
     }
 
     /**
