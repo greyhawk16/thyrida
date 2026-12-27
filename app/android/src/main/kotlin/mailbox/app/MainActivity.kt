@@ -101,12 +101,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        shown?.let { timer.removeCallbacks(it.leave) }
-        shown = this
+        stay()
         // 화면이 새로 만들어지면 고른 것이 돌아오지 않는다. 그때도 잠그는 시간은 되돌린다.
         Picking.end(this)
         checkDebugging()
         onUserInteraction()
+    }
+
+    /** Android 13부터 사진 고르는 화면은 이 화면을 다 가리지 않는다. 그때는 [onStart]가 불리지 않고 돌아온다. */
+    override fun onResume() {
+        super.onResume()
+        stay()
+    }
+
+    private fun stay() {
+        shown?.let { timer.removeCallbacks(it.leave) }
+        shown = this
+    }
+
+    /** 그때는 [onStop]도 불리지 않으므로 고르는 시간을 여기서부터 잰다. */
+    override fun onPause() {
+        super.onPause()
+        if (Picking.open && !isChangingConfigurations && shown === this) timer.postDelayed(leave, Picking.leaveMs)
     }
 
     /**
@@ -116,7 +132,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // 다시 열면 새 화면이 먼저 나타난 뒤에 이 화면이 멈추기도 한다.
-        if (!isChangingConfigurations && shown === this) timer.postDelayed(leave, Picking.leaveMs)
+        if (!isChangingConfigurations && shown === this && !(Picking.open && timer.hasCallbacks(leave))) timer.postDelayed(leave, Picking.leaveMs)
     }
 
     override fun onUserInteraction() {

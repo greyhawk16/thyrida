@@ -60,6 +60,7 @@ import mailbox.core.Attachment
 import mailbox.core.Engine
 import mailbox.core.Message
 import mailbox.core.scrub.Scrub
+import mailbox.core.scrub.readUpTo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.math.max
@@ -167,7 +168,7 @@ private fun Bitmap.jpeg(most: Int): ByteArray {
 /** 이름과 내용. 너무 크면 내용이 null. 열 수 없으면 통째로 null. */
 private fun Context.readFile(uri: Uri): Pair<String, ByteArray?>? = try {
     val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-    contentResolver.openInputStream(uri)?.use { name.orEmpty() to it.readNBytes(Engine.MAX_FILE + 1).takeIf { data -> data.size <= Engine.MAX_FILE } }
+    contentResolver.openInputStream(uri)?.use { name.orEmpty() to it.readUpTo(Engine.MAX_FILE + 1).takeIf { data -> data.size <= Engine.MAX_FILE } }
 } catch (_: IOException) {
     null
 } catch (_: SecurityException) {

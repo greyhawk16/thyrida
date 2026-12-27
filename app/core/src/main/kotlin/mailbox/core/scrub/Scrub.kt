@@ -1,5 +1,8 @@
 package mailbox.core.scrub
 
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+
 /** 보내기 전에 파일에서 만든 사람, 기기, 위치, 시각 같은 정보를 지운다. 내용은 바꾸지 않는다. */
 object Scrub {
     sealed interface Result
@@ -57,6 +60,18 @@ object Scrub {
         if (HEADERS.containsMatchIn(text.take(4096))) return false
         return !text.startsWith("<") && !text.startsWith("{\\rtf") && !text.startsWith("%!")
     }
+}
+
+/** 많아야 [most]바이트를 읽는다. 같은 일을 하는 `readNBytes`는 Android 13부터 있다. */
+fun InputStream.readUpTo(most: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    while (out.size() < most) {
+        val n = read(buffer, 0, minOf(buffer.size, most - out.size()))
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
 }
 
 internal class Malformed : Exception("malformed file")

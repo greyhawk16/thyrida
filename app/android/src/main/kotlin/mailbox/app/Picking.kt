@@ -38,7 +38,8 @@ class Picking : Service() {
         val leaveMs get() = if (open) 60_000L else 5_000L
 
         @Volatile
-        private var open = false
+        var open = false
+            private set
 
         /** 고르는 화면을 띄우기 직전에 부른다. 켜지 못하면 고르는 동안에도 평소처럼 5초 뒤에 잠근다. */
         fun begin(context: Context) {

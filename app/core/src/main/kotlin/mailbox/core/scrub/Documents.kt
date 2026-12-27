@@ -3,6 +3,8 @@ package mailbox.core.scrub
 import mailbox.core.scrub.Scrub.Done
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.zip.CRC32
 import java.util.zip.DataFormatException
 import java.util.zip.Deflater
@@ -22,7 +24,7 @@ internal fun cleanZip(d: ByteArray): Done {
             var total = 0L
             while (true) {
                 val entry = zip.nextEntry ?: break
-                val content = zip.readNBytes(MOST_UNZIPPED + 1)
+                val content = zip.readUpTo(MOST_UNZIPPED + 1)
                 total += content.size
                 if (total > MOST_UNZIPPED) return Done(d, all = false)
                 if (!entry.isDirectory) parts[entry.name] = content
@@ -69,8 +71,8 @@ internal fun cleanZip(d: ByteArray): Done {
     ZipOutputStream(out).use { zip ->
         for ((name, content) in clean) {
             zip.putNextEntry(ZipEntry(name).apply {
-                // 1980년 1월 1일. 고친 시각을 남기지 않는다.
-                setTimeLocal(java.time.LocalDateTime.of(1980, 1, 1, 0, 0))
+                // 고친 시각을 남기지 않는다. 1월 1일로 적으면 Java가 폰의 시간대를 알 수 있는 값을 덧붙인다.
+                time = LocalDateTime.of(1980, 1, 2, 0, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 if (name == "mimetype") {
                     method = ZipEntry.STORED
                     size = content.size.toLong()
