@@ -25,6 +25,8 @@ phone shell 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayo
 phone uninstall mailbox.app >/dev/null 2>&1 || true
 phone install -r -t "$apk"
 phone install -r -t test.apk
+# 가로에서는 앱 키보드가 대화를 다 가려 시험이 사진을 찾지 못한다.
+phone shell 'settings put system accelerometer_rotation 0; settings put system user_rotation 0'
 # 권한 창이 뜨면 앱 화면을 누를 수 없다.
 phone shell pm grant mailbox.app android.permission.CAMERA
 phone shell pm grant mailbox.app android.permission.POST_NOTIFICATIONS
