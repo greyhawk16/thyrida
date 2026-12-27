@@ -3,7 +3,6 @@ package mailbox.app
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,7 +12,7 @@ import mailbox.app.ui.NoticePage
 class NoticeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        Shield.set(window, on = true)
         val platform = AndroidPlatform(this)
         Language.current = Language.of(platform.language)
         enableEdgeToEdge()

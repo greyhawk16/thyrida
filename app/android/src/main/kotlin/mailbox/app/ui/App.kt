@@ -1,6 +1,7 @@
 package mailbox.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -12,7 +13,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -23,7 +26,9 @@ import mailbox.app.Language
 import mailbox.app.Messenger
 import mailbox.app.Page
 import mailbox.app.Session
+import mailbox.app.Shield
 import mailbox.app.Stage
+import mailbox.app.View
 import mailbox.app.tr
 
 @Composable
@@ -55,9 +60,20 @@ fun NoticePage(reason: String, onWipe: () -> Unit) = AppTheme {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { UnusablePage(reason, onWipe) }
 }
 
+/** 허용했어도 비밀번호를 넣는 화면과 사라지는 메시지는 막는다. */
+private fun View.mayCapture() = capture && when (val page = page) {
+    Page.ChangePassword -> false
+    is Page.Chat -> person(page.contact)?.contact?.burn == false && messages.none { it.burn }
+    else -> true
+}
+
 @Composable
 private fun OpenPages(session: Session, onLock: () -> Unit, onLanguage: (Language) -> Unit) {
     val view by session.view.collectAsState()
+    val activity = LocalActivity.current
+    // 새 화면이 그려지기 전에 바꾼다.
+    SideEffect { activity?.let { Shield.set(it.window, on = !view.mayCapture()) } }
+    DisposableEffect(activity) { onDispose { activity?.let { Shield.set(it.window, on = true) } } }
     BackHandler(enabled = view.pages.size > 1, onBack = session::back)
     Box(Modifier.fillMaxSize()) {
         when (val page = view.page) {

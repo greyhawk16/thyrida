@@ -4,7 +4,7 @@
 
 원하는 사람끼리만 대화하는 프라이버시 메신저
 
-![Language](https://img.shields.io/badge/Language-%23121011?style=for-the-badge)![Kotlin](https://img.shields.io/badge/kotlin-%237F52FF.svg?style=for-the-badge&logo=kotlin&logoColor=white)![Bash Script](https://img.shields.io/badge/bash_script-%234EAA25.svg?style=for-the-badge&logo=gnubash&logoColor=white)![Python](https://img.shields.io/badge/python-%233670A0.svg?style=for-the-badge&logo=python&logoColor=ffdd54)<br>
+![Language](https://img.shields.io/badge/Language-%23121011?style=for-the-badge)![Kotlin](https://img.shields.io/badge/kotlin-%237F52FF.svg?style=for-the-badge&logo=kotlin&logoColor=white)![C](https://img.shields.io/badge/c-%2300599C.svg?style=for-the-badge&logo=c&logoColor=white)![Bash Script](https://img.shields.io/badge/bash_script-%234EAA25.svg?style=for-the-badge&logo=gnubash&logoColor=white)![Python](https://img.shields.io/badge/python-%233670A0.svg?style=for-the-badge&logo=python&logoColor=ffdd54)<br>
 ![App](https://img.shields.io/badge/App-%23121011?style=for-the-badge)![Android](https://img.shields.io/badge/android-%233DDC84.svg?style=for-the-badge&logo=android&logoColor=white)![Jetpack Compose](https://img.shields.io/badge/jetpack%20compose-%234285F4.svg?style=for-the-badge&logo=jetpackcompose&logoColor=white)<br>
 ![Server](https://img.shields.io/badge/Server-%23121011?style=for-the-badge)![Ktor](https://img.shields.io/badge/ktor-%23087CFA.svg?style=for-the-badge&logo=ktor&logoColor=white)<br>
 ![Encryption](https://img.shields.io/badge/Encryption-%23121011?style=for-the-badge)![libsignal](https://img.shields.io/badge/libsignal-%233B45FD.svg?style=for-the-badge&logo=signal&logoColor=white)<br>
@@ -29,7 +29,7 @@
 
 ## 간단히
 
-원하는 사람과 둘이서 글을 주고받는 안드로이드 메신저입니다. 초대받은 사람만 들어올 수 있고, 모르는 사람이 나를 찾아 말을 걸 수 없습니다. 지난 대화는 폰에 두지 않고 암호로 잠가 서버에 맡깁니다. 그래서 폰을 잃어버려도 남이 대화를 꺼내 보기 어렵고, 서버를 운영하는 사람도 내용을 읽지 못합니다. 대신 비밀번호를 10번 틀리면 대화가 영영 지워집니다. 메신저 회사의 서버에 얹혀 쓰지 않고, 우리끼리 쓸 작은 서버를 따로 빌립니다. 방을 월세로 얻는 것과 비슷해서, 운영하는 사람이 한 달에 15달러 안팎을 냅니다.
+원하는 사람과 둘이서 글과 사진, 파일을 주고받는 안드로이드 메신저입니다. 초대받은 사람만 들어올 수 있고, 모르는 사람이 나를 찾아 말을 걸 수 없습니다. 지난 대화는 폰에 두지 않고 암호로 잠가 서버에 맡깁니다. 그래서 폰을 잃어버려도 남이 대화를 꺼내 보기 어렵고, 서버를 운영하는 사람도 내용을 읽지 못합니다. 대신 비밀번호를 10번 틀리면 대화가 영영 지워집니다. 메신저 회사의 서버에 얹혀 쓰지 않고, 우리끼리 쓸 작은 서버를 따로 빌립니다. 방을 월세로 얻는 것과 비슷해서, 운영하는 사람이 한 달에 15달러 안팎을 냅니다.
 
 ## 이 메신저의 장점
 
@@ -85,9 +85,17 @@
 
 켜 두면 주고받은 글을 보관함에 넣지 않고, 대화를 닫을 때 없앱니다. 상대가 이 기능을 끄면, 내가 확인할 때까지 메시지가 나가지 않습니다.
 
+#### - 사진과 파일
+
+사진은 한 사람마다 20 MB까지 서버의 내 자리에 암호로 잠가 둡니다. 보낸 지 7일 뒤에 양쪽에서 지우게 할 수도 있습니다. 10 MB까지의 파일도 보낼 수 있고, 상대는 7일 안에 저장해야 합니다. 찍은 곳, 기기, 만든 사람 같은 정보는 보내기 전에 지우고, 다 지웠는지 알 수 없는 파일은 보내기 전에 묻습니다.
+
 #### - 앱 전용 키보드
 
 폰의 원래 키보드는 친 글을 기억에 남길 수 있어서, 앱 안에 키보드를 따로 넣었습니다.
+
+#### - 화면 캡처 막기
+
+처음에는 이 앱의 화면을 캡처하거나 녹화할 수 없습니다. 안드로이드 13부터는 설정에서 허용할 수 있습니다. 허용해도 비밀번호를 넣는 화면과 사라지는 메시지는 막습니다.
 
 #### - 조용한 알림
 

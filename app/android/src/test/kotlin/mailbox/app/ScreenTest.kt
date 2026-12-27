@@ -1,5 +1,6 @@
 package mailbox.app
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
@@ -7,7 +8,9 @@ import android.graphics.BitmapFactory
 import android.os.Looper
 import android.provider.Settings
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.view.WindowManager
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -130,6 +133,7 @@ class ScreenTest {
     private val links = CopyOnWriteArrayList<LoopbackLink>()
     private val alertUpdates = CopyOnWriteArrayList<Boolean>()
     private var scanned = ""
+    private lateinit var activity: Activity
     private lateinit var back: OnBackPressedDispatcher
     private lateinit var messenger: Messenger
 
@@ -190,6 +194,7 @@ class ScreenTest {
     private fun start(offlineLimitMs: Long = 30_000) {
         messenger = Messenger(FakePlatform(), scope, offlineLimitMs = offlineLimitMs)
         compose.setContent {
+            activity = LocalActivity.current!!
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger) }
         }
@@ -599,6 +604,37 @@ class ScreenTest {
         compose.onNodeWithContentDescription("띄어쓰기").assertDoesNotExist()
     }
 
+    @Test
+    fun screenshotsOnlyWhereAllowed() {
+        joinAndOpen()
+        meetFriend()
+        fun blocked() = compose.runOnIdle { activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+        val session = (messenger.stage.value as Stage.Open).session
+        assertTrue(blocked())
+        compose.onNodeWithContentDescription("설정").performClick()
+        val switch = compose.onAllNodes(isToggleable())[2]
+        switch.performScrollTo().performClick()
+        see("화면 캡처를 허용할까요?")
+        assertFalse(session.view.value.capture)
+        picture("41-capture")
+        tap("허용하기")
+        compose.waitUntil(5_000) { session.view.value.capture }
+        assertFalse(blocked())
+        compose.runOnIdle { session.go(Page.ChangePassword) }
+        assertTrue(blocked())
+        compose.runOnIdle { session.back() }
+        assertFalse(blocked())
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        tap("지우")
+        assertFalse(blocked())
+        session.setBurn(session.view.value.people.single().contact.id, true)
+        compose.waitUntil(5_000) { session.view.value.people.single().contact.burn }
+        assertTrue(blocked())
+        compose.runOnIdle { messenger.lock() }
+        compose.waitForIdle()
+        assertTrue(blocked())
+    }
+
     /** 화면을 다시 그리기 전에 다음 글쇠를 눌러도 그 글쇠의 글자가 들어가야 한다. */
     @Test
     fun ownKeyboardKeepsUpWithFastTyping() {
@@ -975,7 +1011,7 @@ class ScreenTest {
         compose.onNodeWithContentDescription("설정").performClick()
         val session = (messenger.stage.value as Stage.Open).session
         assertFalse(session.view.value.alert)
-        compose.onAllNodes(isToggleable()).onLast().performScrollTo().performClick()
+        compose.onAllNodes(isToggleable())[1].performScrollTo().performClick()
         compose.waitUntil(5_000) { alertUpdates.lastOrNull() == true }
         picture("28-alert")
         assertEquals(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, shadowOf(app).nextStartedActivity.action)

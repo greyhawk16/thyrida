@@ -4,7 +4,7 @@ English | [한국어](README-KO.md)
 
 A privacy messenger for only the people you choose. Pronounced “tee-ree-da”.
 
-![Language](https://img.shields.io/badge/Language-%23121011?style=for-the-badge)![Kotlin](https://img.shields.io/badge/kotlin-%237F52FF.svg?style=for-the-badge&logo=kotlin&logoColor=white)![Bash Script](https://img.shields.io/badge/bash_script-%234EAA25.svg?style=for-the-badge&logo=gnubash&logoColor=white)![Python](https://img.shields.io/badge/python-%233670A0.svg?style=for-the-badge&logo=python&logoColor=ffdd54)<br>
+![Language](https://img.shields.io/badge/Language-%23121011?style=for-the-badge)![Kotlin](https://img.shields.io/badge/kotlin-%237F52FF.svg?style=for-the-badge&logo=kotlin&logoColor=white)![C](https://img.shields.io/badge/c-%2300599C.svg?style=for-the-badge&logo=c&logoColor=white)![Bash Script](https://img.shields.io/badge/bash_script-%234EAA25.svg?style=for-the-badge&logo=gnubash&logoColor=white)![Python](https://img.shields.io/badge/python-%233670A0.svg?style=for-the-badge&logo=python&logoColor=ffdd54)<br>
 ![App](https://img.shields.io/badge/App-%23121011?style=for-the-badge)![Android](https://img.shields.io/badge/android-%233DDC84.svg?style=for-the-badge&logo=android&logoColor=white)![Jetpack Compose](https://img.shields.io/badge/jetpack%20compose-%234285F4.svg?style=for-the-badge&logo=jetpackcompose&logoColor=white)<br>
 ![Server](https://img.shields.io/badge/Server-%23121011?style=for-the-badge)![Ktor](https://img.shields.io/badge/ktor-%23087CFA.svg?style=for-the-badge&logo=ktor&logoColor=white)<br>
 ![Encryption](https://img.shields.io/badge/Encryption-%23121011?style=for-the-badge)![libsignal](https://img.shields.io/badge/libsignal-%233B45FD.svg?style=for-the-badge&logo=signal&logoColor=white)<br>
@@ -29,7 +29,7 @@ The test app is on the [releases page](https://github.com/greyhawk16/thyrida/rel
 
 ## In short
 
-Thyrida is an Android messenger for one-to-one text chats. Only invited people can join, and strangers cannot look you up and message you. Past chats are not kept on your phone. They are encrypted and left with the server. That makes it hard for someone who finds your phone to get at your chats, and the person running the server cannot read them either. In return, 10 wrong passwords erase your chats for good. Instead of using a messaging company's servers, you rent a small server for your own group. It is a bit like renting a room by the month: the person who runs it pays about US$15 a month.
+Thyrida is an Android messenger for one-to-one chats, with text, photos and files. Only invited people can join, and strangers cannot look you up and message you. Past chats are not kept on your phone. They are encrypted and left with the server. That makes it hard for someone who finds your phone to get at your chats, and the person running the server cannot read them either. In return, 10 wrong passwords erase your chats for good. Instead of using a messaging company's servers, you rent a small server for your own group. It is a bit like renting a room by the month: the person who runs it pays about US$15 a month.
 
 ## Why use it
 
@@ -85,9 +85,17 @@ If you wrote down your member number beforehand, you can give it to the person w
 
 When this is on, messages are not put in the vault and are gone when you close the chat. If your contact turns it off, your messages are not sent until you confirm.
 
+#### - Photos and files
+
+Each person can keep up to 20 MB of photos in their own space on the server, locked with encryption. You can also have photos erased for both of you 7 days after they are sent. Files of up to 10 MB can be sent too, and your contact has to save them within 7 days. Details such as the place, the device and the author are removed before sending. If the app cannot tell whether all of them were removed, it asks you first.
+
 #### - A built-in keyboard
 
 Your phone's own keyboard may remember what you type, so the app has its own.
+
+#### - Blocked screenshots
+
+At first, nobody can take screenshots or record the screen of this app. On Android 13 and later, you can allow it in the settings. Screens with a password and disappearing messages stay blocked even then.
 
 #### - Quiet alerts
 

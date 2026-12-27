@@ -288,6 +288,18 @@ internal val ENGLISH_TEXTS = mapOf(
         "My member number",
     "종이에 적어 다른 곳에 두세요. 폰을 잃어버렸을 때 서버를 운영하는 사람에게 이 번호를 알려 주면, 서버에서 내 열쇠와 대화를 지울 수 있어요." to
         "Write it on paper and keep it somewhere else. If you lose your phone, give this number to the person who runs the server and they can erase your keys and messages there.",
+    "화면 캡처 허용" to
+        "Allow screenshots",
+    "꺼 두면 이 앱의 화면을 캡처하거나 녹화할 수 없어요. 켜도 비밀번호를 넣는 화면과 사라지는 메시지는 막아요." to
+        "While this is off, nobody can take screenshots or record the screen of this app. Screens with a password and disappearing messages stay blocked even when it is on.",
+    "이 폰에서는 허용할 수 없어요. Android 13부터는 앱을 나갈 때 화면이 폰에 저장되지 않게 하면서 캡처만 허용할 수 있어요." to
+        "Not available on this phone. Only Android 13 and later can allow screenshots without also saving the screen to the phone each time you leave the app.",
+    "화면 캡처를 허용할까요?" to
+        "Allow screenshots?",
+    "캡처한 그림은 폰의 사진 앱에 남고, 앱을 잠가도 지워지지 않아요. 화면을 녹화하거나 공유하는 앱도 대화를 볼 수 있어요. 켠 것을 상대에게 알리지 않아요." to
+        "Screenshots stay in the phone's photo app, and locking this app does not erase them. Apps that record or share the screen can see your chats too. Your contacts are not told that you turned this on.",
+    "허용하기" to
+        "Allow",
     "대화에서 폰 키보드 쓰기" to
         "Use phone keyboard in chats",
     "폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요." to

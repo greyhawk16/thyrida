@@ -94,6 +94,8 @@ data class View(
     val notice: String? = null,
     /** 대화에서 앱 안의 키보드 대신 폰의 키보드를 쓴다. */
     val systemKeyboard: Boolean = false,
+    /** 화면 캡처를 허용했다. */
+    val capture: Boolean = false,
     /** 잠근 동안 새 메시지가 오면 알린다. */
     val alert: Boolean = false,
     val changingPassword: Boolean = false,
@@ -223,12 +225,13 @@ class Session(
             .sortedByDescending { it.lastTime ?: Long.MAX_VALUE }
         val invites = engine.pendingInvites()
         val systemKeyboard = engine.option(SYSTEM_KEYBOARD)
+        val capture = engine.option(CAPTURE)
         val albumUse = engine.albumUse()
         val chat = state.value.chat
         val messages = if (chat == null) emptyList() else inOrder(engine.history(chat), engine.burnMessages(chat))
         state.update {
             it.copy(
-                loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard, albumUse = albumUse,
+                loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard, capture = capture, albumUse = albumUse,
                 messages = if (it.chat == chat) messages else it.messages,
             )
         }
@@ -413,6 +416,7 @@ class Session(
     }
 
     fun setSystemKeyboard(on: Boolean) = act { engine.setOption(SYSTEM_KEYBOARD, on) }
+    fun setCapture(on: Boolean) = act { engine.setOption(CAPTURE, on) }
 
     fun setAlert(on: Boolean) {
         platform.alert = on
@@ -550,6 +554,7 @@ class Session(
 
     private companion object {
         const val SYSTEM_KEYBOARD = "system-keyboard"
+        const val CAPTURE = "capture"
         const val WRONG_LIMIT = 5
         val NOT_CHANGED get() = tr("비밀번호를 바꾸지 못했어요. 예전 비밀번호 그대로예요. 계속 안 되면 서버를 업데이트해야 할 수 있어요.")
         val NOT_SAVED get() = tr("새 비밀번호를 이 폰에 저장하지 못해서 바꾸지 않았어요. 예전 비밀번호 그대로예요.")

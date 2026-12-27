@@ -54,6 +54,7 @@ import mailbox.app.Page
 import mailbox.app.Person
 import mailbox.app.R
 import mailbox.app.Session
+import mailbox.app.Shield
 import mailbox.app.View
 import mailbox.app.tr
 import mailbox.core.Invite
@@ -363,6 +364,8 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         HorizontalDivider()
         AlertChoice(view.alert, session)
         HorizontalDivider()
+        CaptureChoice(view.capture, session)
+        HorizontalDivider()
         Text(tr("사진 공간"), style = MaterialTheme.typography.titleMedium)
         Note(tr("20 MB 중 {0}%를 쓰고 있어요. 다 차면 사진이 가장 많은 대화의 오래된 사진부터 지워져요. 7일 뒤에 지우는 사진과 파일은 여기에 들어가지 않아요.", (view.albumUse * 100).roundToInt()))
         HorizontalDivider()
@@ -376,6 +379,28 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         }
         HorizontalDivider()
         Note(tr("Thyrida는 ‘티리다’라고 읽어요."))
+    }
+}
+
+@Composable
+private fun CaptureChoice(on: Boolean, session: Session) {
+    var asking by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(tr("화면 캡처 허용"), style = MaterialTheme.typography.titleMedium)
+            Note(
+                if (Shield.canLift) tr("꺼 두면 이 앱의 화면을 캡처하거나 녹화할 수 없어요. 켜도 비밀번호를 넣는 화면과 사라지는 메시지는 막아요.")
+                else tr("이 폰에서는 허용할 수 없어요. Android 13부터는 앱을 나갈 때 화면이 폰에 저장되지 않게 하면서 캡처만 허용할 수 있어요."),
+            )
+        }
+        Switch(on && Shield.canLift, { if (it) asking = true else session.setCapture(false) }, enabled = Shield.canLift)
+    }
+    if (asking) {
+        Confirm(
+            tr("화면 캡처를 허용할까요?"),
+            tr("캡처한 그림은 폰의 사진 앱에 남고, 앱을 잠가도 지워지지 않아요. 화면을 녹화하거나 공유하는 앱도 대화를 볼 수 있어요. 켠 것을 상대에게 알리지 않아요."),
+            tr("허용하기"), { asking = false },
+        ) { session.setCapture(true) }
     }
 }
 

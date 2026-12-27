@@ -13,7 +13,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.View
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,8 +71,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 캡처, 화면 녹화, 최근 앱 미리보기를 막는다.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // 캡처 허용은 잠금을 푼 뒤에 [OpenPages]가 정한다. 그래도 최근 앱 미리보기는 늘 막는다.
+        Shield.set(window, on = true)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         window.decorView.apply {
             // 자동 완성 앱과 화면 내용을 모으는 시스템 서비스에 글을 넘기지 않는다.
