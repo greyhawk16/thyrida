@@ -20,7 +20,7 @@ class HousekeepingTest {
 
     @Test
     @DisplayName("다른 프로세스가 가입자 DB를 잡고 있어도 우편함의 흔적은 덮고, 풀리면 다시 된다")
-    fun lockedMembersDoNotStopTheRest() = Core(dir, capacity = 2).use { core ->
+    fun lockedMembersDoNotStopTheRest() = Core(dir, capacity = 2, parcelCapacity = 64).use { core ->
         core.housekeeping()
         core.mailboxes.put(Id(randomBytes(32)), ByteArray(1024) { 7 }, 999_999)
         assertTrue(dirty())

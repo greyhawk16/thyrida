@@ -39,7 +39,7 @@ class CoreTest {
 
     @BeforeEach
     fun start() {
-        core = Core(dir, { now })
+        core = Core(dir, { now }, parcelCapacity = 64)
     }
 
     @AfterEach
@@ -325,7 +325,7 @@ class CoreTest {
         assertEquals(5, (c.unlock(randomBytes(32)) as Response.WrongPassword).remaining)
         now += 60_000
         stop()
-        core = Core(dir, { now })
+        core = Core(dir, { now }, parcelCapacity = 64)
         assertEquals(4, (core.members.unlock(c.member, Id(randomBytes(16)), randomBytes(32), now) as Response.WrongPassword).remaining)
         now += 3_600_000
         assertTrue(core.members.unlock(c.member, Id(randomBytes(16)), c.verifier, now) is Response.Unlocked)
@@ -364,7 +364,7 @@ class CoreTest {
         class Stop : Error()
         for (stopAt in listOf(null) + DestroyStep.entries) {
             stop()
-            core = Core(dir, { now }, destroyHook = { if (it == stopAt) throw Stop() })
+            core = Core(dir, { now }, destroyHook = { if (it == stopAt) throw Stop() }, parcelCapacity = 64)
             val c = Client()
             c.device()
             val share = (c.unlock() as Response.Unlocked).share
@@ -376,7 +376,7 @@ class CoreTest {
             val last = runCatching { core.members.unlock(c.member, Id(randomBytes(16)), randomBytes(32), now) }
             if (stopAt == null) assertEquals(Response.Destroyed, last.getOrThrow()) else assertTrue(last.exceptionOrNull() is Stop)
             stop()
-            core = Core(dir, { now })
+            core = Core(dir, { now }, parcelCapacity = 64)
             assertTrue(core.members.list().isEmpty(), "$stopAt")
             assertFalse(core.members.verify(c.member, authPayload(c.challenge, c.member), c.sign(authPayload(c.challenge, c.member))))
             assertEquals(emptyList<Path>(), onDisk(share), "$stopAt")
@@ -388,7 +388,7 @@ class CoreTest {
     @DisplayName("한 가입자가 하루에 우편함에 넣을 수 있는 양이 정해져 있다")
     fun dailyPutLimit() {
         core.close()
-        core = Core(dir, { now }, dailyPut = 3 * 1024)
+        core = Core(dir, { now }, dailyPut = 3 * 1024, parcelCapacity = 64)
         val a = Client().also { it.auth() }
         val b = Client().also { it.auth() }
         fun put(c: Client) = c.ask(Request.Put(box(), 1, ByteArray(1024)))
@@ -397,6 +397,77 @@ class CoreTest {
         assertEquals(Response.Ok, put(b))
         now += TimeUnit.DAYS.toMillis(1)
         assertEquals(Response.Ok, put(a))
+    }
+
+    private fun parcelSpace() = String(Files.readAllBytes(dir.resolve("parcels.bin")), Charsets.ISO_8859_1)
+    private fun chunk() = randomBytes(Limits.PARCEL_CHUNK)
+    private fun mark(chunk: ByteArray) = String(chunk.copyOfRange(1000, 1032), Charsets.ISO_8859_1)
+
+    @Test
+    @DisplayName("사진 조각은 번호를 아는 가입자만 받고, 지우거나 만료되면 덮어쓴다")
+    fun parcels() {
+        val a = Client()
+        val id = box()
+        val data = List(3) { chunk() }
+        assertEquals(Response.Refused, a.ask(Request.ParcelOpen(id, 3)))
+        a.auth()
+        val b = Client().also { it.auth() }
+        assertEquals(Response.Refused, a.ask(Request.ParcelOpen(id, 0)))
+        assertEquals(Response.Refused, a.ask(Request.ParcelOpen(id, Limits.PARCEL_CHUNKS_MAX + 1)))
+        assertEquals(Response.Gone, a.ask(Request.ParcelWrite(id, 0, data[0])))
+        // 응답이 끊겨 다시 와도 같은 자리다.
+        repeat(2) { assertEquals(Response.Ok, a.ask(Request.ParcelOpen(id, 3))) }
+        assertEquals(Response.MailboxFull, a.ask(Request.ParcelOpen(id, 2)))
+        assertEquals(Response.Refused, a.ask(Request.ParcelWrite(id, 0, ByteArray(10))))
+        assertEquals(Response.Gone, a.ask(Request.ParcelWrite(id, 3, data[0])))
+        assertEquals(Response.Gone, b.ask(Request.ParcelRead(id, 0)))
+        data.forEachIndexed { n, d -> assertEquals(Response.Ok, a.ask(Request.ParcelWrite(id, n, d))) }
+        // 다 쓴 조각은 바꿀 수 없다.
+        assertEquals(Response.Ok, b.ask(Request.ParcelWrite(id, 1, chunk())))
+        data.forEachIndexed { n, d -> assertArrayEquals(d, (b.ask(Request.ParcelRead(id, n)) as Response.Chunk).data) }
+        assertEquals(Response.Gone, b.ask(Request.ParcelRead(box(), 0)))
+        assertTrue(data.all { mark(it) in parcelSpace() })
+
+        // 서버를 다시 켜도 남아 있다.
+        stop()
+        core = Core(dir, { now }, parcelCapacity = 64)
+        val again = Client().also { it.auth() }
+        assertArrayEquals(data[2], (again.ask(Request.ParcelRead(id, 2)) as Response.Chunk).data)
+        assertEquals(Response.Ok, again.ask(Request.ParcelDelete(id)))
+        assertEquals(Response.Gone, again.ask(Request.ParcelRead(id, 0)))
+        assertFalse(data.any { mark(it) in parcelSpace() })
+
+        val late = box()
+        again.ask(Request.ParcelOpen(late, 1))
+        again.ask(Request.ParcelWrite(late, 0, data[0]))
+        now += TimeUnit.DAYS.toMillis(7)
+        core.housekeeping()
+        assertTrue(again.ask(Request.ParcelRead(late, 0)) is Response.Chunk)
+        now += TimeUnit.DAYS.toMillis(1)
+        core.housekeeping()
+        assertEquals(Response.Gone, again.ask(Request.ParcelRead(late, 0)))
+        assertFalse(mark(data[0]) in parcelSpace())
+        for (name in listOf("parcels.db", "parcels.db-journal")) {
+            val left = String(Files.readAllBytes(dir.resolve(name)), Charsets.ISO_8859_1)
+            for (gone in listOf(id, late)) assertFalse(String(gone.bytes, Charsets.ISO_8859_1) in left, name)
+        }
+    }
+
+    @Test
+    @DisplayName("사진과 파일은 하루에 올릴 양과 서버 전체의 자리가 정해져 있고, 글과 따로 센다")
+    fun parcelLimits() {
+        stop()
+        Files.delete(dir.resolve("parcels.bin"))
+        core = Core(dir, { now }, dailyPut = 1024, parcelCapacity = 4, dailyParcels = 5L * Limits.PARCEL_CHUNK)
+        val a = Client().also { it.auth() }
+        val b = Client().also { it.auth() }
+        val first = box()
+        assertEquals(Response.Ok, a.ask(Request.ParcelOpen(first, 3)))
+        assertEquals(Response.MailboxFull, b.ask(Request.ParcelOpen(box(), 2)))
+        assertEquals(Response.Ok, a.ask(Request.ParcelDelete(first)))
+        assertEquals(Response.MailboxFull, a.ask(Request.ParcelOpen(box(), 3)))
+        assertEquals(Response.Ok, a.ask(Request.ParcelOpen(box(), 2)))
+        assertEquals(Response.Ok, a.ask(Request.Put(box(), 1, ByteArray(1024))))
     }
 
     @Test
@@ -415,7 +486,7 @@ class CoreTest {
     fun upgradeAfterRollback() {
         stop()
         Files.walk(dir).use { s -> s.filter(Files::isRegularFile).toList() }.forEach(Files::delete)
-        core = Core(dir, { now }, capacity = 8)
+        core = Core(dir, { now }, capacity = 8, parcelCapacity = 64)
         val tags = List(6) { Client().member }.associateWith { core.members.vault(it).tag }
         fun rollback(count: Int) {
             stop()
@@ -437,12 +508,12 @@ class CoreTest {
         // 자리가 모자라면 아무것도 쓰지 않고 멈춘다.
         rollback(3)
         val before = Files.readAllBytes(dir.resolve("seats.bin"))
-        assertThrows<IllegalStateException> { Core(dir, { now }) }
+        assertThrows<IllegalStateException> { Core(dir, { now }, parcelCapacity = 64) }
         assertTrue(before.contentEquals(Files.readAllBytes(dir.resolve("seats.bin"))))
         openShared(dir.resolve("members.db")).use { it.run("DROP TABLE member") }
 
         rollback(2)
-        core = Core(dir, { now })
+        core = Core(dir, { now }, parcelCapacity = 64)
         assertEquals(8, core.members.list().size)
         for ((id, tag) in tags) assertEquals(tag, core.members.vault(id).tag)
     }
@@ -475,7 +546,7 @@ class CoreTest {
         val before = files()
         repeat(3) { Client().auth() }
         assertEquals(before, files())
-        assertEquals(listOf("mail.db", "mail.db-journal", "members.db", "members.db-journal", "seats.bin"), before)
+        assertEquals(listOf("mail.db", "mail.db-journal", "members.db", "members.db-journal", "parcels.bin", "parcels.db", "parcels.db-journal", "seats.bin"), before)
     }
 
     @Test
@@ -514,7 +585,7 @@ class CoreTest {
         // 표를 바꾸기 직전에 꺼진 것과 같다.
         Seats(dir.resolve("seats.bin")).use { it.lock(5).create(share, sha256(verifier)) }
 
-        core = Core(dir, { now })
+        core = Core(dir, { now }, parcelCapacity = 64)
         assertEquals(listOf(alive), core.members.list())
         assertEquals(1, core.members.openInvites(now).size)
         val opened = core.members.unlock(alive, Id(randomBytes(16)), verifier, now) as Response.Unlocked

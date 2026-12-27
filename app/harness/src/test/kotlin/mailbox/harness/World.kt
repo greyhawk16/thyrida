@@ -69,7 +69,7 @@ class World(val dir: Path) : AutoCloseable {
     var core = open()
         private set
 
-    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) }, { onDestroyStep(it) }, capacity = 20)
+    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) }, { onDestroyStep(it) }, capacity = 20, parcelCapacity = 64)
 
     fun restartServer() {
         core.close()

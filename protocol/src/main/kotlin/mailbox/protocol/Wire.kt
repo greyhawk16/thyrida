@@ -33,6 +33,16 @@ object Limits {
     /** 한 가입자가 하루에 우편함에 넣을 수 있는 바이트. 우편함 전체의 상한보다 훨씬 작아야 한다. */
     const val DAILY_PUT = 50L shl 20
 
+    /** 사진과 파일은 늘 이 크기의 조각으로 나눠 보낸다. 조각마다 앱이 따로 잠근다. */
+    const val PARCEL_CHUNK = 64 * 1024
+    const val PARCEL_CHUNKS_MAX = 162
+
+    /** 서버 전체가 전달을 기다리며 들고 있을 수 있는 조각. 1 GB. */
+    const val PARCEL_CAPACITY = 16 * 1024
+
+    /** 한 가입자가 하루에 올릴 수 있는 사진과 파일. [DAILY_PUT]과 따로 세어, 사진을 많이 보내도 글은 보낼 수 있다. */
+    const val DAILY_PARCELS = 50L shl 20
+
     const val INVITE_SECRET = 32
     const val VERIFIER = 32
     const val SHARE = 32
@@ -95,6 +105,14 @@ sealed interface Request {
     class Fetch(val mailbox: Id, val exclude: List<Id>) : Request
     class Delete(val mailbox: Id, val mail: Id) : Request
 
+    /** 사진이나 파일을 올릴 자리를 잡는다. [parcel]은 앱이 뽑은 무작위 번호이고, 메시지에 담아 상대에게만 알린다. */
+    class ParcelOpen(val parcel: Id, val chunks: Int) : Request
+    class ParcelWrite(val parcel: Id, val n: Int, val data: ByteArray) : Request
+
+    /** [Response.Chunk]나, 없으면 [Response.Gone]. */
+    class ParcelRead(val parcel: Id, val n: Int) : Request
+    class ParcelDelete(val parcel: Id) : Request
+
     data object VaultHead : Request
     class VaultRead(val slots: List<Int>) : Request
 
@@ -125,6 +143,10 @@ sealed interface Response {
     /** 서버가 다시 켜져 어느 우편함을 지켜볼지 모른다. */
     data object NotWatched : Response
     class Met(val proof: ByteArray) : Response
+    class Chunk(val data: ByteArray) : Response
+
+    /** 만료됐거나 이미 지운 사진이나 파일이다. */
+    data object Gone : Response
 
     /** 거절. 이유를 자세히 알리지 않는다. */
     data object Refused : Response
@@ -167,6 +189,10 @@ object Wire {
             is Request.Watch -> w.u8(11).raw(r.member.bytes).blob(r.signature)
             is Request.Meet -> w.u8(12).blob(r.proof)
             is Request.ChangePassword -> w.u8(13).blob(r.verifier).blob(r.next).blob(r.share)
+            is Request.ParcelOpen -> w.u8(14).raw(r.parcel.bytes).u16(r.chunks)
+            is Request.ParcelWrite -> w.u8(15).raw(r.parcel.bytes).u16(r.n).blob(r.data)
+            is Request.ParcelRead -> w.u8(16).raw(r.parcel.bytes).u16(r.n)
+            is Request.ParcelDelete -> w.u8(17).raw(r.parcel.bytes)
             is Request.VaultRead -> { w.u8(7).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultWrite -> { w.u8(8).raw(r.expected.bytes).raw(r.next.bytes); w.slots(r.slots) }
         }
@@ -195,6 +221,10 @@ object Wire {
             11 -> Request.Watch(Id(r.raw(Limits.MEMBER_ID)), r.blob())
             12 -> Request.Meet(r.blob())
             13 -> Request.ChangePassword(r.blob(), r.blob(), r.blob())
+            14 -> Request.ParcelOpen(Id(r.raw(Limits.MAILBOX_ID)), r.u16())
+            15 -> Request.ParcelWrite(Id(r.raw(Limits.MAILBOX_ID)), r.u16(), r.blob())
+            16 -> Request.ParcelRead(Id(r.raw(Limits.MAILBOX_ID)), r.u16())
+            17 -> Request.ParcelDelete(Id(r.raw(Limits.MAILBOX_ID)))
             else -> throw MalformedException("unknown request")
         }
         r.end()
@@ -221,6 +251,8 @@ object Wire {
             Response.Destroyed -> w.u8(11)
             Response.NotWatched -> w.u8(12)
             is Response.Met -> w.u8(13).blob(r.proof)
+            is Response.Chunk -> w.u8(14).blob(r.data)
+            Response.Gone -> w.u8(15)
         }
         return w.done()
     }
@@ -268,6 +300,8 @@ object Wire {
             11 -> Response.Destroyed
             12 -> Response.NotWatched
             13 -> Response.Met(r.blob())
+            14 -> Response.Chunk(r.blob())
+            15 -> Response.Gone
             else -> throw MalformedException("unknown response")
         }
         r.end()

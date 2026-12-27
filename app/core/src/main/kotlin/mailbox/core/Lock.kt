@@ -98,14 +98,20 @@ class Access internal constructor(
      */
     @Synchronized
     internal fun prepare(current: CharArray, next: CharArray): Boolean {
-        check(change == null) { "already changing" }
+        // 앞의 것이 됐는지 아직 모른다.
+        if (change != null) throw LinkLost()
         if (!entry.verifier.use { lock.matches(current, it) }) return false
         val share = randomBytes(Limits.SHARE)
         val new = master.use {
             if (forgotten) throw LinkLost()
-            lock.addEntry(member, entry.wrapped, next, share, it)
+            lock.addEntry(member, entry, next, share, it)
         }
-        change = Change(new, Secret(share))
+        val c = Change(new, Secret(share))
+        change = c
+        if (forgotten) {
+            c.wipe()
+            throw LinkLost()
+        }
         return true
     }
 
@@ -345,14 +351,16 @@ class Lock(
     }
 
     /** 지금 쓰는 [current] 옆에 새 비밀번호로 잠근 [master]를 저장하고, 저장한 것이 열리는지 처음부터 다시 계산해 본다. */
-    internal fun addEntry(member: Id, current: ByteArray, password: CharArray, share: ByteArray, master: ByteArray): Access.Entry {
+    internal fun addEntry(member: Id, current: Access.Entry, password: CharArray, share: ByteArray, master: ByteArray): Access.Entry {
         require(Passwords.check(String(password)) == null) { "weak password" }
+        // 같으면 두 확인용 값도 같아 서버가 바꿨는지 가릴 수 없고, 맞는 쪽을 지울 수 있다.
+        require(!current.verifier.use { matches(password, it) }) { "same password" }
         val before = load()!!
         val b = stretch(password, before)
         val wrapped = withLastKey(b, share.copyOf()) { Seal.seal(it, member.bytes, master) }
         val verifier = derive(b, "verifier")
         b.fill(0)
-        save(before.with(current, wrapped))
+        save(before.with(current.wrapped, wrapped))
         val saved = load()!!
         val again = stretch(password, saved)
         val proof = derive(again, "verifier")

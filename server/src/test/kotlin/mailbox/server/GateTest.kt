@@ -27,7 +27,7 @@ class GateTest {
     @DisplayName("증명하지 않은 연결은 주소마다 몇 개만 받고, 시간이 지나면 끊는다")
     fun strangersAreLimited() {
         val port = ServerSocket(0).use { it.localPort }
-        val core = Core(dir)
+        val core = Core(dir, parcelCapacity = 64)
         val server = startServer(core, port, gate = Gate(perAddress = 5, seconds = 2)).start(wait = false)
         try {
             val first = List(12) { Socket("127.0.0.1", port) }

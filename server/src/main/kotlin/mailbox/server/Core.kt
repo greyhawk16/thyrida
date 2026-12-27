@@ -22,12 +22,15 @@ class Core(
     destroyHook: (DestroyStep) -> Unit = {},
     /** 이 서버의 인증서 지문. TLS 없이 시험할 때는 비어 있다. */
     private val fingerprint: ByteArray = ByteArray(0),
-    private val dailyPut: Long = Limits.DAILY_PUT,
+    dailyPut: Long = Limits.DAILY_PUT,
     /** 가입할 수 있는 수. 그만큼의 디스크를 미리 차지하므로 시험에서는 줄인다. 이미 만든 서버에서는 쓰지 않는다. */
     capacity: Int = Limits.MAX_MEMBERS,
+    parcelCapacity: Int = Limits.PARCEL_CAPACITY,
+    dailyParcels: Long = Limits.DAILY_PARCELS,
 ) : AutoCloseable {
     val members: Members
     val mailboxes: Mailboxes
+    val parcels: Parcels
 
     /** 어느 연결이 어느 우편함을 쓰는지는 여기, 메모리에만 있다. */
     private val listeners = HashMap<Id, Session>()
@@ -48,6 +51,7 @@ class Core(
         Files.createDirectories(dir)
         members = Members(dir, hook, destroyHook, capacity)
         mailboxes = Mailboxes(dir.resolve("mail.db"))
+        parcels = Parcels(dir, parcelCapacity)
     }
 
     private fun today() = TimeUnit.MILLISECONDS.toDays(clock())
@@ -69,18 +73,24 @@ class Core(
         }?.revoke()
     }
 
-    /** 가입자마다 오늘 우편함에 넣은 바이트. 한 사람이 서버 전체의 우편함을 채우지 못하게 한다. */
-    private val sent = HashMap<Id, Long>()
-    private var sentDay = 0L
+    /** 가입자마다 오늘 올린 바이트. 한 사람이 서버 전체의 우편함을 채우지 못하게 한다. */
+    private inner class Quota(private val limit: Long) {
+        private val sent = HashMap<Id, Long>()
+        private var day = 0L
 
-    private fun allowed(member: Id, bytes: Int): Boolean = synchronized(sent) {
-        val today = today()
-        if (today != sentDay) sent.clear()
-        sentDay = today
-        val total = (sent[member] ?: 0) + bytes
-        if (total <= dailyPut) sent[member] = total
-        total <= dailyPut
+        @Synchronized
+        fun take(member: Id, bytes: Long): Boolean {
+            val today = today()
+            if (today != day) sent.clear()
+            day = today
+            val total = (sent[member] ?: 0) + bytes
+            if (total <= limit) sent[member] = total
+            return total <= limit
+        }
     }
+
+    private val putQuota = Quota(dailyPut)
+    private val parcelQuota = Quota(dailyParcels)
 
     /** 가입 초대. 비밀은 한 번만 보여 주고 서버에는 해시만 둔다. */
     fun invite(): ByteArray = members.invite(clock())
@@ -89,6 +99,7 @@ class Core(
     fun housekeeping() {
         val failed = listOf(
             { mailboxes.expire(today()) }, mailboxes::scrub, { members.expireInvites(clock()) }, members::scrub,
+            { parcels.expire(today()) }, parcels::scrub,
         ).mapNotNull { runCatching(it).exceptionOrNull() }
         failed.firstOrNull()?.let { throw it }
     }
@@ -97,6 +108,7 @@ class Core(
         (synchronized(online) { online.values.toList() } + synchronized(listeners) { watchers.values.toList() }).forEach { it.revoke() }
         members.close()
         mailboxes.close()
+        parcels.close()
     }
 
     /** 가져가지 않은 새 메시지가 있으면 잠긴 폰에 알린다. */
@@ -148,6 +160,20 @@ class Core(
                 is Request.ChangePassword -> {
                     if (req.next.size != Limits.VERIFIER || req.share.size != Limits.SHARE) return Response.Refused
                     if (members.changePassword(me, req.verifier, req.next, req.share)) Response.Ok else Response.Refused
+                }
+                is Request.ParcelOpen -> {
+                    if (req.chunks !in 1..Limits.PARCEL_CHUNKS_MAX) return Response.Refused
+                    if (!parcelQuota.take(me, req.chunks.toLong() * Limits.PARCEL_CHUNK)) return Response.MailboxFull
+                    if (parcels.open(req.parcel, req.chunks, today() + Limits.MAIL_TTL_DAYS)) Response.Ok else Response.MailboxFull
+                }
+                is Request.ParcelWrite -> {
+                    if (req.data.size != Limits.PARCEL_CHUNK) return Response.Refused
+                    if (parcels.write(req.parcel, req.n, req.data)) Response.Ok else Response.Gone
+                }
+                is Request.ParcelRead -> parcels.read(req.parcel, req.n)?.let(Response::Chunk) ?: Response.Gone
+                is Request.ParcelDelete -> {
+                    parcels.delete(req.parcel)
+                    Response.Ok
                 }
                 Request.VaultHead -> Response.Vault(members.vault(me).tag, emptyList())
                 is Request.VaultRead -> {
@@ -244,7 +270,7 @@ class Core(
 
         private fun put(me: Id, req: Request.Put): Response {
             if (req.body.size !in Limits.ENVELOPE_SIZES || req.ttlDays !in 1..Limits.MAIL_TTL_DAYS) return Response.Refused
-            if (!allowed(me, req.body.size)) return Response.MailboxFull
+            if (!putQuota.take(me, req.body.size.toLong())) return Response.MailboxFull
             if (!mailboxes.put(req.mailbox, req.body, today() + req.ttlDays)) return Response.MailboxFull
             val (listener, watched) = synchronized(listeners) {
                 val watched = if (req.notice) alerts.entries.find { req.mailbox in it.value.mailboxes } else null

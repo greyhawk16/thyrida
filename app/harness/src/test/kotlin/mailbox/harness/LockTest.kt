@@ -297,6 +297,20 @@ class LockTest {
         assertTrue(a.lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
     }
 
+    @Test
+    @DisplayName("지금과 같은 비밀번호로는 바꾸지 않는다")
+    fun samePasswordRefused() = runBlocking {
+        val a = Phone(world, "a")
+        a.connect()
+        val before = a.lockFile()
+        a.fault = { Fault.BEFORE }
+        assertThrows<IllegalArgumentException> { runBlocking { a.engine.changePassword(PASSWORD.toCharArray(), PASSWORD.toCharArray()) } }
+        a.fault = { Fault.NONE }
+        assertEquals(before, a.lockFile())
+        a.connect()
+        assertTrue(a.lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+    }
+
     private fun seats() = String(Files.readAllBytes(world.dir.resolve("server/seats.bin")), ISO_8859_1)
     private fun proof(p: Phone, password: String): ByteArray {
         val keys = SoftKeys(world.dir.resolve("${p.name}.keys"))

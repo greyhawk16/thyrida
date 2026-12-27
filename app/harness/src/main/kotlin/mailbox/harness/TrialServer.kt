@@ -16,7 +16,7 @@ import kotlin.io.path.writeText
 fun main(args: Array<String>) {
     val (dir, port, invites) = args
     val start = System.currentTimeMillis()
-    val core = Core(Path(dir), { start + (System.currentTimeMillis() - start) * SPEED })
+    val core = Core(Path(dir), { start + (System.currentTimeMillis() - start) * SPEED }, parcelCapacity = 64)
     startServer(core, port.toInt()).start()
     Path(invites).writeText(List(8) { ServerInvite("ws://127.0.0.1:$port/v1", core.invite()).encode() }.joinToString(",") + "\n" +
         List(3) { Phrase.random().words(Words.KOREAN).joinToString("_") }.joinToString(","))

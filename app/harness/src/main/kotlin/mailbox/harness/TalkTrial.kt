@@ -40,7 +40,7 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
     val (step, server, phones, list) = args
     val dir = Files.createDirectories(Path(phones))
     val url = "ws://127.0.0.1:$PORT/v1"
-    Core(Path(server), capacity = 8).use { core ->
+    Core(Path(server), capacity = 8, parcelCapacity = 64).use { core ->
         val running = startServer(core, PORT).start()
         if (step == "talk") talk(dir, url, core) else delete(dir)
         running.stop(500, 1_000)

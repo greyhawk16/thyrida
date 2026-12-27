@@ -112,7 +112,7 @@ class ScreenTest {
 
     private val dir = Files.createTempDirectory("screens")
     private var now = System.currentTimeMillis()
-    private val core = Core(dir.resolve("server"), { now }, capacity = 8)
+    private val core = Core(dir.resolve("server"), { now }, capacity = 8, parcelCapacity = 64)
     /** 진짜 앱이라면 앱을 끝냈을 예외. */
     private val crashes = CopyOnWriteArrayList<Throwable>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> crashes += e })
