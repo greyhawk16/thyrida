@@ -619,14 +619,14 @@ class ScreenTest {
         picture("41-capture")
         tap("허용하기")
         compose.waitUntil(5_000) { session.view.value.capture }
-        assertFalse(blocked())
+        compose.waitUntil(5_000) { !blocked() }
         compose.runOnIdle { session.go(Page.ChangePassword) }
         assertTrue(blocked())
         compose.runOnIdle { session.back() }
-        assertFalse(blocked())
+        compose.waitUntil(5_000) { !blocked() }
         compose.onNodeWithContentDescription("뒤로").performClick()
         tap("지우")
-        assertFalse(blocked())
+        compose.waitUntil(5_000) { !blocked() }
         session.setBurn(session.view.value.people.single().contact.id, true)
         compose.waitUntil(5_000) { session.view.value.people.single().contact.burn }
         assertTrue(blocked())

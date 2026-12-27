@@ -71,8 +71,15 @@ private fun View.mayCapture() = capture && when (val page = page) {
 private fun OpenPages(session: Session, onLock: () -> Unit, onLanguage: (Language) -> Unit) {
     val view by session.view.collectAsState()
     val activity = LocalActivity.current
-    // 새 화면이 그려지기 전에 바꾼다.
-    SideEffect { activity?.let { Shield.set(it.window, on = !view.mayCapture()) } }
+    val open = view.mayCapture()
+    // 막는 것은 새 화면이 그려지기 전에 하고, 푸는 것은 막혀 있던 화면이 다 사라진 뒤에 한다.
+    if (!open) SideEffect { activity?.let { Shield.set(it.window, on = true) } }
+    LaunchedEffect(activity, open) {
+        if (open && activity != null) {
+            Shield.untilDrawn(activity.window)
+            Shield.set(activity.window, on = false)
+        }
+    }
     DisposableEffect(activity) { onDispose { activity?.let { Shield.set(it.window, on = true) } } }
     BackHandler(enabled = view.pages.size > 1, onBack = session::back)
     Box(Modifier.fillMaxSize()) {
