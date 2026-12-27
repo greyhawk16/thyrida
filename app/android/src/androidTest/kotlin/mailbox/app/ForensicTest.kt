@@ -40,13 +40,16 @@ class ForensicTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as MailboxApp
 
+    /** 앱이 열려 있는 동안 붙들어 둔다. 그래야 검색이 이 값을 찾을 수 있는지 알 수 있다. */
+    private var next = ""
+
     @Test
     fun talkAndStayOpen() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue("forensic-test.sh로만 돌린다", args.getString("forensic") != null)
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         runBlocking {
-            withTimeout(3.minutes) { talk(args.getString("invite")!!, args.getString("friend")!!) }
+            withTimeout(4.minutes) { talk(args.getString("invite")!!, args.getString("friend")!!) }
             instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stage", "ready") })
             delay(10.minutes)
         }
@@ -86,9 +89,17 @@ class ForensicTest {
         // 비밀번호를 한 번 바꿔, 예전 것도 새것도 남지 않는지 본다.
         val old = verifier()
         exchange(session, id, "key old-verifier-key $old", answers = 0)
-        val next = String(CharArray(20) { 'a' + SecureRandom().nextInt(26) })
-        session.changePassword(password, next)
-        until { verifier() != old }
+        next = String(CharArray(20) { 'a' + SecureRandom().nextInt(26) })
+        session.go(Page.ChangePassword)
+        for ((field, typed) in listOf("지금 비밀번호" to password, "새 비밀번호" to next, "한 번 더" to next)) {
+            press(field)
+            delay(500)
+            press("한/영")
+            for (c in typed) press("$c")
+        }
+        press("완료")
+        press("바꾸기")
+        until { verifier() != old && session.view.value.let { it.page == Page.Chat(id) && it.messages.isNotEmpty() } }
         exchange(session, id, "key new-password ${next.toByteArray().hex()}", answers = 0)
         exchange(session, id, "key database-key ${access.databaseKey.use { it.hex() }}", answers = 0)
         exchange(session, id, "key vault-key ${field<Secret>(access, "vaultKey").use { it.hex() }}", answers = 0)

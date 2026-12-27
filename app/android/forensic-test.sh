@@ -40,7 +40,7 @@ for _ in $(seq 200); do [[ -s $out/invites ]] && break; sleep 0.1; done
 
 phone shell am instrument -w -r -e class mailbox.app.ForensicTest -e forensic 1 -e invite "$(sed -n 1p "$out/invites")" \
     -e friend "$(sed -n 2p "$out/invites")" mailbox.app.test/androidx.test.runner.AndroidJUnitRunner >"$out/result" 2>&1 &
-for _ in $(seq 200); do grep -q 'stage=ready' "$out/result" && break; sleep 1; done
+for _ in $(seq 260); do grep -q 'stage=ready' "$out/result" && break; sleep 1; done
 grep -q 'stage=ready' "$out/result" || { cat "$out/result" "$out/robot.log"; exit 1; }
 
 # 가상 폰의 메모리 전체를 떠서 찾는다.

@@ -18,8 +18,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import mailbox.app.Language
@@ -71,11 +75,23 @@ private fun View.mayCapture() = capture && when (val page = page) {
 private fun OpenPages(session: Session, onLock: () -> Unit, onLanguage: (Language) -> Unit) {
     val view by session.view.collectAsState()
     val activity = LocalActivity.current
-    // 새 화면이 그려지기 전에 바꾼다.
-    SideEffect { activity?.let { Shield.set(it.window, on = !view.mayCapture()) } }
+    val open = view.mayCapture()
+    // 막기를 걸거나 풀어도 화면에 적용되기까지 몇 프레임이 걸린다. 그 사이의 그림이 녹화에 찍히지 않게 한다.
+    // 막을 화면은 막기가 적용된 뒤에 보여 주고, 막기는 막던 화면이 사라진 뒤에 푼다.
+    var lifted by remember { mutableStateOf(false) }
+    if (!open) SideEffect { activity?.let { Shield.set(it.window, on = true) } }
+    LaunchedEffect(activity, open) {
+        // 막기가 적용되기 전에 돌아왔으면 막을 화면은 그려진 적이 없으므로 기다리지 않고 푼다.
+        if (activity == null || !open && !lifted) return@LaunchedEffect
+        if (open != lifted) Shield.untilDrawn(activity.window)
+        if (open) Shield.set(activity.window, on = false)
+        lifted = open
+    }
+    val hidden = lifted && !open
     DisposableEffect(activity) { onDispose { activity?.let { Shield.set(it.window, on = true) } } }
     BackHandler(enabled = view.pages.size > 1, onBack = session::back)
-    Box(Modifier.fillMaxSize()) {
+    // 쓰던 글을 잃지 않게 화면은 두고 그리지만 않는다.
+    Box(Modifier.fillMaxSize().drawWithContent { if (!hidden) drawContent() }) {
         when (val page = view.page) {
             Page.People -> PeoplePage(view, session, onLock)
             is Page.Chat -> ChatPage(view, session, page.contact)
