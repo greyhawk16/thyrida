@@ -5,7 +5,7 @@ Review rules for this repository. PR Review Lite's Codex review reads this file 
 
 ## 규칙 / Rules
 
-초안이다. 규칙마다 뒤에 있는 커밋이나 파일이 근거다. 이 저장소는 아직 PR 없이 `main`에 바로 커밋하므로, 있었던 일은 아래 표가 아니라 규칙에 적는다.
+규칙마다 뒤에 있는 커밋이나 파일이 근거다. 2026-12-27의 #1 전에는 PR 없이 `main`에 바로 커밋했으므로, 그 전에 있었던 일은 아래 표가 아니라 규칙에 적혀 있다.
 
 - **R-01** · `server/`, `app/core/`, `app/android/src/main/` · 비밀번호, 열쇠, 초대, 대화, 가입자와 우편함 번호, IP를 로그와 예외 메시지에 넣지 않는다. 라이브러리가 스스로 남기는 로그도 본다. 사용자가 부른 `server invite`, `server members`의 출력만 예외다. Netty가 접속 실패한 IP를 남긴 적이 있다(`d19671e`). · 확인: `LogTest`, 바뀐 줄에서 `Log.`, `println`, `printStackTrace` 검색
 - **R-02** · `app/android/src/main/kotlin/mailbox/app/ui/` · 글 칸은 모두 `PrivateTyping`으로 감싼다. 비밀번호 칸은 `secret = true`로 하고 단어 후보를 보여 주지 않는다. 감싸지 않은 비밀번호가 자동 완성을 거쳐 `system_server`에 남은 적이 있다(`99e1971`, `a6eca7e`). · 확인: `grep -rn 'TextField(' app/android/src/main`의 결과마다 바로 위에 `PrivateTyping`이 있는지, `ScreenTest.passwordUsesOwnKeyboard`
@@ -26,26 +26,43 @@ Review rules for this repository. PR Review Lite's Codex review reads this file 
 - **R-18** · `app/`, `protocol/` · Android 12(minSdk 31)에 없는 함수를 부르지 않는다. 새 함수를 쓰려면 `SDK_INT`를 확인하고 부른다. JDK에서 도는 시험은 이것을 잡지 못한다. · 확인: `ApiLevelTest`
 - **R-19** · `Shield.kt`, `App.kt`, `MainActivity.kt` · 화면 캡처는 처음에 막혀 있고, `FLAG_SECURE`는 `Shield`에서만 바꾼다. 막을 화면은 막기가 적용된 뒤에 그리고, 막기는 막던 화면이 사라진 뒤에 푼다(`untilDrawn`). 허용해도 잠금 화면, 비밀번호를 넣는 화면, 사라지는 메시지, 최근 앱 미리보기는 막는다. · 확인: `ScreenTest.screenshotsOnlyWhereAllowed`
 - **R-16** · `Attachment.kt`, `Album.kt`, `Engine.kt`, `Pictures.kt`, `server/.../Parcels.kt`, `server/.../Album.kt` · 사진을 여는 열쇠는 보관함의 메시지에만 두고 폰 DB와 서버에는 두지 않는다. 올릴 때마다 번호와 열쇠를 새로 뽑는다. 상대가 보낸 크기, 조각 수, 이름, 형식은 쓰기 전에 확인하고 JPEG가 아니면 해독하지 않는다. 보내는 사진은 픽셀만 다시 압축한다. 받은 사진은 `Scrub`으로 그림이 아닌 조각을 뺀 뒤 해독한다. 칸은 사진이 서버에 있는 것을 확인한 뒤에 잡고, 잡을 때 하루 몫을 세고, 모자라면 가장 많이 쓰는 상대의 것부터 놓아준다. 서버의 두 자리는 미리 채운 파일을 제자리에서 덮어쓰고, 누가 올렸는지 적지 않는다. · 확인: `EngineTest`의 사진 시험, `KillFuzzTest`, `ScreenTest.onlySmallJpegsAreDecoded`, `volume-check.sh`
+- **R-20** · `gradle/libs.versions.toml`, `build.gradle.kts`, `gradle/verification-metadata.xml`, `osv-scanner.toml` · 라이브러리는 하나씩 올리고, 변경 기록에서 읽은 것을 PR에 적는다. 함께 바뀐 다른 라이브러리와 해시도 본다. 앱이나 서버에 들어가는 것의 취약점은 고치거나, 우리 코드에서 닿지 않는 까닭과 90일 안의 기한을 `osv-scanner.toml`에 적는다. CameraX가 데려온 Guava 32.0.1에 GHSA-xxph-c9ww-hj94가 있었다. · 확인: `tests.yml`의 `vulnerabilities`, 해시 파일의 바뀐 줄
+- **R-21** · `LocalStore.kt`, `Album.kt`, `SignalStore.kt`, `VaultFile.kt`, `LockFile.kt`, `OldFiles.kt`, `Wire.kt` · 저장 형식이나 통신 형식을 바꾸면 옛 버전이 만든 것을 새 버전으로 여는 시험을 함께 넣는다. 열과 표는 더하기만 하고, 지우거나 이름을 바꾸는 것은 옛것을 쓰는 버전이 없어진 뒤에 따로 한다. `msgctl update`는 새 서버가 켜지지 않으면 옛 버전으로 돌아가므로, 옛 서버가 새 데이터를 만나도 가입자나 보관함을 지우지 않아야 한다. 백업이 없어 잘못 옮기면 되살릴 수 없다. · 확인: `EngineTest.opensOldDatabase`, `CoreTest.movesOldFiles`
+- **R-22** · 시험과 `.github/workflows/` · 통과시키려고 검사를 약하게 하지 않는다. 시험을 지우거나 건너뛰기, 확인문 빼기, 기다리는 시간 늘리기, `fuzz.runs`와 `sigkill.seconds` 줄이기, `allWarningsAsErrors` 끄기, `@Suppress`, `osv-scanner.toml`의 예외는 PR에 까닭이 없으면 막는다. · 확인: 바뀐 줄에서 `@Disabled`, `@Ignore`, `assume`, `@Suppress`, `-x`, `continue-on-error`와 지워진 `assert` 검색
+- **R-23** · 버그를 고치는 모든 변경 · 고치기 전에는 실패하고 고친 뒤에는 통과하는 시험을 함께 넣고, 고치기 전에 실패한 것을 확인했다고 PR에 적는다. 에뮬레이터나 폰에서만 나타나 시험을 넣을 수 없으면, 재현한 방법과 횟수를 적는다. · 확인: PR 설명, 고친 코드만 되돌리고 그 시험을 다시 돌리기
 
 ## 검사 / Checks
 
-`main`에 올릴 때와 PR마다 `.github/workflows/tests.yml`이 아래의 처음 두 줄과 `volume-check.sh`를 돌린다. 나머지는 리뷰하는 쪽이 직접 돌리고, 돌리지 않은 것은 "확인하지 않음"이라고 적는다.
+`main`에 올릴 때와 PR마다 `.github/workflows/tests.yml`이 아래의 처음 두 줄과 `volume-check.sh`, 취약점 검사를 돌린다. `nightly.yml`은 밤마다 이것들과 R-09의 긴 시험을 `main`에서 돌린다. 나머지는 리뷰하는 쪽이 직접 돌리고, 돌리지 않은 것은 "확인하지 않음"이라고 적는다.
 
 - 모든 변경: `./gradlew test` (JDK 21. Android SDK가 없으면 앱의 화면 시험은 빠진다)
 - 앱 화면: `./gradlew :app:android:testTrialUnitTest` (Android SDK 필요)
 - R-09에 닿으면: `./gradlew :app:harness:test --tests '*KillFuzz*' -Dfuzz.runs=3000`과 `./gradlew :app:harness:test --tests '*SigKill*' -Dsigkill.seconds=300`
 - 서버의 저장과 파기: `sudo app/harness/volume-check.sh` (Linux root 필요)
+- R-20에 닿으면: `./gradlew :server:shippedLibraries :app:android:shippedLibraries` 뒤에 `osv-scanner scan source --config osv-scanner.toml -L server/build/shipped/gradle.lockfile -L app/android/build/shipped/gradle.lockfile`
 - R-02~R-05와 R-07에 닿으면: `./gradlew :app:android:phoneTestKit`으로 만든 폴더의 `forensic-test.sh`를 지원하는 Android 버전마다 되풀이 (에뮬레이터 필요)
 
 ## 위험 경로 / Risky paths
 
-- 최근 PR에 MEDIUM 이상 경로 없음 / None
+- REVIEW.md · 🟠 32 · #1
+- app/android/forensic-test.sh · 🟠 32 · #1, #3
+- app/android/src/androidTest/kotlin/mailbox/app/ForensicTest.kt · 🟠 32 · #1
+- app/android/src/main/kotlin/mailbox/app/Shield.kt · 🟠 32 · #1
+- app/android/src/main/kotlin/mailbox/app/ui/App.kt · 🟠 32 · #1
+- app/android/src/test/kotlin/mailbox/app/ScreenTest.kt · 🟠 32 · #1
+- infra/VERSION · 🟠 32 · #2
+- infra/INSTALL · 🟠 32 · #3
+- infra/README-KO.md · 🟠 32 · #3
+- infra/README.md · 🟠 32 · #3
 
 ## 있었던 일 / History
 
 | PR | 상태 / State | 위험 / Risk | 바뀐 곳 / Files | 의도 / Intent | 물을 것 / Question |
 | --- | --- | --- | --- | --- | --- |
+| #1 Keep blocked screens out of screen recordings | closed | 🟠 32 | REVIEW.md, app/android/forensic-test.sh, app/android/src/androidTest/kotlin/mailbox/app/ForensicTest.kt, app/android/src/main/kotlin/mailbox/app/Shield.kt, app/android/src/main/kotlin/mailbox/app/ui/App.kt, app/android/src/test/kotlin/mailbox/app/ScreenTest.kt | 캡처를 허용한 채 녹화할 때 막아 둔 화면이 한두 장 찍히던 문제를 고친다 | 없음 / None |
+| #2 Server 0.1.11: photos and files | closed | 🟠 32 | infra/VERSION | 서버 0.1.11 이미지를 공개한다 | 없음 / None |
+| #3 Install server 0.1.11 | closed | 🟠 32 | app/android/forensic-test.sh, infra/INSTALL, infra/README-KO.md, infra/README.md | 설치와 업데이트 안내가 서버 0.1.11을 가리키게 한다 | 없음 / None |
 
 ## 근거 / Source
 
-PR 0건 / 0 PRs · `greyhawk16/thyrida` 열린 PR 전체와 최근 30일 안에 업데이트된 닫힌 PR / all open PRs and closed PRs updated in the last 30 days
+PR 3건 / 3 PRs · `greyhawk16/thyrida` 열린 PR 전체와 최근 30일 안에 업데이트된 닫힌 PR / all open PRs and closed PRs updated in the last 30 days
