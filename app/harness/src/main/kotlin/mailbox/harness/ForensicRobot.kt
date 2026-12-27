@@ -14,8 +14,11 @@ import mailbox.protocol.ServerInvite
 import mailbox.protocol.hex
 import mailbox.server.Core
 import mailbox.server.startServer
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.security.SecureRandom
+import javax.imageio.ImageIO
 import kotlin.io.path.Path
 import kotlin.io.path.appendText
 import kotlin.io.path.writeText
@@ -60,12 +63,32 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
             continue
         }
         val kind = if (m.burn) "burn" else "normal"
+        if (m.attachment != null) {
+            fun ByteArray.middle() = copyOfRange(size / 2, size / 2 + 48)
+            val sent = robot.photo(m, full = true)!!
+            note("$kind-photo-sent", sent.full!!.middle())
+            note("$kind-photo-sent", sent.preview.middle())
+            val (preview, full) = randomJpeg(320, 240) to randomJpeg(800, 600)
+            note("$kind-photo-received", full.middle())
+            note("$kind-photo-received", preview.middle())
+            robot.openConversation(m.contact)
+            robot.send(robot.uploadPhoto(m.contact, preview, full, 800, 600))
+            continue
+        }
         note("$kind-sent", m.text.toByteArray())
         val answer = randomSentence()
         note("$kind-received", answer.toByteArray())
         robot.openConversation(m.contact)
         robot.send(m.contact, answer)
     }
+}
+
+/** 무작위 무늬의 사진. */
+private fun randomJpeg(width: Int, height: Int): ByteArray {
+    val random = SecureRandom()
+    val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+    for (x in 0 until width) for (y in 0 until height) image.setRGB(x, y, if (x % 4 == 0 || y == 0) random.nextInt() else image.getRGB(x - 1, y))
+    return ByteArrayOutputStream().also { ImageIO.write(image, "jpg", it) }.toByteArray()
 }
 
 /** 폰이나 앱 파일에 우연히 있을 수 없는 문장. */

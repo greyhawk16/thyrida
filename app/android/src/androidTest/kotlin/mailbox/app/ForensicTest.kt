@@ -1,6 +1,7 @@
 package mailbox.app
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.view.ViewGroup
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,6 +14,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mailbox.app.ui.picture
 import mailbox.core.Access
 import mailbox.core.Invite
 import mailbox.core.Secret
@@ -22,6 +24,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.signal.libsignal.protocol.IdentityKeyPair
+import java.nio.ByteBuffer
 import java.security.SecureRandom
 import kotlin.time.Duration.Companion.minutes
 
@@ -90,9 +93,11 @@ class ForensicTest {
         press("보내기")
         until { session.view.value.messages.lastOrNull()?.outgoing == false }
         repeat(3) { exchange(session, id, randomText(), answers = 1) }
+        exchangePhotos(session, id)
         session.setBurn(id, true)
         until { session.view.value.person(id)!!.contact.let { it.burn && !it.burnPending } }
         repeat(3) { exchange(session, id, randomText(), answers = 1) }
+        exchangePhotos(session, id)
         // 화면에 그려질 틈을 준다.
         delay(2_000)
     }
@@ -105,6 +110,22 @@ class ForensicTest {
             val messages = session.view.value.messages
             messages.any { it.text == text && it.status == Status.DELIVERED } && messages.count { !it.outgoing } == received + answers
         }
+    }
+
+    /** 사진을 보내고, 답으로 온 사진을 크게 열어 본다. 화면에 그린 픽셀도 찾을 값으로 알린다. */
+    private suspend fun exchangePhotos(session: Session, id: Long) {
+        val random = SecureRandom()
+        val noise = Bitmap.createBitmap(IntArray(400 * 300) { random.nextInt() or (0xFF shl 24) }, 400, 300, Bitmap.Config.ARGB_8888)
+        val received = session.view.value.messages.count { !it.outgoing }
+        session.sendPhoto(id) { picture(noise) }
+        until { session.view.value.let { v -> v.transfer == null && v.messages.count { !it.outgoing } == received + 1 } }
+        val answer = session.view.value.messages.last { !it.outgoing }
+        val bitmap = (session.picture(answer, full = true) as Shown.Here).bitmap
+        val pixels = ByteBuffer.allocate(bitmap.byteCount).also(bitmap::copyPixelsToBuffer).array()
+        exchange(session, id, "key photo-pixels ${pixels.copyOfRange(pixels.size / 2, pixels.size / 2 + 48).hex()}", answers = 0)
+        press("사진")
+        delay(1_000)
+        press("닫기")
     }
 
     /** 이 이름이나 글이 붙은 것이 화면에 나오면 누른다. */

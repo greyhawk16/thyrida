@@ -80,7 +80,7 @@ echo "== 잠그고 1분이 지난 메모리"
 memory later
 
 found() { grep -Eq '=[1-9][0-9]*/' "$out/$1"; }
-grep -Eq 'normal-received=[1-9]' "$out/open" || { echo "검색이 제대로 되지 않는다"; exit 1; }
+grep -Eq 'normal-received=[1-9]' "$out/open" && grep -Eq 'photo-received=[1-9]' "$out/open" || { echo "검색이 제대로 되지 않는다"; exit 1; }
 failed=0
 for step in alert locked later files logs; do if found "$step"; then echo "실패: $step 에서 나왔다. 자리는 $out/$step.where"; failed=1; fi; done
 [[ $failed == 0 ]] && echo "통과"

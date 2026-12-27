@@ -1061,6 +1061,7 @@ class ScreenTest {
         guarded = false
         joinAndOpen()
         compose.onNodeWithContentDescription("설정").performClick()
+        see("메모리 보호가 꺼져 있어요")
         compose.onNodeWithText("메모리 보호가 꺼져 있어요").performScrollTo()
         picture("33-no-guard")
     }
