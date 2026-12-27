@@ -495,8 +495,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Your photo space is almost full. Sending or receiving more erases the oldest photos first.",
     "사라지는 메시지를 켠 동안에는 파일을 보낼 수 없어요." to
         "Files cannot be sent while disappearing messages are on.",
-    "파일은 10 MB까지 보낼 수 있고, 상대가 7일 안에 저장해야 해요. 문서 안에 적힌 만든 사람의 이름 같은 정보는 빼지 않아요." to
-        "Files can be up to 10 MB, and your contact must save them within 7 days. Details inside a document, such as its author's name, are not removed.",
+    "파일은 10 MB까지 보낼 수 있고, 상대가 7일 안에 저장해야 해요. 만든 사람, 기기, 위치 같은 정보는 지우고 보내요." to
+        "Files can be up to 10 MB, and your contact must save them within 7 days. Details such as the author, device and location are removed before sending.",
     "사진 고르기" to
         "Choose photo",
     "파일 고르기" to
@@ -574,4 +574,13 @@ internal val ENGLISH_TEXTS = mapOf(
         "There is no browser to open this address.",
     "브라우저로 열기" to
         "Open in browser",
+
+    "이 파일은 구조가 잘못돼서 만든 사람이나 위치 같은 정보를 지우지 못했어요. 보내지 않았어요." to
+        "This file is damaged, so details such as its author or location could not be removed. It was not sent.",
+    "정보가 남을 수 있는 파일이에요" to
+        "Some details may remain in this file",
+    "{0}에서 만든 사람의 이름이나 기기 같은 정보를 다 지웠는지 확인할 수 없어요. 그래도 보낼까요?" to
+        "The app cannot tell whether details such as the author or device were all removed from {0}. Send it anyway?",
+    "그래도 보내기" to
+        "Send anyway",
 )

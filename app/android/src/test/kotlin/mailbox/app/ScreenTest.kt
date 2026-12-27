@@ -396,6 +396,9 @@ class ScreenTest {
     private fun testPicture() = picture(Bitmap.createBitmap(IntArray(800 * 600) { if (it % 800 < 400) 0xFF2E7D6B.toInt() else 0xFFE0A030.toInt() }, 800, 600, Bitmap.Config.ARGB_8888))
     private fun seePicture(label: String) = compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
 
+    /** 화면에서는 보내는 동안 단추가 없다. */
+    private fun idle(session: Session) = compose.waitUntil(5_000) { session.view.value.transfer == null }
+
     @Test
     fun photosAndFiles() {
         joinAndOpen()
@@ -415,13 +418,29 @@ class ScreenTest {
         // 화면이 부르는 것과 같은 길로 보낸다. 고르는 화면은 이 시험에 없다.
         val session = (messenger.stage.value as Stage.Open).session
         val contact = session.view.value.people.single().contact.id
+        idle(session)
         session.sendPhoto(contact) { p }
         see("받음")
         val got = runBlocking { friend.history(me).last().let { friend.photo(it, full = true) } }!!
         assertTrue(p.full.contentEquals(got.full))
-        session.sendFile(contact) { "표.pdf" to ByteArray(3000) }
-        see("표.pdf")
+        idle(session)
+        session.sendFile(contact) { "표.txt" to ByteArray(3000) { 'a'.code.toByte() } }
+        see("표.txt")
         see("2 KB")
+        // 무엇이 들었는지 모르는 파일은 확인해야 나간다.
+        idle(session)
+        session.sendFile(contact) { "모음.zip" to byteArrayOf(0, 1, 2) }
+        see("정보가 남을 수 있는 파일이에요")
+        picture("46-unsure")
+        tap("취소")
+        gone("정보가 남을 수 있는 파일이에요")
+        compose.onNodeWithText("모음.zip").assertDoesNotExist()
+        idle(session)
+        session.sendFile(contact) { "모음.zip" to byteArrayOf(0, 1, 2) }
+        see("정보가 남을 수 있는 파일이에요")
+        tap("그래도 보내기")
+        compose.waitUntil(5_000) { runBlocking { friend.history(me).any { it.attachment?.name == "모음.zip" } } }
+        idle(session)
         session.sendFile(contact) { "큰 것" to null }
         see("파일은 10 MB까지 보낼 수 있어요.")
         tap("닫기")
@@ -437,6 +456,7 @@ class ScreenTest {
         // 상대가 켜면 내가 보내는 것도 7일만 남는다.
         runBlocking { friend.setPhotoWeek(me, true) }
         compose.waitUntil(5_000) { session.view.value.people.single().contact.photoWeekByPeer }
+        idle(session)
         session.sendPhoto(contact) { p }
         see("7일만 보관")
         session.go(Page.Person(contact))

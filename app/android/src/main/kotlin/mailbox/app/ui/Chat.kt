@@ -104,6 +104,7 @@ fun ChatPage(view: View, session: Session, id: Long) {
             }
         }
     }
+    view.unsure?.let { AskUnsure(it, session) }
     viewing?.let { PhotoViewer(it, view.online, session) { viewing = null } }
 }
 

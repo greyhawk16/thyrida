@@ -22,6 +22,7 @@ Review rules for this repository. PR Review Lite's Codex review reads this file 
 - **R-13** · `AndroidManifest.xml`, `MainActivity.kt` · `FLAG_SECURE`, 자동 완성과 화면 수집 끄기, `allowBackup="false"`를 유지한다. 새 권한, `exported="true"`, 외부 전송 라이브러리(분석, 오류 보고, 푸시)에는 이유가 있어야 한다. · 확인: 바뀐 줄
 - **R-14** · `jni/`, `app/core/`, `server/`, `KeystoreKeys.kt` · 도구가 매긴 위험 점수가 낮아도 사람이 보기 전에는 합치지 않는다. 도구는 경로 이름만 보므로 메모리를 지우는 코드를 고친 `7c2c520`도 32점(🟠)이고, 자동 머지를 켜면 CI 통과만으로 합쳐질 수 있다. 그래서 자동 머지는 쓰지 않는다. · 확인: `python3 .claude/skills/pr-review-lite/kit/review.py local . --base 7c2c520~1 --head 7c2c520 --markdown`
 - **R-15** · `Lock.kt`, `AtomicStateFile.kt`, `Members.changePassword` · 비밀번호 변경은 폰에 둘 다 저장(폴더까지 `fsync`)하고 새것이 열리는지 확인 → 서버 조각 교체 → 폰에서 예전 것 지우기 순서다. 서버 조각을 먼저 바꾸면 도중에 꺼졌을 때 다시는 열 수 없다. 열쇠를 버린 뒤(`forgotten`)에는 서버에 보내지 않는다. · 확인: `LockTest.killedWhileChanging`, `LockTest.lostChangeSettles`, `CoreTest.changesPassword`
+- **R-17** · `scrub/` · 파일은 `Scrub.clean`을 거치지 않고 보내지 않는다. 모르는 조각은 버리거나 `all = false`로 알리고, 다 지웠다고 추측하지 않는다. · 확인: `ScrubTest`
 - **R-16** · `Attachment.kt`, `Album.kt`, `Engine.kt`, `Pictures.kt`, `server/.../Parcels.kt`, `server/.../Album.kt` · 사진을 여는 열쇠는 보관함의 메시지에만 두고 폰 DB와 서버에는 두지 않는다. 올릴 때마다 번호와 열쇠를 새로 뽑는다. 상대가 보낸 크기, 조각 수, 이름, 형식은 쓰기 전에 확인하고 JPEG가 아니면 해독하지 않는다. 보내는 사진은 픽셀만 다시 압축한다. 서버의 두 자리는 미리 채운 파일을 제자리에서 덮어쓰고, 누가 올렸는지 적지 않는다. · 확인: `EngineTest`의 사진 시험, `KillFuzzTest`, `ScreenTest.onlySmallJpegsAreDecoded`, `volume-check.sh`
 
 ## 검사 / Checks

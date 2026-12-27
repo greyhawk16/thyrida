@@ -40,6 +40,7 @@ import mailbox.core.Status
 import mailbox.core.Upload
 import mailbox.core.VaultRolledBack
 import mailbox.core.Verification
+import mailbox.core.scrub.Scrub
 import mailbox.protocol.Id
 import mailbox.protocol.MalformedException
 import mailbox.protocol.hex
@@ -73,6 +74,9 @@ sealed interface Shown {
     data object Broken : Shown
 }
 
+/** 정보를 다 지웠는지 알 수 없는 파일. 지울 수 있는 것은 이미 지웠다. */
+class UnsureFile(val contact: Long, val name: String, val data: ByteArray)
+
 class Person(val contact: Contact, val lastTime: Long?, val unread: Int)
 
 /** 잠금이 풀린 동안의 화면 내용. 메모리에만 있다. */
@@ -97,6 +101,7 @@ data class View(
     val passwordError: String? = null,
     /** 사진이나 파일을 보내거나 받는 중이면 그 정도(0~1). 한 번에 하나만 한다. */
     val transfer: Float? = null,
+    val unsure: UnsureFile? = null,
     /** 내 사진 공간이 찬 정도(0~1). */
     val albumUse: Float = 0f,
 ) {
@@ -260,7 +265,7 @@ class Session(
     fun back() {
         val leaving = state.value.page
         if (state.value.pages.size == 1) return
-        state.update { it.copy(pages = it.pages.dropLast(1), messages = if (leaving is Page.Chat) emptyList() else it.messages) }
+        state.update { it.copy(pages = it.pages.dropLast(1), unsure = null, messages = if (leaving is Page.Chat) emptyList() else it.messages) }
         if (leaving is Page.Chat) act { followPage() }
     }
 
@@ -318,9 +323,20 @@ class Session(
         when {
             data == null -> null.also { notify(tr("파일은 10 MB까지 보낼 수 있어요.")) }
             data.isEmpty() -> null.also { notify(tr("이 파일을 읽을 수 없어요.")) }
-            else -> engine.uploadFile(contact, name, data, progress)
+            else -> when (val r = Scrub.clean(data)) {
+                Scrub.Broken -> null.also { notify(tr("이 파일은 구조가 잘못돼서 만든 사람이나 위치 같은 정보를 지우지 못했어요. 보내지 않았어요.")) }
+                is Scrub.Done -> {
+                    val file = UnsureFile(contact, Scrub.name(name), r.data)
+                    if (r.all) engine.uploadFile(contact, file.name, file.data, progress) else null.also { state.update { it.copy(unsure = file) } }
+                }
+            }
         }
     }
+
+    fun dropUnsure() = state.update { it.copy(unsure = null) }
+
+    /** 정보가 남을 수 있다는 것을 알고도 보낸다. */
+    fun sendUnsure(file: UnsureFile) = attach(file.contact) { progress -> engine.uploadFile(file.contact, file.name, file.data, progress) }
 
     private fun attach(contact: Long, upload: suspend (progress: (Int, Int) -> Unit) -> Upload?) =
         transfer(tr("연결이 끊겼어요. 다시 연결되면 대화에 있는지 확인하고, 없으면 다시 보내 주세요.")) { progress ->

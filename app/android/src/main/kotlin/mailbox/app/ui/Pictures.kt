@@ -54,6 +54,7 @@ import mailbox.app.Picking
 import mailbox.app.Picture
 import mailbox.app.Session
 import mailbox.app.Shown
+import mailbox.app.UnsureFile
 import mailbox.app.tr
 import mailbox.core.Attachment
 import mailbox.core.Engine
@@ -106,7 +107,7 @@ fun Attach(session: Session, contact: Long, burn: Boolean, week: Boolean, albumU
                 )
                 if (!burn && !week && albumUse >= NEARLY_FULL) ErrorNote(tr("사진 공간이 거의 찼어요. 더 보내거나 받으면 오래된 사진부터 지워져요."))
                 WideButton(tr("사진 고르기")) { photo.pick(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-                Text(if (burn) tr("사라지는 메시지를 켠 동안에는 파일을 보낼 수 없어요.") else tr("파일은 10 MB까지 보낼 수 있고, 상대가 7일 안에 저장해야 해요. 문서 안에 적힌 만든 사람의 이름 같은 정보는 빼지 않아요."))
+                Text(if (burn) tr("사라지는 메시지를 켠 동안에는 파일을 보낼 수 없어요.") else tr("파일은 10 MB까지 보낼 수 있고, 상대가 7일 안에 저장해야 해요. 만든 사람, 기기, 위치 같은 정보는 지우고 보내요."))
                 if (!burn) WideButton(tr("파일 고르기")) { file.pick(context, arrayOf("*/*")) }
             }
         },
@@ -114,6 +115,13 @@ fun Attach(session: Session, contact: Long, burn: Boolean, week: Boolean, albumU
         dismissButton = { TextButton(onDismiss) { Text(tr("취소")) } },
     )
 }
+
+@Composable
+fun AskUnsure(file: UnsureFile, session: Session) = Confirm(
+    tr("정보가 남을 수 있는 파일이에요"),
+    tr("{0}에서 만든 사람의 이름이나 기기 같은 정보를 다 지웠는지 확인할 수 없어요. 그래도 보낼까요?", file.name.ifEmpty { tr("이름 없는 파일") }),
+    tr("그래도 보내기"), session::dropUnsure,
+) { session.sendUnsure(file) }
 
 private const val NEARLY_FULL = 0.9f
 private const val LONG_SIDE = 1600
