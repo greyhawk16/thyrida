@@ -163,12 +163,16 @@ fun ShowInvitePage(view: View, session: Session, id: Long) {
                     // 상대가 다른 언어를 쓰면 그 언어의 단어로 불러 줄 수 있다.
                     var words by remember { mutableStateOf(Language.current.words) }
                     row.phrase!!.words(words).chunked(3).forEach { Text(it.joinToString("  "), style = MaterialTheme.typography.headlineSmall) }
+                    CopyInvite(tr("문구 복사하기"), row.phrase!!.words(words).joinToString(" "), session::notify)
                     for (other in Language.entries) if (other.words != words) InlineButton(other.label) { words = other.words }
                     Text(tr("전화로 불러 주세요. 문자나 다른 메신저로 보내면 그 기록을 본 사람이 끼어들 수 있어요."))
                     Note(tr("한 번만 쓸 수 있고 24시간 뒤에 끝나요. 연결한 뒤에는 안전 번호를 꼭 비교하세요."))
                 }
                 else -> {
-                    QrCode(row.invite!!.encode())
+                    val code = row.invite!!.encode()
+                    QrCode(code)
+                    SaveQr(code, session::notify)
+                    CopyInvite(tr("QR을 코드로 복사하기"), code, session::notify)
                     Text(tr("상대에게 이 QR만 보여 주세요. 옆에서 찍은 사람이 먼저 연결할 수 있어요."))
                     Note(tr("한 번만 쓸 수 있고 24시간 뒤에 끝나요. 앱이 잠겨도 초대는 남아 있어요."))
                 }
@@ -185,15 +189,18 @@ fun ScanInvitePage(session: Session) = PageFrame(tr("상대의 QR 비추기"), s
     var error by remember { mutableStateOf<String?>(null) }
     val typedName = remember { TextFieldState() }
     val name = typedName.text.toString()
-    Column(Modifier.padding(padding).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
         val found = invite
         if (found == null) {
             ErrorNote(error)
-            Scanner { text ->
+            val read = { text: String ->
                 invite = session.readInvite(text)
                 error = if (invite == null) tr("상대 초대 QR이 아니에요.") else null
                 invite?.let { session.checkInvite(it) { found -> check = found } }
+                Unit
             }
+            Scanner(read)
+            BringQr(read)
         } else when (val c = check) {
             null -> Text(tr("QR을 확인하는 중"))
             InviteCheck.New -> {
@@ -235,6 +242,7 @@ fun TypePhrasePage(session: Session, initialName: String) = PageFrame(tr("들은
                 OutlinedTextField(text, it.fillMaxWidth(), label = { Text(tr("문구 ({0}/{1})", words.size, Phrase.WORDS)) })
             }
             WordChips(text)
+            PastePhrase(text)
         }
         if (words.size >= Phrase.WORDS && phrase == null) ErrorNote(tr("맞지 않는 단어가 있어요. 상대에게 다시 확인해 주세요."))
         NameField(typedName)

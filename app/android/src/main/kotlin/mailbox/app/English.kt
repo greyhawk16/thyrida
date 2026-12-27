@@ -441,4 +441,39 @@ internal val ENGLISH_TEXTS = mapOf(
         "Connection lost. Once you are back online, the app will tell you whether the password was changed.",
     "비밀번호를 바꾸다가 끊겼어요. 예전 비밀번호와 새 비밀번호 가운데 하나로 열려요." to
         "A password change was interrupted. Either the old or the new password opens the app.",
+
+    "문구 복사하기" to
+        "Copy phrase",
+    "QR을 코드로 복사하기" to
+        "Copy QR as a code",
+    "초대를 복사할까요?" to
+        "Copy the invite?",
+    "키보드와 다른 앱이 복사한 초대를 볼 수 있고, 폰이나 클라우드의 클립보드 기록에 남을 수 있어요. 먼저 본 사람이 상대 대신 연결할 수 있으니, 연결한 뒤에 안전 번호를 꼭 비교하세요." to
+        "Your keyboard and other apps can see a copied invite, and it may stay in clipboard history on this phone or in the cloud. Whoever sees it first can connect in your contact's place, so always compare safety numbers after connecting.",
+    "복사하기" to
+        "Copy",
+    "초대를 복사했어요." to
+        "Invite copied.",
+    "QR을 사진으로 저장하기" to
+        "Save QR as a picture",
+    "QR을 사진으로 저장할까요?" to
+        "Save the QR as a picture?",
+    "사진을 볼 수 있는 다른 앱과 클라우드 백업에도 이 QR이 보여요. 먼저 본 사람이 상대 대신 연결할 수 있으니, 상대에게 보낸 뒤 사진을 지우고, 연결한 뒤에 안전 번호를 꼭 비교하세요." to
+        "Other apps that can see your photos, and cloud backups, will have this QR too. Whoever sees it first can connect in your contact's place, so delete the picture after sending it, and always compare safety numbers after connecting.",
+    "저장하기" to
+        "Save",
+    "QR을 사진에 저장했어요." to
+        "QR saved to your photos.",
+    "QR을 저장하지 못했어요." to
+        "The QR could not be saved.",
+    "사진에서 QR 읽기" to
+        "Read a QR from a picture",
+    "이 사진에서 QR을 찾지 못했어요." to
+        "No QR code was found in this picture.",
+    "복사한 코드 붙여넣기" to
+        "Paste a copied code",
+    "복사한 문구 붙여넣기" to
+        "Paste a copied phrase",
+    "복사한 글이 없어요." to
+        "Nothing has been copied.",
 )

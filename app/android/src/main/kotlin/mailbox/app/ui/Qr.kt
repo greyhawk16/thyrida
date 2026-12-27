@@ -39,6 +39,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.EncodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
@@ -48,10 +49,12 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import mailbox.app.tr
 
+internal fun qrMatrix(text: String) = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 3))
+
 /** QR을 그린다. 어두운 화면에서도 읽히도록 항상 흰 바탕에 검게 그린다. */
 @Composable
 fun QrCode(text: String, modifier: Modifier = Modifier) {
-    val m = remember(text) { QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 3)) }
+    val m = remember(text) { qrMatrix(text) }
     Canvas(modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)).semantics { contentDescription = tr("초대 QR") }) {
         drawRect(Color.White)
         // 칸 사이에 가는 줄이 생기지 않게 정수 크기로 그린다.
@@ -131,10 +134,11 @@ private fun decode(image: ImageProxy): String? {
     val data = ByteArray(plane.buffer.remaining()).also(plane.buffer::get)
     // 마지막 줄은 rowStride보다 짧을 수 있다.
     val full = if (data.size < plane.rowStride * image.height) data.copyOf(plane.rowStride * image.height) else data
-    val source = PlanarYUVLuminanceSource(full, plane.rowStride, image.height, 0, 0, image.width, image.height, false)
-    return try {
-        QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), mapOf(DecodeHintType.TRY_HARDER to true)).text
-    } catch (_: ReaderException) {
-        null
-    }
+    return decodeQr(PlanarYUVLuminanceSource(full, plane.rowStride, image.height, 0, 0, image.width, image.height, false))
+}
+
+internal fun decodeQr(source: LuminanceSource): String? = try {
+    QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), mapOf(DecodeHintType.TRY_HARDER to true)).text
+} catch (_: ReaderException) {
+    null
 }

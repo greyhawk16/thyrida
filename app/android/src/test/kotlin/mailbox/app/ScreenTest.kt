@@ -1,6 +1,9 @@
 package mailbox.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Looper
 import android.provider.Settings
 import android.security.keystore.KeyPermanentlyInvalidatedException
@@ -42,6 +45,8 @@ import kotlinx.coroutines.runBlocking
 import mailbox.app.ui.App
 import mailbox.app.ui.LocalScanner
 import mailbox.app.ui.WideButton
+import mailbox.app.ui.qrBitmap
+import mailbox.app.ui.qrText
 import mailbox.core.AtomicStateFile
 import mailbox.core.DeviceKeys
 import mailbox.core.Engine
@@ -72,6 +77,8 @@ import mailbox.server.createInvite
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -83,6 +90,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.security.InvalidKeyException
@@ -325,6 +333,58 @@ class ScreenTest {
         field("메시지").performTextInput("이건 저장돼")
         compose.onNodeWithContentDescription("보내기").performClick()
         compose.waitUntil(5_000) { runBlocking { friend.history(id).map { it.text } == listOf("이건 저장돼") } }
+    }
+
+    private val clipboard get() = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+
+    @Test
+    fun invitesCanBeCopiedAndPasted() {
+        joinAndOpen()
+        val invite = runBlocking { friend.createInvite("나") }
+        // 내 초대 문구를 복사한다. 경고를 확인하기 전에는 복사하지 않는다.
+        tap("상대 추가하기")
+        field("상대 이름").performTextInput("하나")
+        tap("문구 만들기")
+        see("문구 복사하기")
+        tap("문구 복사하기")
+        see("클립보드 기록에 남을 수 있어요")
+        assertFalse(clipboard.hasPrimaryClip())
+        tap("복사하기")
+        see("초대를 복사했어요")
+        val clip = clipboard.primaryClip!!
+        assertNotNull(Phrase.parse(clip.getItemAt(0).text.toString()))
+        assertTrue(clip.description.extras.getBoolean("android.content.extra.IS_SENSITIVE"))
+        compose.onNodeWithContentDescription("뒤로").performClick()
+
+        // 상대가 보낸 코드를 붙여 넣는다.
+        clipboard.setPrimaryClip(ClipData.newPlainText("", "  초대가 아닌 글 "))
+        compose.onNodeWithContentDescription("상대 추가").performClick()
+        compose.onNodeWithText("상대의 QR 비추기").performScrollTo().performClick()
+        compose.onNodeWithText("복사한 코드 붙여넣기").performScrollTo().performClick()
+        see("상대 초대 QR이 아니에요")
+        clipboard.setPrimaryClip(ClipData.newPlainText("", invite.encode() + "\n"))
+        compose.onNodeWithText("복사한 코드 붙여넣기").performScrollTo().performClick()
+        see("뭐라고 부를까요")
+        compose.onNodeWithContentDescription("뒤로").performClick()
+
+        // 문구는 줄이 나뉘어 있어도 붙여 넣을 수 있다.
+        val phrase = Phrase.random()
+        clipboard.setPrimaryClip(ClipData.newPlainText("", phrase.words(Language.KOREAN.words).chunked(3).joinToString("\n") { it.joinToString("  ") }))
+        compose.onNodeWithText("들은 문구 입력하기").performScrollTo().performClick()
+        compose.onNodeWithText("복사한 문구 붙여넣기").performScrollTo().performClick()
+        see("문구 (6/6)")
+        picture("31-paste-phrase")
+    }
+
+    @Test
+    fun savedQrCanBeReadBack() {
+        val code = runBlocking { friend.createInvite("나") }.encode()
+        val picture = qrBitmap(code)
+        assertEquals(code, picture.qrText())
+        // 다른 메신저가 줄이고 흐리게 만든 사진.
+        val small = ByteArrayOutputStream().also { Bitmap.createScaledBitmap(picture, 400, 400, true).compress(Bitmap.CompressFormat.JPEG, 60, it) }.toByteArray()
+        assertEquals(code, BitmapFactory.decodeByteArray(small, 0, small.size).qrText())
+        assertNull(Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).qrText())
     }
 
     private fun changePassword(current: String, next: String) {

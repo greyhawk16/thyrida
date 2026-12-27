@@ -57,6 +57,7 @@ fun JoinPage(stage: Stage.Join, onLanguage: (Language) -> Unit, onInvite: (Strin
     LanguageChoice(onLanguage)
     ErrorNote(stage.error)
     Scanner(onInvite)
+    BringQr(onInvite)
     val code = remember { TextFieldState() }
     var typing by remember { mutableStateOf(false) }
     if (typing) {
@@ -85,6 +86,7 @@ private fun TypeServerPhrase(busy: Boolean, onPhrase: (ServerPhrase) -> Unit) {
             OutlinedTextField(text, it.fillMaxWidth(), enabled = !busy, label = { Text(tr("문구 ({0}/{1})", words.size, ServerPhrase.WORDS)) })
         }
         WordChips(text)
+        if (!busy) PastePhrase(text)
     }
     if (words.size >= ServerPhrase.WORDS && phrase == null) ErrorNote(tr("맞지 않는 단어가 있어요. 불러 준 사람에게 다시 확인해 주세요."))
     WideButton(if (busy) tr("서버를 찾는 중") else tr("이 문구로 가입하기"), phrase != null && !busy) { onPhrase(phrase!!) }
