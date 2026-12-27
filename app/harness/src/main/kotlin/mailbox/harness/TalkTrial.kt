@@ -14,6 +14,7 @@ import mailbox.core.Status
 import mailbox.core.UnlockResult
 import mailbox.protocol.Limits
 import mailbox.protocol.Request
+import mailbox.protocol.Response
 import mailbox.protocol.ServerInvite
 import mailbox.protocol.hex
 import mailbox.server.Core
@@ -35,17 +36,20 @@ import kotlin.io.path.writeLines
  * - `dead`: a의 보관함에서 덮어써 없어져야 하는 칸
  * - `text`, `identity`, `ip`: 서버에 한 번도 저장되지 않아야 하는 대화 원문, 신원 키, 접속 IP
  * - `envelope`, `mailbox`: 전달하고 지운 봉투와 그 우편함 번호
+ * - `parcel`: 전달했거나 기한이 지난 사진과 파일의 조각, 그 번호
+ * - `photo`: a가 자기 자리에 남긴 사진. 대화를 지우면 없어져야 한다
  */
 fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
     val (step, server, phones, list) = args
     val dir = Files.createDirectories(Path(phones))
     val url = "ws://127.0.0.1:$PORT/v1"
-    Core(Path(server), capacity = 8, parcelCapacity = 64).use { core ->
+    Core(Path(server), capacity = 3, parcelCapacity = 64).use { core ->
         val running = startServer(core, PORT).start()
         if (step == "talk") talk(dir, url, core) else delete(dir)
         running.stop(500, 1_000)
         // 쓴 초대의 제안은 기한까지 남겨 두므로 기한이 지난 것으로 친다.
         core.mailboxes.expire(Long.MAX_VALUE)
+        core.parcels.expire(Long.MAX_VALUE)
         core.housekeeping()
     }
     report(dir, Path(list))
@@ -62,6 +66,9 @@ private class Recorder(private val link: Link, private val log: MutableList<Stri
                 log += "envelope ${sample(req.body)}"
                 log += "mailbox ${req.mailbox.bytes.hex()}"
             }
+            is Request.ParcelOpen -> log += "parcel ${req.parcel.bytes.hex()}"
+            is Request.ParcelWrite -> log += "parcel ${sample(req.data)}"
+            is Request.PhotoRead -> log += "photo ${sample((it as Response.Chunk).data)}"
             else -> Unit
         }
     }
@@ -84,8 +91,17 @@ private suspend fun talk(dir: Path, url: String, core: Core) {
                         a.send(here, "$TEXT a가 $name 에게 $it")
                         friend.send(there, "$TEXT $name 가 a에게 $it")
                     }
+                    val picture = ByteArray(200_000) { it.toByte() }
+                    a.send(a.uploadPhoto(here, ByteArray(100), picture, 100, 100))
+                    friend.send(friend.uploadPhoto(there, ByteArray(100), picture, 100, 100))
+                    a.send(a.uploadFile(here, "받지 않은 파일", picture))
                     while (a.history(here).any { it.outgoing && it.status != Status.DELIVERED }) delay(50)
                     while (friend.history(there).any { it.outgoing && it.status != Status.DELIVERED }) delay(50)
+                    if (name == "b") {
+                        a.closeConversation(here)
+                        val photos = a.history(here).filter { it.attachment?.stays == true }
+                        check(photos.size == 2 && photos.all { a.photo(it, full = true)!!.full!!.contentEquals(picture) })
+                    }
                 }
             }
         }
@@ -121,6 +137,7 @@ private suspend fun opened(dir: Path, name: String, body: suspend (Engine) -> Un
 
 private fun report(dir: Path, list: Path) {
     val out = mutableListOf<String>()
+    dir.resolve("a.log").readLines().filter { it.startsWith("photo ") }.forEach { out += it }
     val written = dir.resolve("a.log").readLines().filter { it.startsWith("slot ") }.map { it.split(" ") }
     val last = written.associate { (_, slot, data) -> slot to data }
     last.values.forEach { out += "live $it" }
@@ -128,6 +145,7 @@ private fun report(dir: Path, list: Path) {
     for (name in NAMES) {
         dir.resolve("$name.log").readLines().filter { it.startsWith("envelope ") }.shuffled().take(100).forEach { out += it }
         dir.resolve("$name.log").readLines().filter { it.startsWith("mailbox ") }.distinct().forEach { out += it }
+        dir.resolve("$name.log").readLines().filter { it.startsWith("parcel ") }.forEach { out += it }
         val identity = JdbcDb(dir.resolve("$name.db")).use { db ->
             db.query("SELECT v FROM meta WHERE k = 'identity'") { IdentityKeyPair(it.blob(0)) }.single()
         }

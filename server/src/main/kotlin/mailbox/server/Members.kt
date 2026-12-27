@@ -55,10 +55,12 @@ class Members(
     private val hook: (VaultStep) -> Unit,
     private val destroyHook: (DestroyStep) -> Unit = {},
     capacity: Int = Limits.MAX_MEMBERS,
+    fill: Boolean = true,
 ) : AutoCloseable {
     private val path = dir.resolve("members.db")
     private val db: Connection = openSqlite(path)
     private val seats = Seats(dir.resolve("seats.bin"), capacity)
+    private val album = Album(dir.resolve("photos.bin"), seats.count, fill)
     private val open = HashMap<Id, VaultFile>()
     private val waits = Waits()
 
@@ -76,7 +78,10 @@ class Members(
     /** 파기나 가입 도중에 꺼졌으면 마저 정리한다. */
     private fun finishInterrupted() {
         for (id in list()) if (lock(id).isDestroyed()) remove(id)
-        for (seat in freeSeats()) if (seats.lock(seat).isUsed()) seats.wipe(seat)
+        for (seat in freeSeats()) if (seats.lock(seat).isUsed()) {
+            album.wipe(seat)
+            seats.wipe(seat)
+        }
     }
 
     @Synchronized
@@ -186,6 +191,20 @@ class Members(
         VaultFile(seats.vault(seat), seats.journal(seat), hook)
     }
 
+    /** 조각이 하나라도 없으면 아무것도 쓰지 않고 false. */
+    @Synchronized
+    fun keepPhoto(member: Id, slots: List<Int>, key: ByteArray, chunk: (Int) -> ByteArray?): Boolean {
+        val data = slots.indices.map { chunk(it) ?: return false }
+        album.keep(seat(member), slots, key) { data[it] }
+        return true
+    }
+
+    @Synchronized
+    fun photo(member: Id, slot: Int): ByteArray = album.read(seat(member), slot)
+
+    @Synchronized
+    fun wipePhotos(member: Id, slots: List<Int>) = album.wipe(seat(member), slots)
+
     /** 영구 파기. 서버 조각을 가장 먼저 없앤다. 도중에 꺼지면 다음에 켤 때 마저 지운다. */
     @Synchronized
     fun remove(member: Id) {
@@ -199,6 +218,7 @@ class Members(
         open.remove(member)?.close()
         seats.vault(seat).wipe()
         seats.journal(seat).wipe()
+        album.wipe(seat)
         destroyHook(DestroyStep.VAULT_WIPED)
         db.run("DELETE FROM account WHERE id = ?", member.bytes)
         waits.clear(member)
@@ -212,6 +232,7 @@ class Members(
     override fun close() {
         open.values.forEach { it.close() }
         db.close()
+        album.close()
         seats.close()
     }
 }

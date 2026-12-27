@@ -1,5 +1,6 @@
 package mailbox.app
 
+import android.graphics.Bitmap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -15,23 +16,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import mailbox.app.ui.decodePicture
 import mailbox.core.Access
 import mailbox.core.AccessRefused
 import mailbox.core.BurnStopped
 import mailbox.core.Contact
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
+import mailbox.core.FileInBurn
 import mailbox.core.Invite
 import mailbox.core.InviteCheck
 import mailbox.core.KeysBusy
 import mailbox.core.KeysGone
 import mailbox.core.LinkLost
 import mailbox.core.Message
+import mailbox.core.NoRoom
 import mailbox.core.OutboxFull
 import mailbox.core.PasswordChange
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
 import mailbox.core.Status
+import mailbox.core.Upload
 import mailbox.core.VaultRolledBack
 import mailbox.core.Verification
 import mailbox.protocol.Id
@@ -51,6 +57,20 @@ sealed interface Page {
     data class Verify(val contact: Long) : Page
     data object Settings : Page
     data object ChangePassword : Page
+}
+
+/** 보낼 사진. 둘 다 위치 같은 정보를 뺀 JPEG다. */
+class Picture(val preview: ByteArray, val full: ByteArray, val width: Int, val height: Int)
+
+/** 대화에 보일 사진. */
+sealed interface Shown {
+    class Here(val bitmap: Bitmap) : Shown
+
+    /** 7일이 지났거나, 자리가 모자라 지웠거나, 다른 사진이 덮어썼다. */
+    data object Gone : Shown
+
+    /** 상대가 JPEG가 아닌 것을 보냈다. */
+    data object Broken : Shown
 }
 
 class Person(val contact: Contact, val lastTime: Long?, val unread: Int)
@@ -75,6 +95,10 @@ data class View(
     val changingPassword: Boolean = false,
     /** 아래에 뜨는 알림은 단추를 가리므로 화면 안에 보인다. */
     val passwordError: String? = null,
+    /** 사진이나 파일을 보내거나 받는 중이면 그 정도(0~1). 한 번에 하나만 한다. */
+    val transfer: Float? = null,
+    /** 내 사진 공간이 찬 정도(0~1). */
+    val albumUse: Float = 0f,
 ) {
     val page: Page get() = pages.last()
     fun person(id: Long): Person? = people.find { it.contact.id == id }
@@ -194,11 +218,12 @@ class Session(
             .sortedByDescending { it.lastTime ?: Long.MAX_VALUE }
         val invites = engine.pendingInvites()
         val systemKeyboard = engine.option(SYSTEM_KEYBOARD)
+        val albumUse = engine.albumUse()
         val chat = state.value.chat
         val messages = if (chat == null) emptyList() else inOrder(engine.history(chat), engine.burnMessages(chat))
         state.update {
             it.copy(
-                loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard,
+                loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard, albumUse = albumUse,
                 messages = if (it.chat == chat) messages else it.messages,
             )
         }
@@ -279,6 +304,74 @@ class Session(
             done(stored)
         }
     }
+
+    /** [read]는 고른 사진을 읽어 줄인다. 읽을 수 없으면 null을 준다. */
+    fun sendPhoto(contact: Long, read: () -> Picture?) = attach(contact) { progress ->
+        val p = read()
+        if (p == null) notify(tr("이 사진을 읽을 수 없어요."))
+        p?.let { engine.uploadPhoto(contact, it.preview, it.full, it.width, it.height, progress) }
+    }
+
+    /** [read]는 이름과 내용을 준다. 너무 크면 내용이 null이다. */
+    fun sendFile(contact: Long, read: () -> Pair<String, ByteArray?>?) = attach(contact) { progress ->
+        val (name, data) = read() ?: ("" to ByteArray(0))
+        when {
+            data == null -> null.also { notify(tr("파일은 10 MB까지 보낼 수 있어요.")) }
+            data.isEmpty() -> null.also { notify(tr("이 파일을 읽을 수 없어요.")) }
+            else -> engine.uploadFile(contact, name, data, progress)
+        }
+    }
+
+    private fun attach(contact: Long, upload: suspend (progress: (Int, Int) -> Unit) -> Upload?) =
+        transfer(tr("연결이 끊겼어요. 다시 연결되면 대화에 있는지 확인하고, 없으면 다시 보내 주세요.")) { progress ->
+            try {
+                val ready = upload(progress)
+                if (ready != null && !inChat(contact) { engine.send(ready) }) notify(tr("대화를 닫아서 보내지 않았어요."))
+            } catch (_: NoRoom) {
+                notify(tr("서버에 자리가 없거나 오늘 보낼 수 있는 50 MB를 다 썼어요. 내일 다시 보내 주세요."))
+            } catch (_: FileInBurn) {
+                notify(tr("사라지는 메시지를 켠 동안에는 파일을 보낼 수 없어요."))
+            } catch (_: BurnStopped) {
+                // 대화에 알림이 떠 있다.
+                notify(tr("보내지 않았어요. 상대가 사라지는 메시지를 껐어요."))
+            }
+        }
+
+    private fun transfer(lost: String, body: suspend (progress: (Int, Int) -> Unit) -> Unit) {
+        if (state.value.transfer != null) return
+        state.update { it.copy(transfer = 0f) }
+        act(lost) {
+            try {
+                body { n, of -> state.update { it.copy(transfer = n.toFloat() / of) } }
+            } finally {
+                state.update { it.copy(transfer = null) }
+            }
+        }
+    }
+
+    /** 끊겼으면 null. 다시 연결된 뒤에 다시 부른다. */
+    suspend fun picture(m: Message, full: Boolean): Shown? = withContext(io) {
+        try {
+            val photo = engine.photo(m, full)
+            if (photo == null) Shown.Gone else decodePicture(photo.full ?: photo.preview)?.let(Shown::Here) ?: Shown.Broken
+        } catch (_: LinkLost) {
+            null
+        }
+    }
+
+    /** 다 받은 뒤에 [write]로 폰에 쓴다. */
+    fun saveFile(m: Message, write: (ByteArray) -> Unit) = transfer(tr("연결이 끊겨서 파일을 받지 못했어요. 다시 연결되면 한 번 더 해 주세요.")) { progress ->
+        val data = engine.file(m, progress)
+        notify(
+            when {
+                data == null -> tr("7일이 지나서 이 파일은 이제 받을 수 없어요.")
+                runCatching { write(data) }.isSuccess -> tr("다운로드 폴더에 저장했어요.")
+                else -> tr("파일을 저장하지 못했어요.")
+            },
+        )
+    }
+
+    fun setPhotoWeek(contact: Long, on: Boolean) = act { engine.setPhotoWeek(contact, on) }
 
     fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act { engine.setBurn(contact, on, deleteFirst) }
 

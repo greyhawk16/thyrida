@@ -1,7 +1,7 @@
 #!/bin/bash
 # 새 ext4 볼륨에서 서버를 쓴 뒤, 볼륨 전체(빈 공간과 저널 포함)에서 남으면 안 되는 값을 찾는다.
 # 1) 비밀번호를 바꾸기 전의 서버 조각, 10번 틀려 파기한 가입자의 서버 조각과 보관함, 가입자 번호
-# 2) 앱에서 지운 대화, 전달한 봉투와 우편함 번호, 대화 원문, 신원 키, 접속 IP
+# 2) 앱에서 지운 대화와 사진, 전달했거나 기한이 지난 사진과 파일, 전달한 봉투와 우편함 번호, 대화 원문, 신원 키, 접속 IP
 # Linux의 root 권한이 필요하다. 사용법: sudo app/harness/volume-check.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -14,7 +14,7 @@ mkdir "$work/mnt"
 
 new_disk() {
     truncate -s 0 "$work/disk.img"
-    truncate -s 48M "$work/disk.img"
+    truncate -s 112M "$work/disk.img"
     mkfs.ext4 -q "$work/disk.img"
     : > "$work/secrets"
 }
@@ -62,8 +62,10 @@ echo "대화한 뒤에 볼륨에서 찾은 것: $before"
 talk delete
 after=$(found)
 echo "대화를 지운 뒤에 볼륨에서 찾은 것: $after"
+[[ $before =~ photo=([0-9]+)/([0-9]+) && ${BASH_REMATCH[1]} -gt 0 && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || { echo "검색이 제대로 되지 않는다"; exit 1; }
+[[ $after == *photo=0/* ]] || { echo "실패: 지운 사진이 남았다"; exit 1; }
 for result in "$before" "$after"; do
     [[ $result =~ live=([0-9]+)/([0-9]+)\  && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || { echo "검색이 제대로 되지 않는다"; exit 1; }
-    [[ $result == *" dead=0/"* && $result != *envelope=[1-9]* && $result != *mailbox=[1-9]* && $result == *"identity=0/6 text=0/2 ip=0/1"* ]] || { echo "실패: 남으면 안 되는 값이 남았다"; exit 1; }
+    [[ $result == *" dead=0/"* && $result != *envelope=[1-9]* && $result != *mailbox=[1-9]* && $result == *parcel=0/* && $result == *"identity=0/6 text=0/2 ip=0/1"* ]] || { echo "실패: 남으면 안 되는 값이 남았다"; exit 1; }
 done
 echo "통과"

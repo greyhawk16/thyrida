@@ -30,10 +30,13 @@ internal fun FileChannel.readAt(pos: Long, n: Int): ByteArray {
 
 internal fun syncDir(dir: Path) = FileChannel.open(dir, READ).use { it.force(true) }
 
-/** 새 파일을 무작위 값으로 채운다. 쓰지 않은 칸과 쓴 칸을 구별할 수 없게 한다. */
-internal fun createRandomFile(path: Path, size: Long) {
+/**
+ * 새 파일을 무작위 값으로 채운다. 쓰지 않은 칸과 쓴 칸을 구별할 수 없게 한다.
+ * [fill]은 시험에서만 끈다. 그러면 크기만 잡고 채우지 않아 금방 만든다.
+ */
+internal fun createRandomFile(path: Path, size: Long, fill: Boolean = true) {
     FileChannel.open(path, CREATE_NEW, WRITE).use { ch ->
-        ch.fillRandom(0, size)
+        if (fill) ch.fillRandom(0, size) else ch.writeAt(size - 1, ByteArray(1))
         ch.force(true)
     }
     syncDir(path.toAbsolutePath().parent)

@@ -3,6 +3,7 @@ package mailbox.harness
 import kotlinx.coroutines.runBlocking
 import mailbox.core.BurnStopped
 import mailbox.core.Engine
+import mailbox.core.FileInBurn
 import mailbox.core.InviteCheck
 import mailbox.core.LinkLost
 import mailbox.core.Status
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
@@ -71,6 +73,124 @@ class EngineTest {
         b.restart()
         b.connect()
         assertEquals(listOf("짧은 것", long), b.texts("a"))
+    }
+
+    private val picture = ByteArray(150_000) { (it * 31 / 7).toByte() }
+
+    private suspend fun Phone.sendPicture(to: String, content: ByteArray = picture) =
+        engine.send(engine.uploadPhoto(id(to), "작은 그림".toByteArray(), content, 40, 30))
+
+    private suspend fun Phone.pictures(peer: String) = fullHistory(peer).filter { it.attachment != null }
+
+    @Test
+    @DisplayName("사진은 두 사람의 자리에 남고, 대화를 지우면 내 것만 사라진다")
+    fun photosStay() = connected {
+        a.open("b")
+        a.sendPicture("b")
+        a.engine.closeConversation(a.id("b"))
+        b.engine.sync()
+        world.now += 30 * TimeUnit.DAYS.toMillis(1)
+        a.engine.sync()
+        world.core.housekeeping()
+        for ((p, peer) in listOf(a to "b", b to "a")) {
+            val m = p.pictures(peer).single()
+            assertEquals("작은 그림", p.engine.photo(m, full = false)!!.preview.decodeToString())
+            assertTrue(p.engine.photo(m, full = false)!!.full == null)
+            assertTrue(picture.contentEquals(p.engine.photo(m, full = true)!!.full))
+            assertTrue(p.engine.albumUse() > 0)
+        }
+        val mine = a.pictures("b").single()
+        a.engine.deleteConversation(a.id("b"))
+        assertEquals(0f, a.engine.albumUse())
+        assertNull(a.engine.photo(mine, full = true))
+        assertNotNull(b.engine.photo(b.pictures("a").single(), full = true))
+    }
+
+    @Test
+    @DisplayName("한 사람만 7일 설정을 켜도 두 사람이 보내는 사진이 양쪽에서 사라진다")
+    fun photosForAWeek() = connected {
+        a.open("b")
+        b.open("a")
+        a.engine.setPhotoWeek(a.id("b"), true)
+        // 아직 알림을 받지 못한 상대가 보낸 것도 내 쪽에는 남기지 않는다.
+        b.sendPicture("a")
+        b.engine.sync()
+        assertTrue(b.contact("a")!!.photoWeekByPeer && !b.contact("a")!!.photoWeek)
+        a.sendPicture("b")
+        b.sendPicture("a")
+        a.engine.sync()
+        b.engine.sync()
+        assertEquals(0f, a.engine.albumUse())
+        assertEquals(3, a.pictures("b").count { a.engine.photo(it, full = true) != null })
+        world.now += 9 * TimeUnit.DAYS.toMillis(1)
+        world.core.housekeeping()
+        a.restart()
+        b.restart()
+        a.connect()
+        b.connect()
+        assertEquals(0, a.pictures("b").count { a.engine.photo(it, full = false) != null })
+        assertEquals(1, b.pictures("a").count { b.engine.photo(it, full = false) != null })
+        // 상대가 켠 것은 내가 끌 수 없고, 켠 사람이 끄면 다시 남는다.
+        a.open("b")
+        a.engine.setPhotoWeek(a.id("b"), false)
+        b.engine.sync()
+        assertFalse(b.contact("a")!!.photoWeekByPeer)
+        a.sendPicture("b")
+        assertTrue(a.engine.albumUse() > 0)
+    }
+
+    @Test
+    @DisplayName("사라지는 메시지로 보낸 사진은 대화를 닫으면 어디에도 없고, 파일은 보낼 수 없다")
+    fun burnPhotos() = connected {
+        a.open("b")
+        b.open("a")
+        a.engine.setBurn(a.id("b"), true)
+        b.engine.sync()
+        a.sendPicture("b")
+        b.engine.sync()
+        val m = b.shownBurns.single()
+        assertTrue(picture.contentEquals(b.engine.photo(m, full = true)!!.full))
+        val sent = a.engine.burnMessages(a.id("b")).single()
+        assertTrue(picture.contentEquals(a.engine.photo(sent, full = true)!!.full))
+        b.engine.closeConversation(b.id("a"))
+        a.engine.closeConversation(a.id("b"))
+        assertNull(b.engine.photo(m, full = true))
+        assertNull(a.engine.photo(sent, full = true))
+        assertEquals(0f, a.engine.albumUse() + b.engine.albumUse())
+        assertTrue(a.pictures("b").isEmpty() && b.pictures("a").isEmpty())
+        a.open("b")
+        val file = a.engine.uploadFile(a.id("b"), "표.pdf", ByteArray(10))
+        assertThrows<FileInBurn> { runBlocking { a.engine.send(file) } }
+    }
+
+    @Test
+    @DisplayName("파일은 7일 동안만 받을 수 있고 이름에서 위험한 글자를 뺀다")
+    fun files() = connected {
+        a.open("b")
+        val data = ByteArray(200_000) { it.toByte() }
+        a.engine.send(a.engine.uploadFile(a.id("b"), "../\u202E비밀.pdf", data))
+        b.engine.sync()
+        val m = b.pictures("a").single()
+        assertEquals("비밀.pdf", m.attachment!!.name)
+        assertTrue(data.contentEquals(b.engine.file(m)))
+        assertEquals(0f, a.engine.albumUse() + b.engine.albumUse())
+        world.now += 9 * TimeUnit.DAYS.toMillis(1)
+        world.core.housekeeping()
+        assertNull(b.engine.file(m))
+    }
+
+    @Test
+    @DisplayName("자리가 차면 오래된 사진부터 지우고, 한 상대가 하루에 절반 넘게 채우지 못한다")
+    fun albumEvictsOldest() = connected {
+        a.open("b")
+        val big = ByteArray(780_000)
+        repeat(27) { a.sendPicture("b", big) }
+        a.engine.closeConversation(a.id("b"))
+        b.engine.sync()
+        val mine = a.pictures("b")
+        assertNull(a.engine.photo(mine.first(), full = true))
+        assertTrue(a.engine.photo(mine.last(), full = true)!!.full!!.contentEquals(big))
+        assertTrue(b.engine.albumUse() in 0.4f..0.5f)
     }
 
     @Test
@@ -381,8 +501,9 @@ class EngineTest {
         val identity = JdbcDb(world.dir.resolve("a.db")).use { db ->
             db.query("SELECT v FROM meta WHERE k = 'identity'") { org.signal.libsignal.protocol.IdentityKeyPair(it.blob(0)) }.single()
         }.publicKey.serialize().drop(1)
+        // 사진을 보내지 않았으므로 크기만 큰 사진 자리는 뺀다.
         Files.walk(world.dir.resolve("server")).use { paths ->
-            paths.filter(Files::isRegularFile).forEach { f ->
+            paths.filter { Files.isRegularFile(it) && "$it".endsWith("photos.bin").not() }.forEach { f ->
                 assertTrue(java.util.Collections.indexOfSubList(Files.readAllBytes(f).toList(), identity) < 0, "$f")
             }
         }

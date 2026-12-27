@@ -476,4 +476,85 @@ internal val ENGLISH_TEXTS = mapOf(
         "Paste a copied phrase",
     "복사한 글이 없어요." to
         "Nothing has been copied.",
+
+    "사진과 파일 고르기" to
+        "Choosing photos and files",
+    "고르는 동안 앱을 열어 두고 있어요" to
+        "Keeping the app open while you choose",
+    "무엇을 보낼까요?" to
+        "What do you want to send?",
+    "사진은 대화를 닫으면 사라져요." to
+        "The photo disappears when the chat is closed.",
+    "사진은 보낸 뒤 7일이 지나면 양쪽에서 사라져요." to
+        "The photo disappears on both sides 7 days after it is sent.",
+    "사진은 두 사람의 대화에 남아요." to
+        "The photo stays in both people's chats.",
+    "위치 같은 정보는 빼고 보내요. 원본은 이 폰의 사진 앱에 그대로 있어요." to
+        "Details such as location are removed before sending. The original stays in this phone's photo app.",
+    "사진 공간이 거의 찼어요. 더 보내거나 받으면 오래된 사진부터 지워져요." to
+        "Your photo space is almost full. Sending or receiving more erases the oldest photos first.",
+    "사라지는 메시지를 켠 동안에는 파일을 보낼 수 없어요." to
+        "Files cannot be sent while disappearing messages are on.",
+    "파일은 10 MB까지 보낼 수 있고, 상대가 7일 안에 저장해야 해요. 문서 안에 적힌 만든 사람의 이름 같은 정보는 빼지 않아요." to
+        "Files can be up to 10 MB, and your contact must save them within 7 days. Details inside a document, such as its author's name, are not removed.",
+    "사진 고르기" to
+        "Choose photo",
+    "파일 고르기" to
+        "Choose file",
+    "사진" to
+        "Photo",
+    "지워진 사진" to
+        "Erased photo",
+    "열 수 없는 사진" to
+        "Photo cannot be opened",
+    "크게 본 사진" to
+        "Enlarged photo",
+    "이름 없는 파일" to
+        "Unnamed file",
+    "{0} · 보낸 뒤 7일 동안만 받을 수 있어요" to
+        "{0} · Can be saved for 7 days after it was sent",
+    "다운로드에 저장하기" to
+        "Save to Downloads",
+    "파일을 저장할까요?" to
+        "Save the file?",
+    "저장한 파일은 이 앱이 지울 수 없어요. 다른 앱이 볼 수 있고, 지운 뒤에도 복구될 수 있어요. 모르는 사람이 보낸 파일은 열지 마세요." to
+        "This app cannot erase a saved file. Other apps can see it, and it may be recoverable even after you delete it. Do not open files from people you do not know.",
+    "이 사진을 읽을 수 없어요." to
+        "This photo cannot be read.",
+    "파일은 10 MB까지 보낼 수 있어요." to
+        "Files can be up to 10 MB.",
+    "이 파일을 읽을 수 없어요." to
+        "This file cannot be read.",
+    "연결이 끊겼어요. 다시 연결되면 대화에 있는지 확인하고, 없으면 다시 보내 주세요." to
+        "Connection lost. Once you are back online, check whether it is in the chat, and send it again if it is not.",
+    "대화를 닫아서 보내지 않았어요." to
+        "Not sent, because the chat was closed.",
+    "서버에 자리가 없거나 오늘 보낼 수 있는 50 MB를 다 썼어요. 내일 다시 보내 주세요." to
+        "The server has no room, or you have used today's 50 MB. Please send it again tomorrow.",
+    "보내지 않았어요. 상대가 사라지는 메시지를 껐어요." to
+        "Not sent. Your contact turned off disappearing messages.",
+    "연결이 끊겨서 파일을 받지 못했어요. 다시 연결되면 한 번 더 해 주세요." to
+        "Connection lost, so the file was not downloaded. Try again once you are back online.",
+    "7일이 지나서 이 파일은 이제 받을 수 없어요." to
+        "More than 7 days have passed, so this file is no longer available.",
+    "다운로드 폴더에 저장했어요." to
+        "Saved to the Downloads folder.",
+    "파일을 저장하지 못했어요." to
+        "The file could not be saved.",
+    "7일만 보관" to
+        "Kept for 7 days",
+    "보내거나 받는 중" to
+        "Sending or receiving",
+    "사진이나 파일 보내기" to
+        "Send a photo or file",
+    "사진을 7일 뒤에 지우기" to
+        "Erase photos after 7 days",
+    "켜면 이 뒤로 두 사람이 보내는 사진은 보낸 지 7일이 지나면 양쪽에서 사라져요. 그 안에 열지 않은 사진도 사라지고, 이미 주고받은 사진은 그대로예요. 상대가 화면을 다른 폰으로 찍는 것까지 막지는 못해요." to
+        "When on, photos either of you sends from now on disappear on both sides 7 days after they are sent, even if they were never opened. Photos already in the chat stay. This cannot stop your contact from photographing the screen with another phone.",
+    "상대가 켜 두었어요. 그래서 내가 꺼도 계속 적용되고, 상대만 끌 수 있어요." to
+        "Your contact turned this on. It stays in effect even if you turn yours off, and only they can turn theirs off.",
+    "사진 공간" to
+        "Photo space",
+    "20 MB 중 {0}%를 쓰고 있어요. 다 차면 오래된 사진부터 지워져요. 7일 뒤에 지우는 사진과 파일은 여기에 들어가지 않아요." to
+        "{0}% of 20 MB used. When it is full, the oldest photos are erased first. Photos set to disappear after 7 days, and files, do not count.",
 )

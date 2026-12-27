@@ -2,6 +2,7 @@ package mailbox.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import mailbox.app.Page
@@ -40,6 +45,7 @@ import mailbox.app.R
 import mailbox.app.Session
 import mailbox.app.View
 import mailbox.app.tr
+import mailbox.core.Attachment
 import mailbox.core.Engine
 import mailbox.core.Message
 import mailbox.core.Status
@@ -47,6 +53,7 @@ import mailbox.core.Status
 @Composable
 fun ChatPage(view: View, session: Session, id: Long) {
     val c = view.person(id)?.contact ?: return
+    var viewing by remember { mutableStateOf<Message?>(null) }
     PageFrame(
         title = c.name,
         onBack = session::back,
@@ -62,7 +69,7 @@ fun ChatPage(view: View, session: Session, id: Long) {
                 }
                 if (c.held) Note(tr("이 상대가 오늘 보낸 메시지가 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요. 그때까지 이 대화에는 메시지를 보낼 수 없어요."))
                 if (c.burnStopped) BurnStoppedBar(session, id)
-                if (c.connected) Composer(session, id, blocked = c.burnStopped || c.held, view.systemKeyboard) else Note(tr("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요."))
+                if (c.connected) Composer(view, session, id, blocked = c.burnStopped || c.held, c.burn, c.photoWeek || c.photoWeekByPeer) else Note(tr("상대가 앱을 열면 연결이 끝나고 메시지를 보낼 수 있어요."))
             }
         },
     ) { padding ->
@@ -92,19 +99,23 @@ fun ChatPage(view: View, session: Session, id: Long) {
                             style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
                         )
                     }
-                    Bubble(m)
+                    Bubble(m, view.online, session) { viewing = m }
                 }
             }
         }
     }
+    viewing?.let { PhotoViewer(it, view.online, session) { viewing = null } }
 }
 
 @Composable
-private fun Bubble(m: Message) {
+private fun Bubble(m: Message, online: Boolean, session: Session, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
+        val attachment = m.attachment
         // 글을 선택하거나 복사하는 기능은 일부러 넣지 않았다. 클립보드는 다른 앱도 볼 수 있다.
-        Text(
+        if (attachment?.type == Attachment.Type.PHOTO) PhotoBubble(m, online, session, onOpen)
+        else if (attachment != null) FileBubble(m, session)
+        else Text(
             m.text,
             Modifier.widthIn(max = 300.dp)
                 .background(if (m.outgoing) colors.primaryContainer else colors.secondaryContainer, RoundedCornerShape(16.dp))
@@ -119,7 +130,7 @@ private fun Bubble(m: Message) {
             Status.UNCONFIRMED -> tr("전송 확인 불가")
         }
         Text(
-            listOfNotNull(tr("저장 안 함").takeIf { m.burn }, status, clockTime(m.time)).joinToString(" · "),
+            listOfNotNull(tr("저장 안 함").takeIf { m.burn }, tr("7일만 보관").takeIf { !m.burn && attachment?.type == Attachment.Type.PHOTO && !attachment.stays }, status, clockTime(m.time)).joinToString(" · "),
             Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             if (m.status == Status.UNCONFIRMED) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
         )
@@ -142,14 +153,21 @@ private fun BurnStoppedBar(session: Session, contact: Long) = Column(
 }
 
 @Composable
-private fun Composer(session: Session, contact: Long, blocked: Boolean, systemKeyboard: Boolean) = Row(
+private fun Composer(view: View, session: Session, contact: Long, blocked: Boolean, burn: Boolean, week: Boolean) = Row(
     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom,
 ) {
     val typed = remember { TextFieldState() }
     val text = typed.text.toString()
     var sending by remember { mutableStateOf(false) }
+    var attaching by remember { mutableStateOf(false) }
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
-    PrivateTyping(typed, multiline = true, system = systemKeyboard) {
+    val transfer = view.transfer
+    Box(Modifier.size(48.dp), Alignment.Center) {
+        if (transfer != null) CircularProgressIndicator({ transfer }, Modifier.size(28.dp).semantics { contentDescription = tr("보내거나 받는 중") })
+        else IconAction(R.drawable.ic_attach, tr("사진이나 파일 보내기"), enabled = !blocked) { attaching = true }
+    }
+    if (attaching) Attach(session, contact, burn, week, view.albumUse) { attaching = false }
+    PrivateTyping(typed, multiline = true, system = view.systemKeyboard) {
         OutlinedTextField(
             typed, it.weight(1f), placeholder = { Text(tr("메시지")) }, shape = RoundedCornerShape(24.dp),
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),

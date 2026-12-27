@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
@@ -45,6 +46,8 @@ import kotlinx.coroutines.runBlocking
 import mailbox.app.ui.App
 import mailbox.app.ui.LocalScanner
 import mailbox.app.ui.WideButton
+import mailbox.app.ui.decodePicture
+import mailbox.app.ui.picture
 import mailbox.app.ui.qrBitmap
 import mailbox.app.ui.qrText
 import mailbox.core.AtomicStateFile
@@ -112,7 +115,7 @@ class ScreenTest {
 
     private val dir = Files.createTempDirectory("screens")
     private var now = System.currentTimeMillis()
-    private val core = Core(dir.resolve("server"), { now }, capacity = 8, parcelCapacity = 64)
+    private val core = Core(dir.resolve("server"), { now }, capacity = 8, parcelCapacity = 64, fill = false)
     /** 진짜 앱이라면 앱을 끝냈을 예외. */
     private val crashes = CopyOnWriteArrayList<Throwable>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> crashes += e })
@@ -385,6 +388,71 @@ class ScreenTest {
         val small = ByteArrayOutputStream().also { Bitmap.createScaledBitmap(picture, 400, 400, true).compress(Bitmap.CompressFormat.JPEG, 60, it) }.toByteArray()
         assertEquals(code, BitmapFactory.decodeByteArray(small, 0, small.size).qrText())
         assertNull(Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).qrText())
+    }
+
+    /** 네 귀퉁이의 색이 다른 사진. */
+    private fun testPicture() = picture(Bitmap.createBitmap(IntArray(800 * 600) { if (it % 800 < 400) 0xFF2E7D6B.toInt() else 0xFFE0A030.toInt() }, 800, 600, Bitmap.Config.ARGB_8888))
+    private fun seePicture(label: String) = compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun photosAndFiles() {
+        joinAndOpen()
+        meetFriend()
+        val me = runBlocking { friend.contacts().single().id }
+        val p = testPicture()
+        fun friendSendsPhoto(full: ByteArray = p.full, preview: ByteArray = p.preview) =
+            runBlocking { friend.openConversation(me); friend.send(friend.uploadPhoto(me, preview, full, 800, 600)) }
+        friendSendsPhoto()
+        tap("지우")
+        seePicture("사진")
+        compose.onNodeWithContentDescription("사진").performClick()
+        seePicture("크게 본 사진")
+        picture("40-photo-open")
+        tap("닫기")
+
+        // 화면이 부르는 것과 같은 길로 보낸다. 고르는 화면은 이 시험에 없다.
+        val session = (messenger.stage.value as Stage.Open).session
+        val contact = session.view.value.people.single().contact.id
+        session.sendPhoto(contact) { p }
+        see("받음")
+        val got = runBlocking { friend.history(me).last().let { friend.photo(it, full = true) } }!!
+        assertTrue(p.full.contentEquals(got.full))
+        session.sendFile(contact) { "표.pdf" to ByteArray(3000) }
+        see("표.pdf")
+        see("2 KB")
+        session.sendFile(contact) { "큰 것" to null }
+        see("파일은 10 MB까지 보낼 수 있어요.")
+        tap("닫기")
+        // 형식을 속인 사진은 해독기에 넘기지 않는다.
+        friendSendsPhoto(full = p.full, preview = ByteArray(500) { 'G'.code.toByte() })
+        see("열 수 없는 사진")
+        picture("41-photos")
+        compose.onNodeWithContentDescription("사진이나 파일 보내기").performClick()
+        see("무엇을 보낼까요?")
+        picture("42-attach")
+        tap("취소")
+
+        // 상대가 켜면 내가 보내는 것도 7일만 남는다.
+        runBlocking { friend.setPhotoWeek(me, true) }
+        compose.waitUntil(5_000) { session.view.value.people.single().contact.photoWeekByPeer }
+        session.sendPhoto(contact) { p }
+        see("7일만 보관")
+        session.go(Page.Person(contact))
+        see("상대가 켜 두었어요")
+        picture("43-week")
+    }
+
+    @Test
+    fun onlySmallJpegsAreDecoded() {
+        val p = testPicture()
+        assertNotNull(decodePicture(p.full))
+        assertTrue(p.full.size <= 500_000 && p.preview.size <= 40_000)
+        fun encoded(format: Bitmap.CompressFormat, side: Int) =
+            ByteArrayOutputStream().also { Bitmap.createBitmap(side, 10, Bitmap.Config.ARGB_8888).compress(format, 90, it) }.toByteArray()
+        assertNull(decodePicture(encoded(Bitmap.CompressFormat.PNG, 10)))
+        assertNull(decodePicture(encoded(Bitmap.CompressFormat.JPEG, 4000)))
+        assertNull(decodePicture(p.full.copyOf(200)))
+        assertNull(decodePicture(ByteArray(0)))
     }
 
     private fun changePassword(current: String, next: String) {

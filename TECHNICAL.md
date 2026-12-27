@@ -46,7 +46,7 @@ The bar is: “killing the process between any two steps never loses or duplicat
 
 The other tests:
 
-- **`volume-check.sh`**: uses the server on a new ext4 volume, destroys an account, then searches the whole volume for the server share, the member number and the overwritten vault contents. It then has three engines talk to each other and searches for the vault slots of deleted chats, delivered envelopes and mailbox numbers, message plaintext, identity keys and client IPs. Needs Linux root.
+- **`volume-check.sh`**: uses the server on a new ext4 volume, destroys an account, then searches the whole volume for the server share, the member number and the overwritten vault contents. It then has three engines talk to each other and searches for the vault slots of deleted chats, delivered envelopes and mailbox numbers, message plaintext, identity keys, client IPs, and chunks of erased or delivered photos. Needs Linux root.
   `sudo app/harness/volume-check.sh`
 - **`PhoneTest`**: on a phone connected over USB, tests Argon2id reference values, encryption of the phone's database, unlock time, and destruction after 10 failures. The test server runs its waiting times 200 times faster.
   `./gradlew :app:android:phoneTestKit && app/android/build/phone-test/phone-test.sh`
@@ -66,6 +66,8 @@ Changing these orders loses messages or uses a message key twice. Check them whe
 
 - **Regular receive:** open the envelope → decrypt → vault → save the session and the received number together → confirm “Delivered” → delete from the mailbox
 - **Regular send:** catch up on receiving → vault and outbox → encrypt → save the session → send → “Sent”
+- **Sending a photo:** seal each chunk with a new id and key and upload it to the transit space → record slots of my photo space in the phone's database → the server copies the chunks into those slots → vault → from there as in a regular send. If this is interrupted before the vault is written, nothing was sent, and trying again uses a new id and key
+- **Receiving a photo:** decrypt → record slots in the phone's database → copy → vault → save the session and the received number → delete the transit chunks → confirm “Delivered”. If it is interrupted with only the slots recorded, the next attempt uses the same slots
 - **Burn-after-read receive:** decrypt when the chat is opened → screen → save → confirm “Delivered” → delete. If the app is killed partway, a message may be shown once more
 - **Burn-after-read send:** catch up on receiving → encrypt → save the session → send. If the app is killed before sending, the message is gone
 - **When the contact turned burn-after-read off:** nothing is sent until the user confirms or turns it back on. This also holds when the app only learns of it while catching up just before sending
@@ -73,7 +75,7 @@ Changing these orders loses messages or uses a message key twice. Check them whe
 
 Before writing to the vault, the app records the new marker and slot number in the phone's database. So if the response is lost, it can tell on the next connection whether the write happened, and if the server returns old contents it throws `VaultRolledBack`.
 
-**Deleting a contact:** the chat in the vault → what is left in my mailbox → the name and keys in the phone's database. If this is interrupted, the contact is still there and can be deleted again. The contact is not told. For a used invite, only a hash without a name is kept for 24 hours, so that the app recognizes the same QR code if it is scanned again.
+**Deleting a contact:** the slots in my photo space → the chat in the vault → what is left in my mailbox → the name and keys in the phone's database. If this is interrupted, the contact is still there and can be deleted again. The contact is not told. For a used invite, only a hash without a name is kept for 24 hours, so that the app recognizes the same QR code if it is scanned again.
 
 ## Locking and destruction
 
@@ -86,7 +88,7 @@ Before writing to the vault, the app records the new marker and slot number in t
 
 Measured on a Galaxy A37 (Android 16): 0.55 s for a full unlock (0.33 s of it Argon2id, with a server connected over USB), and all three keys are in the TEE. StrongBox was not available. The waiting times on the way to 10 wrong passwords add up to 111 minutes.
 
-The app ends its process when the screen turns off, 5 seconds after switching to another app, or after 5 minutes without a touch. It does not stay in the background for long because Android freezes an app after about 10 seconds. A frozen app gets neither the screen-off event nor its timers, so its keys would stay in memory.
+The app ends its process when the screen turns off, 5 seconds after switching to another app, or after 5 minutes without a touch. Only while a screen for choosing a photo or file is open, it waits 1 minute instead of 5 seconds, and runs a short foreground service so that it is not frozen meanwhile (`Picking.kt`). If the screen turns off, it still locks at once. It does not stay in the background for long because Android freezes an app after about 10 seconds. A frozen app gets neither the screen-off event nor its timers, so its keys would stay in memory.
 
 Ending the process alone leaves the memory contents in place until something else reuses the memory. So just before it ends, `wipe.c` overwrites the app's memory with zeros. It cannot do this after a crash or a forced stop.
 
@@ -134,14 +136,20 @@ The contents of a deleted file stay in the volume's free space, and the server c
 
 - **`seats.bin`:** holds the server shares and vaults. Seats for 100 people (about 210 MB) are filled with random data from the start, and each new member gets a random free one. With one file per member, the file name would reveal the number, and the modification time would reveal when that person last wrote. Now only the time of the last write on the whole server remains
 - **`members.db`, `mail.db`:** SQLite's journal is kept, not deleted, and is overwritten with zeros every 10 seconds (`scrubJournal`). With WAL, or when the journal is truncated or deleted, old mailbox numbers and envelopes remain in free space
+- **`photos.bin`:** photos that stay in chats. Each member has 20 MB (320 slots of 64 KB), and all 2 GB are filled with random data from the start, so a new server takes a few minutes at its first start. The server finds a member's space by their number but does not know which slots are in use. The slot layout is in the phone's database, and the keys that open the photos are inside the messages in the vault
+- **`parcels.bin`, `parcels.db`:** photos and files waiting for delivery. 1 GB is filled in advance and slots are scattered. Only the id, the number of chunks and the expiry date are recorded, not who uploaded or who receives. They are overwritten when received or after 7 days
+- **Copies in two spaces:** if the same chunk sat in both people's spaces, the server disk alone would show who talks to whom. So when copying, each person's copy gets one more layer under a one-time key that the server does not store. Someone who controls the running server can still see the pair at the moment of copying
 - **Upgrading from 0.1.2:** at the first start, the old files are moved into `seats.bin`, overwritten and deleted. Numbers and file names that were already in free space cannot be erased. Removing them takes a new volume. If you go back from a newer version to 0.1.2, the old server shows no members. They return when you upgrade again
 
 ## Malicious contacts and unknown connections
 
 - **Vault:** all contacts share it, and the oldest items are pushed out first. So the app accepts at most 256 KB a day from one contact, leaves the rest in the mailbox and says so on the screen. To avoid losing the keys to the messages left there, it does not send to that contact until then. This does not stop someone from filling the vault over many days
 - **Invites:** the guest's app does not delete the inviter's key from the mailbox. So even if someone who saw the invite connects first, the conflict shows when the real contact uses the same invite within 24 hours, and the connection is canceled. A modified app can delete that key, so this does not replace comparing safety numbers
-- **Copying and saving invites:** only invite phrases and QR codes can be taken out of the app or brought in (`Carry.kt`). Chats and passwords cannot be copied. The app warns every time before letting one out. It cannot delete an invite left in the clipboard or the photos app. An invite works once and ends after 24 hours, but someone who sees it before then can connect first, so the safety numbers have to be compared. Reading a QR from a picture uses the Android photo picker, so the app has no permission for photos and receives only the one that was picked
+- **Copying and saving invites:** only invite phrases and QR codes can be taken out of the app or brought in (`Carry.kt`). Chats and passwords cannot be copied. The app warns every time before letting one out. It cannot delete an invite left in the clipboard or the photos app. An invite works once and ends after 24 hours, but someone who sees it before then can connect first, so the safety numbers have to be compared. Reading a QR from a picture and choosing a photo to send use the Android photo picker, so the app has no permission for photos and receives only the one that was picked
 - **Connections to the server:** connections that have not proven membership are limited to 20 per address, 200 in total and 20 seconds each (`Gate.kt`), and requests before unlocking are limited to 4 KB. Someone who keeps all 200 filled from several addresses can block new connections for that time
+- **Received photos:** only JPEGs whose longer side is at most 3,200 pixels are passed to Android's decoder (`Pictures.kt`). Photos from one contact can take at most half of my space (10 MB) a day, and the rest can be seen for 7 days only. Paths, control characters and characters that change text direction are removed from file names. A file is written to the phone only when the user chooses to save it
+- **Photos that disappear after 7 days:** if either person turns this on, neither app copies photos into its own space. The server does the erasing, so changing a phone's clock does not help. It does not stop a contact with a modified app, or one who photographs the screen. A photo the contact sent before the setting reached them stays in their space
+- **Transit space:** one member can reserve at most 50 MB a day, and a reservation holds its space for 7 days even if nothing is uploaded. So one person can hold about 350 MB, and three people acting in bad faith can nearly fill the 1 GB. Then no new photos or files can be sent, but text still goes through. Only invited people use the server, so nothing more is done about this
 - **Mailboxes:** one member can put in at most 50 MB a day. The limit for all mailboxes together is 2 GB
 
 ## New message alerts

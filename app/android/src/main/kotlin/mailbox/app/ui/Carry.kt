@@ -11,7 +11,6 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.PersistableBundle
 import android.provider.MediaStore
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.text.input.TextFieldState
@@ -82,14 +81,14 @@ fun BringQr(onText: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     // 앱 위에 겹쳐 뜨는 사진 고르기 화면이다. 사진 권한이 필요 없고, 고른 사진 한 장만 받는다.
-    val pick = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+    val pick = rememberPicker(PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             val text = withContext(Dispatchers.IO) { runCatching { context.readQr(uri) }.getOrNull() }
             error = if (text == null) tr("이 사진에서 QR을 찾지 못했어요.") else null
             text?.let(onText)
         }
     }
-    InlineButton(tr("사진에서 QR 읽기")) { pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+    InlineButton(tr("사진에서 QR 읽기")) { pick.pick(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
     InlineButton(tr("복사한 코드 붙여넣기")) {
         val text = context.clipboard().text()
         error = if (text == null) NOTHING_COPIED else null

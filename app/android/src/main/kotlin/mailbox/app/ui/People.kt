@@ -61,6 +61,7 @@ import mailbox.core.InviteCheck
 import mailbox.core.Passwords
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
+import kotlin.math.roundToInt
 
 @Composable
 fun PeoplePage(view: View, session: Session, onLock: () -> Unit) = PageFrame(
@@ -290,6 +291,15 @@ fun PersonPage(view: View, session: Session, id: Long) {
                 Switch(c.burn, { if (it) turningOn = true else session.setBurn(id, false) }, enabled = c.connected)
             }
             HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("사진을 7일 뒤에 지우기"), style = MaterialTheme.typography.titleMedium)
+                    Note(tr("켜면 이 뒤로 두 사람이 보내는 사진은 보낸 지 7일이 지나면 양쪽에서 사라져요. 그 안에 열지 않은 사진도 사라지고, 이미 주고받은 사진은 그대로예요. 상대가 화면을 다른 폰으로 찍는 것까지 막지는 못해요."))
+                    if (c.photoWeekByPeer) Note(tr("상대가 켜 두었어요. 그래서 내가 꺼도 계속 적용되고, 상대만 끌 수 있어요."))
+                }
+                Switch(c.photoWeek, { session.setPhotoWeek(id, it) }, enabled = c.connected)
+            }
+            HorizontalDivider()
             Text(tr("안전 번호"), style = MaterialTheme.typography.titleMedium)
             Note(
                 if (c.verified) tr("확인한 상대예요.")
@@ -352,6 +362,9 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         }
         HorizontalDivider()
         AlertChoice(view.alert, session)
+        HorizontalDivider()
+        Text(tr("사진 공간"), style = MaterialTheme.typography.titleMedium)
+        Note(tr("20 MB 중 {0}%를 쓰고 있어요. 다 차면 오래된 사진부터 지워져요. 7일 뒤에 지우는 사진과 파일은 여기에 들어가지 않아요.", (view.albumUse * 100).roundToInt()))
         HorizontalDivider()
         Text(tr("자동 잠금"), style = MaterialTheme.typography.titleMedium)
         Note(tr("화면을 끄거나, 다른 앱으로 옮기고 5초가 지나거나, 5분 동안 만지지 않으면 잠가요. 잠그면 열려 있던 사라지는 메시지도 없어져요."))

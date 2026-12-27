@@ -40,6 +40,10 @@ object Limits {
     /** 서버 전체가 전달을 기다리며 들고 있을 수 있는 조각. 1 GB. */
     const val PARCEL_CAPACITY = 16 * 1024
 
+    /** 가입자 한 명이 대화에 남겨 두는 사진 자리의 칸 수. 칸 하나가 조각 하나이고, 모두 20 MB다. */
+    const val ALBUM_SLOTS = 320
+    const val ALBUM_KEY = 32
+
     /** 한 가입자가 하루에 올릴 수 있는 사진과 파일. [DAILY_PUT]과 따로 세어, 사진을 많이 보내도 글은 보낼 수 있다. */
     const val DAILY_PARCELS = 50L shl 20
 
@@ -112,6 +116,11 @@ sealed interface Request {
     /** [Response.Chunk]나, 없으면 [Response.Gone]. */
     class ParcelRead(val parcel: Id, val n: Int) : Request
     class ParcelDelete(val parcel: Id) : Request
+
+    /** 올라온 사진의 조각 n을 내 자리의 [slots][n]으로 옮겨 쓴다. 서버가 [key]로 한 겹 더 잠그고 [key]는 버린다. */
+    class PhotoKeep(val parcel: Id, val key: ByteArray, val slots: List<Int>) : Request
+    class PhotoRead(val slot: Int) : Request
+    class PhotoWipe(val slots: List<Int>) : Request
 
     data object VaultHead : Request
     class VaultRead(val slots: List<Int>) : Request
@@ -193,6 +202,9 @@ object Wire {
             is Request.ParcelWrite -> w.u8(15).raw(r.parcel.bytes).u16(r.n).blob(r.data)
             is Request.ParcelRead -> w.u8(16).raw(r.parcel.bytes).u16(r.n)
             is Request.ParcelDelete -> w.u8(17).raw(r.parcel.bytes)
+            is Request.PhotoKeep -> { w.u8(18).raw(r.parcel.bytes).blob(r.key).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
+            is Request.PhotoRead -> w.u8(19).u16(r.slot)
+            is Request.PhotoWipe -> { w.u8(20).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultRead -> { w.u8(7).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultWrite -> { w.u8(8).raw(r.expected.bytes).raw(r.next.bytes); w.slots(r.slots) }
         }
@@ -225,6 +237,9 @@ object Wire {
             15 -> Request.ParcelWrite(Id(r.raw(Limits.MAILBOX_ID)), r.u16(), r.blob())
             16 -> Request.ParcelRead(Id(r.raw(Limits.MAILBOX_ID)), r.u16())
             17 -> Request.ParcelDelete(Id(r.raw(Limits.MAILBOX_ID)))
+            18 -> Request.PhotoKeep(Id(r.raw(Limits.MAILBOX_ID)), r.blob(), List(r.u16()) { r.u16() })
+            19 -> Request.PhotoRead(r.u16())
+            20 -> Request.PhotoWipe(List(r.u16()) { r.u16() })
             else -> throw MalformedException("unknown request")
         }
         r.end()

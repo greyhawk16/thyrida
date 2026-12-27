@@ -34,6 +34,7 @@ class Engine(
 ) : LinkListener {
     private val store = LocalStore(db, access.vaultKey)
     private val vault = Vault(store, probe)
+    private val album = Album(db)
     private val invites = Invites(db, store, events, clock, probe)
     private val lock = Mutex()
     private var link: Link? = null
@@ -58,6 +59,9 @@ class Engine(
     /** 열려 있는 대화와 거기서 주고받은 burn-after-read 메시지. 닫으면 사라진다. */
     private val burns = HashMap<Long, MutableList<Message>>()
 
+    /** 열려 있는 대화에서 받아 둔 사진과 파일. 대화를 닫으면 지운다. */
+    private val loaded = HashMap<Long, HashMap<Id, ByteArray>>()
+
     val connected: Boolean get() = link != null
 
     // 접속
@@ -79,7 +83,7 @@ class Engine(
             waiting.clear()
             held.clear()
             vault.open(link)
-            vault.unfinishedDeletes().forEach { vault.delete(it) }
+            vault.unfinishedDeletes().forEach { wipe(it) }
             db.tx { store.pruneReceived(clock()) }
             probe.at(Step.LINK_READY)
             syncAll()
@@ -242,9 +246,9 @@ class Engine(
                 applyReceipt(p, env.payload)
                 delete(p.myMailbox, mail.id)
             }
-            Kind.NORMAL -> receiveNormal(p, mail, env)
+            Kind.NORMAL, Kind.ATTACHMENT -> receiveNormal(p, mail, env)
             Kind.SETTING -> receiveSetting(p, mail, env)
-            Kind.BURN -> when {
+            Kind.BURN, Kind.BURN_ATTACHMENT -> when {
                 store.isReceived(contact, env.id) -> acknowledge(p, mail, env)
                 contact in burns -> receiveBurn(p, mail, env)
                 else -> {
@@ -270,19 +274,27 @@ class Engine(
             val work = SignalWork(db, store, p.id)
             val plain = decrypt(work, env) ?: return reject(p, mail)
             probe.at(Step.RECEIVE_DECRYPTED)
-            val (time, text) = decodeText(plain) ?: return reject(p, mail)
+            val (time, text, sent) = decode(env.kind, plain) ?: return reject(p, mail)
+            var attachment = sent
             // 지난번에 보관함까지만 쓰고 끊겼으면 다시 쓰지 않는다.
             if (!store.isVaulted(p.id, env.id)) {
-                vault.append(p.id, env.id, minOf(time, clock()), text.toByteArray(), outgoing = false, read = p.id in burns)
+                // 한 사람이 하루에 내 자리를 다 채우지 못하게, 넘치는 것은 옮기지 않고 7일 동안만 보인다.
+                if (sent != null && sent.lasting && !p.photoWeek && !p.photoWeekByPeer && store.photoIntake(p.id, clock()) + sent.chunks <= DAILY_PHOTOS) {
+                    attachment = keepPhoto(p.id, env.id, sent, mine = false)
+                }
+                vault.append(p.id, env.id, minOf(time, clock()), attachment?.record() ?: text.toByteArray(), outgoing = false, read = p.id in burns)
             }
             probe.at(Step.RECEIVE_STORED)
             db.tx {
                 work.save()
                 store.markReceived(p.id, env.id, clock())
                 store.addIntake(p.id, Record.HEADER + plain.size, clock())
+                attachment?.kept?.let { store.addPhotoIntake(p.id, it.slots.size, clock()) }
             }
             probe.at(Step.RECEIVE_SAVED)
-            events.onMessage(Message(env.id, p.id, false, Status.RECEIVED, time, text, burn = false))
+            events.onMessage(Message(env.id, p.id, false, Status.RECEIVED, time, text, burn = false, attachment))
+            // 보낸 사람도 이미 자기 자리로 옮겼다. 여기서 끊기면 7일 뒤에 지워진다.
+            attachment?.kept?.let { ok(Request.ParcelDelete(attachment.parcel)) }
         }
         acknowledge(p, mail, env)
     }
@@ -291,8 +303,10 @@ class Engine(
         val work = SignalWork(db, store, p.id)
         val plain = decrypt(work, env) ?: return reject(p, mail)
         probe.at(Step.RECEIVE_DECRYPTED)
-        val (time, text) = decodeText(plain) ?: return reject(p, mail)
-        val message = Message(env.id, p.id, false, Status.RECEIVED, minOf(time, clock()), text, burn = true)
+        val (time, text, attachment) = decode(env.kind, plain) ?: return reject(p, mail)
+        // 보여 준 뒤에는 서버에서 지우므로 먼저 다 받는다.
+        if (attachment != null) download(attachment) { n -> chunk(attachment, n) }?.let { remember(p.id, env.id, it) }
+        val message = Message(env.id, p.id, false, Status.RECEIVED, minOf(time, clock()), text, burn = true, attachment)
         // 저장보다 먼저 보여 준다. 여기서 종료되면 한 번 더 보일 수 있지만 잃지는 않는다.
         burns.getValue(p.id).let { list -> if (list.none { it.id == env.id }) list += message }
         events.onBurnMessage(message)
@@ -302,6 +316,7 @@ class Engine(
             store.markReceived(p.id, env.id, clock())
         }
         probe.at(Step.RECEIVE_SAVED)
+        if (attachment != null) ok(Request.ParcelDelete(attachment.parcel))
         acknowledge(p, mail, env)
     }
 
@@ -312,15 +327,20 @@ class Engine(
             val r = ByteReader(plain)
             val on = r.u8() == 1
             val rev = r.i64()
+            // 0.34까지는 여기서 끝난다.
+            val photoWeek = if (r.remaining > 0) r.u8() == 1 else false
+            val photoRev = if (r.remaining > 0) r.i64() else 0
             // 둘이 동시에 바꿨으면 켜는 쪽을 따른다.
             val accept = rev > p.burnRev || (rev == p.burnRev && on && !p.burn)
             db.tx {
                 work.save()
                 store.markReceived(p.id, env.id, clock())
-                if (accept) store.setBurn(p.id, on, rev, null, stopped = !on && (p.burn || p.burnStopped))
+                // 내가 알리던 것이 남아 있으면 바뀐 상태로 다시 알린다. 사진 설정이 함께 들어 있을 수 있다.
+                if (accept) store.setBurn(p.id, on, rev, p.settingId?.let { randomId(Envelope.ID_SIZE) }, stopped = !on && (p.burn || p.burnStopped))
+                if (photoRev > p.photoPeerRev) store.setPhotoWeekByPeer(p.id, photoWeek, photoRev)
             }
             probe.at(Step.SETTING_SAVED)
-            if (accept) events.onContactChanged(p.id)
+            if (accept || photoRev > p.photoPeerRev) events.onContactChanged(p.id)
         }
         acknowledge(p, mail, env)
     }
@@ -372,9 +392,67 @@ class Engine(
      * 사라질 줄 알고 쓴 글이 저장되지 않도록, 상대가 burn을 껐으면 확인할 때까지 [BurnStopped]가 난다.
      * [LinkLost]가 나면 보관함에 썼는지 알 수 없다. 다시 접속한 뒤 [history]로 확인한다.
      */
-    suspend fun send(contact: Long, text: String): Id = online {
+    suspend fun send(contact: Long, text: String): Id {
         val data = text.toByteArray()
         require(data.size in 1..MAX_TEXT) { "message length" }
+        return send(contact, text, null) { data }
+    }
+
+    /**
+     * 보낼 사진을 서버에 올린다. [preview]와 [photo]는 위치 같은 정보를 뺀 JPEG다. 상대에게는 [send]로 넘겨야 간다.
+     * 올리는 동안 다른 메시지를 주고받을 수 있게 조각마다 엔진을 놓아준다. 끊기면 [LinkLost]가 나고, 처음부터 다시 올려야 한다.
+     * @throws NoRoom 서버에 자리가 없거나 오늘 올릴 양을 다 썼으면
+     */
+    suspend fun uploadPhoto(contact: Long, preview: ByteArray, photo: ByteArray, width: Int, height: Int, progress: (Int, Int) -> Unit = { _, _ -> }): Upload {
+        val content = Attachment.pack(preview, photo)
+        require(preview.size + 4 <= Attachment.ROOM && content.size <= Attachment.MAX_PHOTO) { "photo size" }
+        val lasting = lock.withLock { store.peer(contact)?.let { it.photoWeek || it.photoWeekByPeer } != true }
+        return upload(contact, Attachment.Type.PHOTO, lasting, content, width, height, "", progress)
+    }
+
+    /** 보낼 파일을 올린다. 받는 쪽이 7일 안에 저장해야 한다. 나머지는 [uploadPhoto]와 같다. */
+    suspend fun uploadFile(contact: Long, name: String, data: ByteArray, progress: (Int, Int) -> Unit = { _, _ -> }): Upload {
+        require(data.size in 1..MAX_FILE) { "file size" }
+        // 대화를 닫을 때 덮어쓰므로 부른 쪽의 것과 나눈다.
+        return upload(contact, Attachment.Type.FILE, lasting = false, data.copyOf(), 0, 0, Attachment.cleanName(name), progress)
+    }
+
+    private suspend fun upload(
+        contact: Long, type: Attachment.Type, lasting: Boolean, content: ByteArray, width: Int, height: Int, name: String, progress: (Int, Int) -> Unit,
+    ): Upload {
+        // 다시 올릴 때는 번호와 열쇠를 새로 뽑는다. 같은 열쇠로 다른 내용을 잠그는 일이 없다.
+        val chunks = Attachment.chunks(content.size)
+        val a = Attachment(type, lasting, randomId(Limits.MAILBOX_ID), randomBytes(32), chunks, content.size, width, height, name)
+        val room = online {
+            when (request(Request.ParcelOpen(a.parcel, chunks))) {
+                Response.Ok -> true
+                Response.MailboxFull -> false
+                else -> throw LinkLost()
+            }
+        }
+        if (!room) throw NoRoom()
+        repeat(chunks) { n ->
+            progress(n, chunks)
+            val sealed = a.seal(n, content)
+            online { ok(Request.ParcelWrite(a.parcel, n, sealed)) }
+        }
+        probe.at(Step.PARCEL_SENT)
+        return Upload(contact, a, content)
+    }
+
+    /**
+     * 올린 사진이나 파일을 보낸다. 대화가 열려 있어야 한다.
+     * @throws FileInBurn 그사이 사라지는 메시지가 켜졌으면. 저장하라고 보내는 파일은 여기에 맞지 않는다.
+     */
+    suspend fun send(upload: Upload): Id {
+        val a = upload.attachment
+        val id = send(upload.contact, "", a) { id -> (if (a.lasting) keepPhoto(upload.contact, id, a, mine = true) else a).record() }
+        lock.withLock { if (upload.contact in burns) remember(upload.contact, id, upload.content) }
+        return id
+    }
+
+    /** [record]는 일반 메시지일 때 보관함에 쓸 내용이다. */
+    private suspend fun send(contact: Long, text: String, attachment: Attachment?, record: suspend (Id) -> ByteArray): Id = online {
         check(contact in burns) { "conversation is not open" }
         drain(contact)
         val p = store.peer(contact)?.takeIf { it.mailbox != null } ?: error("not connected yet")
@@ -383,10 +461,11 @@ class Engine(
         val id = randomId(Envelope.ID_SIZE)
         val now = clock()
         if (p.burn) {
-            burns.getValue(contact) += Message(id, contact, true, Status.SENDING, now, text, burn = true)
+            if (attachment?.type == Attachment.Type.FILE) throw FileInBurn()
+            burns.getValue(contact) += Message(id, contact, true, Status.SENDING, now, text, burn = true, attachment)
             transmitting { flushBurns(contact) }
         } else {
-            vault.append(contact, id, now, data, outgoing = true, read = true)
+            vault.append(contact, id, now, record(id), outgoing = true, read = true)
             probe.at(Step.SEND_STORED)
             transmitting { flushOutbox(contact) }
         }
@@ -412,7 +491,7 @@ class Engine(
         for (item in mine - expired.toSet()) {
             if (item.sent) continue
             val m = vault.find(item)
-            if (!transmit(contact, Kind.NORMAL, m.id, encodeText(m.time, m.text))) return
+            if (!transmit(contact, if (m.attachment == null) Kind.NORMAL else Kind.ATTACHMENT, m.id, encode(m))) return
             vault.markSent(m.id)
             probe.at(Step.SEND_MARKED)
             events.onStatus(contact, m.id, Status.SENT)
@@ -423,7 +502,7 @@ class Engine(
     private suspend fun flushBurns(contact: Long) {
         val list = burns[contact] ?: return
         for (m in list.filter { it.status == Status.SENDING }) {
-            if (!transmit(contact, Kind.BURN, m.id, encodeText(m.time, m.text))) return
+            if (!transmit(contact, if (m.attachment == null) Kind.BURN else Kind.BURN_ATTACHMENT, m.id, encode(m))) return
             list[list.indexOfFirst { it.id == m.id }] = m.with(Status.SENT)
             events.onStatus(contact, m.id, Status.SENT)
         }
@@ -434,7 +513,7 @@ class Engine(
         val id = p.settingId ?: return
         val now = clock()
         if (p.settingSentAt != null && now - p.settingSentAt <= RESEND_MS) return
-        val plain = ByteWriter().u8(if (p.burn) 1 else 0).i64(p.burnRev).done()
+        val plain = ByteWriter().u8(if (p.burn) 1 else 0).i64(p.burnRev).u8(if (p.photoWeek) 1 else 0).i64(p.photoRev).done()
         if (!transmit(contact, Kind.SETTING, id, plain)) return
         probe.at(Step.SETTING_PUT)
         db.tx { store.settingSent(contact, now) }
@@ -457,7 +536,7 @@ class Engine(
         probe.at(Step.SEND_SESSION_SAVED)
         probe.sending(payload)
         val body = Envelope(kind, id, payload).seal(p.mailbox!!, p.key!!)
-        val res = request(Request.Put(p.mailbox, Limits.MAIL_TTL_DAYS, body, notice = kind == Kind.NORMAL || kind == Kind.BURN))
+        val res = request(Request.Put(p.mailbox, Limits.MAIL_TTL_DAYS, body, notice = kind != Kind.SETTING))
         probe.at(Step.SEND_PUT)
         return when (res) {
             Response.Ok -> true
@@ -481,7 +560,10 @@ class Engine(
     }
 
     /** 대화를 닫는다. 이 대화의 burn-after-read 메시지는 되살릴 수 없다. */
-    suspend fun closeConversation(contact: Long): Unit = lock.withLock { burns.remove(contact) }
+    suspend fun closeConversation(contact: Long): Unit = lock.withLock {
+        burns.remove(contact)
+        unload(contact)
+    }
 
     /** 화면에 보일 메시지. 메모리에 받아 둔 만큼만 나온다. 더 오래된 것은 [loadOlder]로 받는다. */
     suspend fun history(contact: Long): List<Message> = lock.withLock { vault.history(contact) }
@@ -499,6 +581,8 @@ class Engine(
 
     private suspend fun wipe(contact: Long) {
         burns[contact]?.clear()
+        unload(contact)
+        wipePhotos(contact)
         vault.delete(contact)
     }
 
@@ -511,6 +595,8 @@ class Engine(
         burns.remove(contact)
         waiting.remove(contact)
         held.remove(contact)
+        unload(contact)
+        wipePhotos(contact)
         vault.delete(contact)
         do {
             val res = request(Request.Fetch(p.myMailbox, emptyList())) as? Response.Mails ?: throw LinkLost()
@@ -558,7 +644,7 @@ class Engine(
         peers.map {
             val unopened = it.id in waiting
             Contact(
-                it.id, it.name, it.mailbox != null, it.verified, it.burn, burnPending = it.settingId != null,
+                it.id, it.name, it.mailbox != null, it.verified, it.burn, burnPending = it.settingId != null, photoWeek = it.photoWeek, photoWeekByPeer = it.photoWeekByPeer,
                 burnStopped = it.burnStopped, burnWaiting = unopened, held = it.id in held, unsent = unopened && (it.id in unsent || it.settingId != null),
                 sameAs = identities[it.id]?.let { key -> peers.filter { o -> o.id != it.id && identities[o.id] == key }.map(Peer::name) }.orEmpty(),
             )
@@ -609,6 +695,115 @@ class Engine(
 
     suspend fun setOption(name: String, on: Boolean) = lock.withLock {
         db.tx { store.setMeta("option-$name", if (on) ByteArray(1) else null) }
+    }
+
+    // 사진과 파일
+
+    /** 이제부터 주고받는 사진이 7일 뒤 양쪽에서 사라지게 할지 정하고 상대 앱에도 알린다. 이미 주고받은 것은 그대로다. */
+    suspend fun setPhotoWeek(contact: Long, on: Boolean) = online {
+        drain(contact)
+        val p = store.peer(contact) ?: return@online
+        if (p.photoWeek == on) return@online
+        db.tx { store.setPhotoWeek(contact, on, randomId(Envelope.ID_SIZE)) }
+        probe.at(Step.SETTING_SAVED)
+        events.onContactChanged(contact)
+        transmitting { flush(contact) }
+    }
+
+    /** 내 사진 자리가 찬 정도(0~1). 다 차면 오래된 사진부터 지워진다. */
+    suspend fun albumUse(): Float = lock.withLock { album.used().toFloat() / Limits.ALBUM_SLOTS }
+
+    /**
+     * 사진을 받는다. [full]이 아니면 미리보기가 든 첫 조각만 받는다. 이미 지워졌으면 null.
+     * 받은 것은 대화를 닫을 때까지 메모리에 둔다.
+     */
+    suspend fun photo(m: Message, full: Boolean): Photo? {
+        val a = m.attachment!!
+        check(a.type == Attachment.Type.PHOTO)
+        val had = lock.withLock { loaded[m.contact]?.get(m.id)?.copyOf() }
+        val data = had ?: if (full) content(m) else online { chunk(m, 0) }
+        return data?.let { unpack(it, whole = had != null || full) }
+    }
+
+    private fun unpack(data: ByteArray, whole: Boolean): Photo? = try {
+        val r = ByteReader(data)
+        val preview = r.blob()
+        Photo(preview, if (whole) r.raw(r.remaining) else null)
+    } catch (_: MalformedException) {
+        null
+    }
+
+    /** 파일의 내용. 이미 지워졌으면 null. */
+    suspend fun file(m: Message, progress: (Int, Int) -> Unit = { _, _ -> }): ByteArray? {
+        check(m.attachment!!.type == Attachment.Type.FILE)
+        return lock.withLock { loaded[m.contact]?.get(m.id)?.copyOf() } ?: content(m, progress)
+    }
+
+    private suspend fun content(m: Message, progress: (Int, Int) -> Unit = { _, _ -> }): ByteArray? {
+        val a = m.attachment!!
+        val data = download(a) { n ->
+            progress(n, a.chunks)
+            online { chunk(m, n) }
+        } ?: return null
+        lock.withLock { if (m.contact in burns) remember(m.contact, m.id, data.copyOf()) }
+        return data
+    }
+
+    private suspend fun download(a: Attachment, chunk: suspend (Int) -> ByteArray?): ByteArray? {
+        val out = ByteArray(a.size)
+        for (n in 0 until a.chunks) {
+            val part = chunk(n) ?: return null
+            part.copyInto(out, n * Attachment.ROOM)
+            part.fill(0)
+        }
+        return out
+    }
+
+    private suspend fun chunk(m: Message, n: Int): ByteArray? {
+        val a = m.attachment!!
+        val kept = a.kept ?: return chunk(a, n)
+        if (!album.holds(m.contact, m.id, m.outgoing, kept.slots)) return null
+        val res = request(Request.PhotoRead(kept.slots[n])) as? Response.Chunk ?: throw LinkLost()
+        return a.open(n, Attachment.unwrap(kept, n, res.data))
+    }
+
+    /** 전달용 자리에 있는 조각. */
+    private suspend fun chunk(a: Attachment, n: Int): ByteArray? = when (val res = request(Request.ParcelRead(a.parcel, n))) {
+        is Response.Chunk -> a.open(n, res.data)
+        Response.Gone -> null
+        else -> throw LinkLost()
+    }
+
+    /**
+     * 전달용 자리에 있는 사진을 내 자리로 옮긴다. 칸을 폰 DB에 먼저 적고, 메시지는 부른 쪽이 그 뒤에 보관함에 쓴다.
+     * 이미 만료됐으면 옮기지 않은 그대로 돌려준다.
+     */
+    private suspend fun keepPhoto(contact: Long, id: Id, a: Attachment, mine: Boolean): Attachment {
+        val slots = album.reserve(contact, id, mine, a.chunks)
+        probe.at(Step.PHOTO_RESERVED)
+        val kept = Attachment.Kept(randomBytes(Limits.ALBUM_KEY), slots)
+        return when (request(Request.PhotoKeep(a.parcel, kept.key, slots))) {
+            Response.Ok -> a.keptIn(kept).also { probe.at(Step.PHOTO_KEPT) }
+            Response.Gone -> a
+            else -> throw LinkLost()
+        }
+    }
+
+    /** 이 상대와 주고받은 사진을 서버에서 덮어쓴다. 상대의 자리에 있는 것은 그대로다. */
+    private suspend fun wipePhotos(contact: Long) {
+        val slots = album.slots(contact)
+        if (slots.isEmpty()) return
+        ok(Request.PhotoWipe(slots))
+        probe.at(Step.PHOTOS_WIPED)
+        album.forget(contact)
+    }
+
+    private fun remember(contact: Long, id: Id, data: ByteArray) {
+        loaded.getOrPut(contact) { HashMap() }.put(id, data)?.fill(0)
+    }
+
+    private fun unload(contact: Long) {
+        loaded.remove(contact)?.values?.forEach { it.fill(0) }
     }
 
     // 첫 연결
@@ -695,11 +890,26 @@ class Engine(
         burns.remove(conflict.contact)
         waiting.remove(conflict.contact)
         held.remove(conflict.contact)
+        unload(conflict.contact)
+        wipePhotos(conflict.contact)
         vault.delete(conflict.contact)
         invites.cancelConflict(conflict)
     }
 
     // 형식
+
+    private fun encode(m: Message) = m.attachment?.let { ByteWriter().i64(m.time).raw(it.encode()).done() } ?: encodeText(m.time, m.text)
+
+    private fun decode(kind: Kind, plain: ByteArray): Triple<Long, String, Attachment?>? {
+        if (kind == Kind.NORMAL || kind == Kind.BURN) return decodeText(plain)?.let { (time, text) -> Triple(time, text, null) }
+        return try {
+            val r = ByteReader(plain)
+            val a = Triple(r.i64(), "", Attachment.decode(r.raw(r.remaining)))
+            a.takeUnless { kind == Kind.BURN_ATTACHMENT && a.third.type == Attachment.Type.FILE }
+        } catch (_: MalformedException) {
+            null
+        }
+    }
 
     private fun encodeText(time: Long, text: String) = ByteWriter().i64(time).raw(text.toByteArray()).done()
 
@@ -715,7 +925,7 @@ class Engine(
         }
     }
 
-    private fun Message.with(status: Status) = Message(id, contact, outgoing, status, time, text, burn)
+    private fun Message.with(status: Status) = Message(id, contact, outgoing, status, time, text, burn, attachment)
 
     companion object {
         /** UTF-8 바이트. 한글로 약 4,000자다. */
@@ -724,6 +934,11 @@ class Engine(
 
         /** 한 상대에게서 하루에 받아 보관함에 쓰는 바이트. 보관함의 약 8분의 1이다. */
         internal const val DAILY_INTAKE = 256L shl 10
+
+        const val MAX_FILE = Attachment.MAX_FILE
+
+        /** 한 상대가 하루에 내 사진 자리에서 쓸 수 있는 칸. 절반이다. */
+        internal const val DAILY_PHOTOS = Limits.ALBUM_SLOTS / 2
         internal const val RESEND_MS = 7 * DAY_MS
 
         /** 상대가 7일째에 꺼내고 그 "받음"이 다시 7일 머물 수 있다. */

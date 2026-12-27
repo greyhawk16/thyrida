@@ -30,7 +30,7 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
     val (dirArg, port, invites, needles) = args
     val dir = Files.createDirectories(Path(dirArg))
     val url = "ws://127.0.0.1:$port/v1"
-    val core = Core(dir.resolve("server"), parcelCapacity = 64)
+    val core = Core(dir.resolve("server"), capacity = 8, parcelCapacity = 1024)
     startServer(core, port.toInt()).start()
     fun note(kind: String, value: ByteArray) = Path(needles).appendText("$kind ${value.hex()}\n")
 

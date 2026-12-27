@@ -53,6 +53,12 @@
                 android:value="Waits for new messages from a self-hosted server without push services" />
         </service>
 
+        <!-- 사진이나 파일을 고르는 1분 동안만 뜬다. 그동안 앱이 얼지 않아야 제때 잠글 수 있다. -->
+        <service
+            android:name=".Picking"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
         <receiver
             android:name=".AlertStarter"
             android:exported="false"

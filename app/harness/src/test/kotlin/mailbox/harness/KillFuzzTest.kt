@@ -3,6 +3,7 @@ package mailbox.harness
 import kotlinx.coroutines.runBlocking
 import mailbox.core.Invite
 import mailbox.core.LinkLost
+import mailbox.core.Message
 import mailbox.core.BurnStopped
 import mailbox.core.OutboxFull
 import mailbox.core.Status
@@ -107,6 +108,15 @@ private class Scenario(seed: Int) : AutoCloseable {
 
     private val sent = LinkedHashMap<String, Sent>()
 
+    /** 보낸 사진. 열쇠는 사진의 내용이다. */
+    private class SentPhoto(val from: Phone, val to: Phone) {
+        var accepted = false
+        var burn = false
+        var optional = false
+    }
+
+    private val photos = LinkedHashMap<String, SentPhoto>()
+
     /** 각자 지운 대화에 있던 말. 다시 나타나면 안 된다. */
     private val gone = phones.associateWith { HashSet<String>() }
 
@@ -174,16 +184,18 @@ private class Scenario(seed: Int) : AutoCloseable {
         val peer = (phones - p).random(rnd)
         world.now += rnd.nextLong(60_000)
         when (rnd.nextInt(100)) {
-            in 0 until 45 -> online(p) { send(p, peer) }
+            in 0 until 35 -> online(p) { send(p, peer) }
+            in 35 until 45 -> online(p) { sendPhoto(p, peer) }
             in 45 until 75 -> online(p) { p.engine.sync() }
             in 75 until 80 -> online(p) { p.contact(peer.name)?.let { p.engine.openConversation(it.id) } }
             in 80 until 84 -> p.contact(peer.name)?.let { p.engine.closeConversation(it.id) }
-            in 84 until 90 -> online(p) {
+            in 84 until 89 -> online(p) {
                 val c = p.contact(peer.name)?.takeIf { it.connected } ?: return@online
                 if (rnd.nextBoolean()) p.engine.openConversation(c.id)
                 p.engine.setBurn(c.id, rnd.nextBoolean())
             }
-            in 90 until 92 -> online(p) { delete(p, peer) }
+            in 89 until 91 -> online(p) { delete(p, peer) }
+            91 -> online(p) { p.contact(peer.name)?.takeIf { it.connected }?.let { p.engine.setPhotoWeek(it.id, rnd.nextInt(4) == 0) } }
             in 92 until 95 -> p.engine.disconnect()
             in 95 until 97 -> p.restart(lingering = rnd.nextBoolean())
             else -> world.restartServer()
@@ -216,10 +228,57 @@ private class Scenario(seed: Int) : AutoCloseable {
         s.burn = p.engine.burnMessages(c.id).any { it.id == id }
     }
 
+    private suspend fun sendPhoto(p: Phone, peer: Phone) {
+        val c = p.contact(peer.name)?.takeIf { it.connected } ?: return
+        p.engine.openConversation(c.id)
+        val name = "photo${seq++}"
+        val content = (name + "|" + "y".repeat(rnd.nextInt(1, 150_000))).toByteArray()
+        val s = SentPhoto(p, peer)
+        photos[name] = s
+        val id = try {
+            p.engine.send(p.engine.uploadPhoto(c.id, name.toByteArray(), content, 100, 100))
+        } catch (_: OutboxFull) {
+            photos.remove(name)
+            return
+        } catch (_: BurnStopped) {
+            photos.remove(name)
+            p.engine.confirmBurnStopped(c.id)
+            return
+        }
+        s.accepted = true
+        s.burn = p.engine.burnMessages(c.id).any { it.id == id }
+    }
+
+    /** 이 사진의 이름. 지워졌으면 null이고, 다른 사진의 내용이 섞이면 실패한다. */
+    private suspend fun Phone.photoName(m: Message): String? {
+        val photo = engine.photo(m, full = true) ?: return null
+        val name = photo.preview.decodeToString()
+        val full = photo.full!!.decodeToString()
+        check(full.startsWith("$name|") && full.drop(name.length + 1).all { it == 'y' }) { "사진이 깨짐 $name" }
+        check(engine.photo(m, full = false)!!.preview.decodeToString() == name)
+        return name
+    }
+
+    private suspend fun verifyPhotos() {
+        val found = phones.associateWith { p -> (phones - p).associateWith { q -> p.fullHistory(q.name).filter { it.attachment != null } } }
+        for ((name, s) in photos) {
+            if (!s.accepted || s.burn || s.optional) continue
+            val got = found.getValue(s.to).getValue(s.from).filter { !it.outgoing }.mapNotNull { s.to.photoName(it) }.count { it == name }
+            val mine = found.getValue(s.from).getValue(s.to).filter { it.outgoing }.mapNotNull { s.from.photoName(it) }.count { it == name }
+            check(got == 1 && mine == 1) { "$name: 받은 쪽 $got, 보낸 쪽 $mine" }
+        }
+        // 어느 사진도 다른 사람과의 대화에 나타나지 않는다.
+        for ((p, chats) in found) for ((q, messages) in chats) for (m in messages) {
+            val s = photos[p.photoName(m) ?: continue] ?: continue
+            check(if (m.outgoing) s.from == p && s.to == q else s.from == q && s.to == p) { "다른 대화의 사진" }
+        }
+    }
+
     private suspend fun delete(p: Phone, peer: Phone) {
         val c = p.contact(peer.name) ?: return
         do { val more = p.engine.loadOlder() } while (more)
-        val visible = p.engine.history(c.id).map { it.text }
+        val visible = p.engine.history(c.id).filter { it.attachment == null }.map { it.text }
+        photos.values.filter { setOf(it.from, it.to) == setOf(p, peer) }.forEach { it.optional = true }
         sent.values.filter { it.from == p && it.to == peer }.forEach { it.optional = true }
         deleting.getValue(p) += visible
         p.engine.deleteConversation(c.id)
@@ -238,6 +297,7 @@ private class Scenario(seed: Int) : AutoCloseable {
         repeat(rnd.nextInt(60, 260)) { step() }
         settle()
         verify()
+        verifyPhotos()
         removeOne()
         tally.normal = sent.values.count { it.burn == false }
         tally.burn = sent.values.count { it.burn == true }
@@ -287,13 +347,13 @@ private class Scenario(seed: Int) : AutoCloseable {
         }
         val history = phones.associateWith { p -> (phones - p).associateWith { q -> p.fullHistory(q.name) } }
         for (p in phones) {
-            val all = history.getValue(p).values.flatten()
+            val all = history.getValue(p).values.flatten().filter { it.attachment == null }
             val twice = all.groupBy { it.text }.filterValues { it.size > 1 }.keys
             check(twice.isEmpty()) { "${p.name}: 중복 ${twice.map(::label)}" }
             val back = all.map { it.text }.filter { it in gone.getValue(p) }
             check(back.isEmpty()) { "${p.name}: 지운 말이 되살아남 ${back.map(::label)}" }
             for ((q, messages) in history.getValue(p)) {
-                val order = messages.filter { !it.outgoing }.map { number(it.text) }
+                val order = messages.filter { !it.outgoing && it.attachment == null }.map { number(it.text) }
                 check(order == order.sorted()) { "${q.name}->${p.name} 순서 뒤바뀜 $order" }
             }
         }

@@ -121,6 +121,8 @@ internal enum class Kind(val code: Int) {
     OFFER(5),
     HELLO(6),
     WELCOME(7),
+    ATTACHMENT(8),
+    BURN_ATTACHMENT(9),
 }
 
 /**

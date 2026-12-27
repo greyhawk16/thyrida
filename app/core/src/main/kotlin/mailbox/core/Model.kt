@@ -31,6 +31,8 @@ class Message(
     val time: Long,
     val text: String,
     val burn: Boolean,
+    /** 사진이나 파일. 있으면 [text]는 비어 있다. */
+    val attachment: Attachment? = null,
 )
 
 class Contact(
@@ -43,6 +45,10 @@ class Contact(
     val burn: Boolean,
     /** 바꾼 설정을 상대가 아직 확인하지 않았다. */
     val burnPending: Boolean,
+    /** 이제부터 주고받는 사진이 7일 뒤 양쪽에서 사라지게 내가 켰다. 나만 끌 수 있다. */
+    val photoWeek: Boolean,
+    /** 상대가 같은 것을 켰다. */
+    val photoWeekByPeer: Boolean,
     /** 켜져 있던 burn-after-read를 상대가 껐다. [Engine.confirmBurnStopped]를 부르거나 다시 켜야 보낼 수 있다. */
     val burnStopped: Boolean,
     /** 열지 않은 burn-after-read 메시지가 있다. */
@@ -160,3 +166,9 @@ class BurnStopped : Exception("peer turned burn-after-read off")
 
 /** "보내는 중"인 메시지가 너무 많다. */
 class OutboxFull : Exception("too many unsent messages")
+
+/** 서버에 사진이나 파일을 올릴 자리가 없거나, 오늘 올릴 수 있는 양을 다 썼다. */
+class NoRoom : Exception("no room for attachments")
+
+/** 사라지는 메시지로는 파일을 보낼 수 없다. */
+class FileInBurn : Exception("no files in burn-after-read")

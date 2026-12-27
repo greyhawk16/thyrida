@@ -17,7 +17,7 @@ import kotlin.random.asKotlinRandom
  * 조각은 미리 무작위 값으로 채운 파일 하나에 제자리에서 쓰고 덮는다. 파일로 만들었다 지우면 내용이 볼륨의 빈 공간에 남는다.
  * DB에는 번호, 만료 날짜, 어느 칸을 쓰는지만 둔다.
  */
-class Parcels(dir: Path, capacity: Int) : AutoCloseable {
+class Parcels(dir: Path, capacity: Int, fill: Boolean = true) : AutoCloseable {
     private val path = dir.resolve("parcels.db")
     private val db: Connection = openSqlite(path)
     private val file: FileChannel
@@ -32,7 +32,7 @@ class Parcels(dir: Path, capacity: Int) : AutoCloseable {
         val draft = dir.resolve("parcels.bin.new")
         Files.deleteIfExists(draft)
         if (!Files.exists(space)) {
-            createRandomFile(draft, capacity * SLOT)
+            createRandomFile(draft, capacity * SLOT, fill)
             Files.move(draft, space, ATOMIC_MOVE)
             syncDir(dir.toAbsolutePath())
         }
@@ -41,7 +41,7 @@ class Parcels(dir: Path, capacity: Int) : AutoCloseable {
         count = (file.size() / SLOT).toInt()
     }
 
-    /** 조각 [chunks]개의 자리를 잡는다. 응답이 끊겨 같은 요청이 다시 오면 그대로 둔다. 자리가 없으면 false. */
+    /** 조각 [chunks]개의 자리를 잡는다. 이미 있는 번호면 그대로 둔다. 자리가 없으면 false. */
     @Synchronized
     fun open(id: Id, chunks: Int, expiresDay: Long): Boolean {
         size(id)?.let { return it == chunks }
@@ -109,7 +109,9 @@ class Parcels(dir: Path, capacity: Int) : AutoCloseable {
         written = false
     }
 
-    private fun size(id: Id) = db.query("SELECT chunks FROM parcel WHERE id = ?", id.bytes) { it.getInt(1) }.firstOrNull()
+    /** 자리를 잡은 조각 수. 없으면 null. */
+    @Synchronized
+    fun size(id: Id) = db.query("SELECT chunks FROM parcel WHERE id = ?", id.bytes) { it.getInt(1) }.firstOrNull()
     private fun slot(id: Id, n: Int) =
         db.query("SELECT slot, ready FROM chunk WHERE parcel = ? AND n = ?", id.bytes, n) { it.getInt(1) to (it.getInt(2) == 1) }.firstOrNull()
 

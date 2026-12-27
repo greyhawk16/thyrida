@@ -27,6 +27,8 @@ class Core(
     capacity: Int = Limits.MAX_MEMBERS,
     parcelCapacity: Int = Limits.PARCEL_CAPACITY,
     dailyParcels: Long = Limits.DAILY_PARCELS,
+    /** 사진 자리를 무작위 값으로 채울지. 시험에서만 끈다. */
+    fill: Boolean = true,
 ) : AutoCloseable {
     val members: Members
     val mailboxes: Mailboxes
@@ -49,9 +51,9 @@ class Core(
 
     init {
         Files.createDirectories(dir)
-        members = Members(dir, hook, destroyHook, capacity)
+        members = Members(dir, hook, destroyHook, capacity, fill)
         mailboxes = Mailboxes(dir.resolve("mail.db"))
-        parcels = Parcels(dir, parcelCapacity)
+        parcels = Parcels(dir, parcelCapacity, fill)
     }
 
     private fun today() = TimeUnit.MILLISECONDS.toDays(clock())
@@ -86,6 +88,11 @@ class Core(
             val total = (sent[member] ?: 0) + bytes
             if (total <= limit) sent[member] = total
             return total <= limit
+        }
+
+        @Synchronized
+        fun giveBack(member: Id, bytes: Long) {
+            sent.computeIfPresent(member) { _, n -> (n - bytes).coerceAtLeast(0) }
         }
     }
 
@@ -163,8 +170,13 @@ class Core(
                 }
                 is Request.ParcelOpen -> {
                     if (req.chunks !in 1..Limits.PARCEL_CHUNKS_MAX) return Response.Refused
-                    if (!parcelQuota.take(me, req.chunks.toLong() * Limits.PARCEL_CHUNK)) return Response.MailboxFull
-                    if (parcels.open(req.parcel, req.chunks, today() + Limits.MAIL_TTL_DAYS)) Response.Ok else Response.MailboxFull
+                    // 응답이 끊겨 다시 온 요청이다. 하루 한도를 두 번 깎지 않는다.
+                    parcels.size(req.parcel)?.let { return if (it == req.chunks) Response.Ok else Response.Refused }
+                    val bytes = req.chunks.toLong() * Limits.PARCEL_CHUNK
+                    if (!parcelQuota.take(me, bytes)) return Response.MailboxFull
+                    if (parcels.open(req.parcel, req.chunks, today() + Limits.MAIL_TTL_DAYS)) return Response.Ok
+                    parcelQuota.giveBack(me, bytes)
+                    Response.MailboxFull
                 }
                 is Request.ParcelWrite -> {
                     if (req.data.size != Limits.PARCEL_CHUNK) return Response.Refused
@@ -173,6 +185,16 @@ class Core(
                 is Request.ParcelRead -> parcels.read(req.parcel, req.n)?.let(Response::Chunk) ?: Response.Gone
                 is Request.ParcelDelete -> {
                     parcels.delete(req.parcel)
+                    Response.Ok
+                }
+                is Request.PhotoKeep -> {
+                    if (req.key.size != Limits.ALBUM_KEY || !photoSlots(req.slots)) return Response.Refused
+                    if (members.keepPhoto(me, req.slots, req.key) { parcels.read(req.parcel, it) }) Response.Ok else Response.Gone
+                }
+                is Request.PhotoRead -> if (photoSlots(listOf(req.slot))) Response.Chunk(members.photo(me, req.slot)) else Response.Refused
+                is Request.PhotoWipe -> {
+                    if (!photoSlots(req.slots)) return Response.Refused
+                    members.wipePhotos(me, req.slots)
                     Response.Ok
                 }
                 Request.VaultHead -> Response.Vault(members.vault(me).tag, emptyList())
@@ -191,6 +213,9 @@ class Core(
                 }
             }
         }
+
+        private fun photoSlots(slots: List<Int>) =
+            slots.size in 1..Limits.ALBUM_SLOTS && slots.distinct().size == slots.size && slots.all { it < Limits.ALBUM_SLOTS }
 
         private fun auth(req: Request.Auth): Response {
             if (!members.verify(req.member, authPayload(challenge, req.member), req.signature)) return Response.Refused

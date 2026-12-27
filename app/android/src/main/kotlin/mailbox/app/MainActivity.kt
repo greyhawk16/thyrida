@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         shown?.let { timer.removeCallbacks(it.leave) }
         shown = this
+        // 화면이 새로 만들어지면 고른 것이 돌아오지 않는다. 그때도 잠그는 시간은 되돌린다.
+        Picking.end(this)
         checkDebugging()
         onUserInteraction()
     }
@@ -114,7 +116,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // 다시 열면 새 화면이 먼저 나타난 뒤에 이 화면이 멈추기도 한다.
-        if (!isChangingConfigurations && shown === this) timer.postDelayed(leave, LEAVE_MS)
+        if (!isChangingConfigurations && shown === this) timer.postDelayed(leave, Picking.leaveMs)
     }
 
     override fun onUserInteraction() {
@@ -142,7 +144,6 @@ class MainActivity : ComponentActivity() {
         /** 마지막으로 보인 화면. 뒤로 갔다가 다시 열면 화면이 새로 만들어지므로, 앞의 화면이 건 잠금 예약을 취소하는 데 쓴다. */
         var shown: MainActivity? = null
         val timer = Handler(Looper.getMainLooper())
-        const val LEAVE_MS = 5_000L
         const val IDLE_MS = 5 * 60_000L
     }
 }

@@ -19,7 +19,7 @@ import kotlin.io.path.appendText
 fun main(args: Array<String>) {
     val (step, dir, list) = args
     val secrets = Path(list)
-    Core(Path(dir), { now }, capacity = 8, parcelCapacity = 64).use { core -> if (step == "use") use(core, secrets) else destroy(core) }
+    Core(Path(dir), { now }, capacity = 3, parcelCapacity = 64).use { core -> if (step == "use") use(core, secrets) else destroy(core) }
 }
 
 private var now = System.currentTimeMillis()

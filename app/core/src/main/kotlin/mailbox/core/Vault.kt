@@ -253,8 +253,10 @@ internal class Vault(private val store: LocalStore, private val probe: Probe) {
             pending.sent -> Status.SENT
             else -> Status.SENDING
         }
-        val text = String(sorted.fold(ByteArray(0)) { acc, r -> acc + r.data })
-        return Message(first.id, first.contact, first.outgoing, status, first.time, text, burn = false)
+        val data = sorted.fold(ByteArray(0)) { acc, r -> acc + r.data }
+        val attachment = if (Attachment.isRecord(data)) Attachment.ofRecord(data) else null
+        val text = if (attachment == null) String(data) else ""
+        return Message(first.id, first.contact, first.outgoing, status, first.time, text, burn = false, attachment)
     }
 
     /**
