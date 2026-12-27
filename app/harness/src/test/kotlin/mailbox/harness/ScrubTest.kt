@@ -71,7 +71,7 @@ class ScrubTest {
             "docx-attached-template", "docx-comment-dateutc", "docx-sharepoint-customxml", "docx-signature", "pptx-changesinfo", "xlsx-external-link", "xlsx-pivot-refreshedby",
             "heic-free", "jpg-app14-tail", "mp3-ape-then-id3end", "mp3-id3-middle", "mp3-lyrics3", "mp4-free-in-moov", "mp4-gps-in-mdat",
             "pdf-after-eof", "pdf-flate-dct", "pdf-info-direct", "pdf-quartz-indirect-info", "pdf-obj-tight",
-            "docx-vml-title", "mp3-cut-last-frame", "mp4-free-in-stsd", "ods-scenario", "xlsx-note-prefix", "xlsx-personal-view", "xlsx-scenario",
+            "docx-vml-title", "mp3-cut-last-frame", "mp3-nul-040", "mp3-nul-120", "mp4-free-in-stsd", "ods-scenario", "xlsx-note-prefix", "xlsx-personal-view", "xlsx-scenario",
         )
         assertEquals(expected, cleaned)
     }

@@ -14,6 +14,7 @@ import mailbox.core.AtomicStateFile
 import mailbox.core.Access
 import mailbox.core.Engine
 import mailbox.core.EngineEvents
+import mailbox.core.KeysGone
 import mailbox.core.KtorLink
 import mailbox.core.LinkListener
 import mailbox.core.Lock
@@ -232,7 +233,7 @@ class PhoneTest {
         assertEquals(Lock.State.NEW, phone.lock.state())
         // 누가 파일을 미리 복사해 두었다가 되돌려 놓아도 키가 없어 열 수 없다.
         phone.state.writeBytes(oldState)
-        assertThrows(IllegalStateException::class.java) { phone.lock.state() }
+        assertThrows(KeysGone::class.java) { phone.lock.state() }
         Unit
     }
 

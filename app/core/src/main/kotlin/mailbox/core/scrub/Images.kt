@@ -158,16 +158,17 @@ private fun riff(d: ByteArray, keep: Set<String>): ByteArray {
 
 /** 소리 조각(프레임)만 이어 붙인다. 곡 이름과 부른 사람, 앨범 그림처럼 그 앞뒤와 사이에 낀 것은 모두 빠진다. */
 internal fun cleanMp3(d: ByteArray): Done {
+    val end = soundEnd(d)
     val out = ByteArrayOutputStream(d.size)
     var at = 0
     var kind = -1
     var frames = 0
-    while (at + 4 <= d.size) {
+    while (at + 4 <= end) {
         val n = mp3Frame(d, at)
         val here = if (n == null) -1 else d.u16(at) and 0xFFFE shl 8 or (d.u8(at + 2) and 0x0C)
         // 우연히 프레임처럼 보이는 바이트를 거르려고, 앞뒤 프레임과 종류가 같은지 본다.
         val next = if (n == null) null else at + n
-        val fits = next != null && next <= d.size && (kind == here || kind == -1) && afterFrame(d, next, first = kind == -1)
+        val fits = next != null && next <= end && (kind == here || kind == -1) && afterFrame(d, next, end, first = kind == -1)
         if (fits) {
             out.write(d, at, n!!)
             kind = here
@@ -184,9 +185,24 @@ internal fun cleanMp3(d: ByteArray): Done {
 }
 
 /** 프레임 뒤에 올 수 있는 것. 그 밖의 것이 오면 잘린 프레임이 뒤의 곡 정보까지 덮은 것이다. */
-private fun afterFrame(d: ByteArray, at: Int, first: Boolean) =
-    at + 4 <= d.size && mp3Frame(d, at) != null ||
-        !first && (at == d.size || d[at] == 0.toByte() || listOf("TAG", "ID3", "APETAGEX", "LYRICSBEGIN").any { d.hasText(at, it) })
+private fun afterFrame(d: ByteArray, at: Int, end: Int, first: Boolean) =
+    at + 4 <= end && mp3Frame(d, at) != null ||
+        !first && ((at until end).all { d[it] == 0.toByte() } || listOf("TAG", "ID3", "APETAGEX", "LYRICSBEGIN").any { d.hasText(at, it) })
+
+/** 파일 끝에 붙은 곡 정보가 시작하는 자리. */
+private fun soundEnd(d: ByteArray): Int {
+    var end = d.size
+    if (end >= 128 && d.hasText(end - 128, "TAG")) end -= 128
+    if (end >= 15 && d.hasText(end - 9, "LYRICS200")) {
+        val size = d.text(end - 15, 6).toIntOrNull()
+        if (size != null && size in 0..end - 15) end -= 15 + size
+    }
+    if (end >= 32 && d.hasText(end - 32, "APETAGEX")) {
+        val size = (3 downTo 0).fold(0L) { n, i -> n shl 8 or d.u8(end - 20 + i).toLong() }
+        if (size in 32..end) end -= size.toInt()
+    }
+    return end
+}
 
 private val MP3_RATES = listOf(
     listOf(32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
