@@ -1225,7 +1225,7 @@ class ScreenTest {
         joinAndOpen()
         meetFriend()
         val room = runBlocking {
-            friend.createRoom("산악회", "지우개").also { friend.inviteToRoom(it, friend.contacts().single().id) }
+            friend.createRoom("산악회", "지우개", true).also { friend.inviteToRoom(it, friend.contacts().single().id) }
         }
         see("님이 보낸 방 초대")
         tap("산악회")
@@ -1292,6 +1292,10 @@ class ScreenTest {
         tap("채팅 막기")
         see("채팅 막힘")
         compose.waitUntil(10_000) { !friendRoom().canTalk }
+        // 처음에는 부방장을 두지 않는 방이다. 방장이 켜야 올릴 수 있다.
+        gone("부방장 수: 3명까지")
+        compose.onAllNodes(isToggleable())[1].performScrollTo().performClick()
+        see("부방장 수: 3명까지")
         tap("지우개 (지우)")
         tap("부방장으로 올리기")
         compose.waitUntil(10_000) { friendRoom().role == mailbox.core.RoomRole.VICE }
@@ -1315,7 +1319,7 @@ class ScreenTest {
         joinAndOpen()
         meetFriend()
         val room = runBlocking {
-            friend.createRoom("산악회", "지우개").also { friend.inviteToRoom(it, friend.contacts().single().id) }
+            friend.createRoom("산악회", "지우개", true).also { friend.inviteToRoom(it, friend.contacts().single().id) }
         }
         tap("산악회")
         field("방에서 쓸 내 이름").performTextInput("나무")

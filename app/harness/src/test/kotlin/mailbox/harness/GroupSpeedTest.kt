@@ -54,7 +54,7 @@ class GroupSpeedTest {
         val phones = listOf(a) + guests
         phones.forEach { it.connect() }
         var t = System.nanoTime()
-        val ra = a.engine.createRoom("큰 방", "P0")
+        val ra = a.engine.createRoom("큰 방", "P0", true)
         val rooms = HashMap<Phone, Long>().apply { put(a, ra) }
         for (g in guests) {
             link(a, g)
@@ -119,7 +119,7 @@ class GroupSpeedTest {
         listOf(a, b, c).forEach { it.connect() }
         link(a, b)
         link(a, c)
-        val ra = a.engine.createRoom("오래된 방", "A")
+        val ra = a.engine.createRoom("오래된 방", "A", true)
         a.engine.inviteToRoom(ra, a.id("b"))
         b.engine.sync()
         val rb = b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "오래된 방", "B")

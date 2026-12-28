@@ -74,14 +74,22 @@ fun NewRoomPage(session: Session) = PageFrame(tr("방 만들기"), session::back
     val room = remember { TextFieldState() }
     val me = remember { TextFieldState() }
     var busy by remember { mutableStateOf(false) }
+    var vices by remember { mutableStateOf(false) }
     Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
         Note(tr("여러 사람이 함께 이야기하는 방이에요. 만든 사람이 방장이 되고, 연결된 상대를 초대할 수 있어요. 지금은 글만 주고받을 수 있어요."))
         RoomNameField(room, tr("방 이름"))
         RoomNameField(me, tr("방에서 쓸 내 이름"))
         Note(tr("방 이름은 초대받는 사람에게 보이고, 내 이름은 방의 모든 사람에게 보여요."))
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(tr("부방장 두기"))
+                Note(tr("부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 3명까지 둘 수 있어요. 끄면 방장 혼자 관리하고, 나중에 바꿀 수 있어요."))
+            }
+            Switch(vices, { vices = it })
+        }
         WideButton(tr("만들기"), !busy && room.text.isNotBlank() && me.text.isNotBlank()) {
             busy = true
-            session.createRoom(room.text.toString().trim(), me.text.toString().trim())
+            session.createRoom(room.text.toString().trim(), me.text.toString().trim(), vices)
         }
     }
 }
@@ -294,13 +302,35 @@ fun RoomInfoPage(view: View, session: Session, id: Long) {
                 }
                 if (active && room.role == RoomRole.OWNER) {
                     val vices = room.members.count { it.role == RoomRole.VICE }
+                    var asking by remember { mutableStateOf(false) }
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(tr("부방장 수: {0}명까지", room.viceLimit))
-                            Note(tr("부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 5명까지 둘 수 있어요."))
+                            Text(tr("부방장 두기"))
+                            Note(tr("부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 3명까지 둘 수 있어요."))
                         }
-                        TextButton({ session.setViceLimit(id, room.viceLimit - 1) }, enabled = room.viceLimit > vices) { Text(tr("줄이기")) }
-                        TextButton({ session.setViceLimit(id, room.viceLimit + 1) }, enabled = room.viceLimit < Rules.MAX_VICES) { Text(tr("늘리기")) }
+                        // 부방장이 있을 때 끄면 그 사람들을 내려야 하므로 먼저 묻는다.
+                        Switch(room.viceLimit > 0 || vices > 0, { on -> if (on || vices == 0) session.allowVices(id, on) else asking = true })
+                    }
+                    if (room.viceLimit > 0) {
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Text(tr("부방장 수: {0}명까지", room.viceLimit), Modifier.weight(1f))
+                            TextButton({ session.setViceLimit(id, room.viceLimit - 1) }, enabled = room.viceLimit > maxOf(vices, 1)) { Text(tr("줄이기")) }
+                            TextButton({ session.setViceLimit(id, room.viceLimit + 1) }, enabled = room.viceLimit < Rules.MAX_VICES) { Text(tr("늘리기")) }
+                        }
+                    }
+                    if (asking) {
+                        AlertDialog(
+                            onDismissRequest = { asking = false },
+                            title = { Text(tr("부방장을 두지 않을까요?")) },
+                            text = { Text(tr("지금 부방장 {0}명이 참여자로 내려가요. 방에는 그대로 남아요.", vices)) },
+                            confirmButton = {
+                                TextButton({
+                                    asking = false
+                                    session.allowVices(id, false)
+                                }) { Text(tr("내리고 끄기")) }
+                            },
+                            dismissButton = { TextButton({ asking = false }) { Text(tr("취소")) } },
+                        )
                     }
                 }
                 if (active && room.role == RoomRole.OWNER) {

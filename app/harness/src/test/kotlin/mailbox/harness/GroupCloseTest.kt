@@ -49,7 +49,7 @@ class GroupCloseTest {
     private fun started(body: suspend () -> Unit) = runBlocking {
         phones.forEach { it.connect() }
         for (p in listOf(b, c, d)) link(a, p)
-        ra = a.engine.createRoom("모임", "A")
+        ra = a.engine.createRoom("모임", "A", true)
         rb = admit(b)
         rc = admit(c)
         rd = admit(d)

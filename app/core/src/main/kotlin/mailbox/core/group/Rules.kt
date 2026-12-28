@@ -49,7 +49,7 @@ object Rules {
     const val MAX_VICE = 1000
 
     /** 부방장 수 한도의 최댓값. 부방장 줄마다 기록에 "본 기록"이 하나씩 붙으므로, 부방장이 많으면 기록이 커진다. */
-    const val MAX_VICES = 5
+    const val MAX_VICES = 3
 
     /**
      * 기록 하나가 가리킬 수 있는 나가기 기록의 수. 넘는 기록은 없는 것으로 친다.

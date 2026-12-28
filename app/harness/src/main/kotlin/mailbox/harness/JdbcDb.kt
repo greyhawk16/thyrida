@@ -16,6 +16,12 @@ class JdbcDb(path: Path, durable: Boolean = true) : Db {
         setPragma(SQLiteConfig.Pragma.SECURE_DELETE, "true")
     }.createConnection("jdbc:sqlite:$path")
 
+    init {
+        settle()
+    }
+
+    override fun settle() = c.createStatement().use { s -> s.executeQuery("PRAGMA wal_checkpoint(TRUNCATE)").use { } }
+
     override fun <T> tx(body: () -> T): T {
         check(c.autoCommit) { "nested transaction" }
         c.autoCommit = false

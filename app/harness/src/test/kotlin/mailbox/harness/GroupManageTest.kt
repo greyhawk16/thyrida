@@ -49,7 +49,7 @@ class GroupManageTest {
     private fun started(body: suspend () -> Unit) = runBlocking {
         phones.forEach { it.connect() }
         for (p in listOf(b, c, d)) link(a, p)
-        ra = a.engine.createRoom("모임", "A")
+        ra = a.engine.createRoom("모임", "A", true)
         rb = admit(b)
         rc = admit(c)
         rd = admit(d)
@@ -266,8 +266,35 @@ class GroupManageTest {
         settle()
         assertTrue(d.lines(rd).contains("B: 남은 사람끼리"))
         // 보관함에서도 지워졌다. 새로 만든 방이 같은 번호를 물려받아도 예전 방의 글이 보이지 않는다.
-        val fresh = c.engine.createRoom("새 방", "C")
+        val fresh = c.engine.createRoom("새 방", "C", true)
         assertTrue(c.fullRoom(fresh).isEmpty())
+    }
+
+    @Test
+    @DisplayName("부방장을 두지 않는 방: 한도가 0이라 올리지 못하고, 방장이 켜면 올릴 수 있다. 끄면 부방장이 모두 참여자로 내려가고 방에 남는다")
+    fun withoutVices() = started {
+        val plain = a.engine.createRoom("방장 혼자 관리하는 방", "A", false)
+        assertEquals(0, a.room(plain).viceLimit)
+        a.engine.setVice(ra, a.who(ra, "B"), true)
+        a.engine.setVice(ra, a.who(ra, "C"), true)
+        settle()
+        // 부방장이 있으면 한도만 0으로 줄이지는 못한다.
+        refused { a.engine.setViceLimit(ra, 0) }
+        a.engine.allowVices(ra, false)
+        settle()
+        for ((p, r) in listOf(a to ra, b to rb, c to rc, d to rd)) {
+            assertEquals(0, p.room(r).viceLimit, p.name)
+            assertTrue(p.room(r).members.none { it.role == RoomRole.VICE }, p.name)
+            assertEquals(3, p.room(r).members.size, p.name)
+        }
+        assertEquals(RoomRole.MEMBER, b.room(rb).role)
+        refused { a.engine.setVice(ra, a.who(ra, "B"), true) }
+        refused { b.engine.removeFromRoom(rb, b.who(rb, "D")) }
+        a.engine.allowVices(ra, true)
+        a.engine.setVice(ra, a.who(ra, "D"), true)
+        settle()
+        assertEquals(Rules.MAX_VICES, c.room(rc).viceLimit)
+        assertEquals(RoomRole.VICE, d.room(rd).role)
     }
 
     @Test
@@ -368,7 +395,7 @@ class GroupManageTest {
         offline += listOf(c, d)
         listOf(a, b).forEach { it.connect() }
         link(a, b)
-        ra = a.engine.createRoom("모임", "A")
+        ra = a.engine.createRoom("모임", "A", true)
         rb = admit(b)
         assertFalse(a.room(ra).renewSoon)
         // 방장 줄을 3,590까지 미리 채운다. 앱이 썼을 것과 같은 기록이다.

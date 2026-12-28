@@ -25,6 +25,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.Socket
+import java.net.URI
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -113,7 +115,9 @@ class SpeedTest {
             say("19명에게 글 하나 보내기: 가운데 ${took[10] / 1_000_000} ms, 가장 긴 것 ${took.last() / 1_000_000} ms")
             engine.sendToRoom(room, BACKLOG_ASK)
         }
-        delay(10_000)
+        // 19명이 다 보내면 컴퓨터가 옆 포트를 연다. 그때까지 폰은 잠겨 있다.
+        val sent = URI(ServerInvite.decode(server).url).port + 1
+        until { runCatching { Socket("127.0.0.1", sent).close() }.isSuccess.takeIf { it } }
         opened { engine, unlocked ->
             val expected = (PEOPLE - 1) * BACKLOG_EACH
             engine.openRoom(room)
@@ -141,7 +145,7 @@ class SpeedTest {
         const val PEOPLE = 20
         const val BIG_ROOM = "큰 방"
         const val OLD_ROOM = "오래된 방"
-        const val OLD_ROOM_VICES = 5
+        const val OLD_ROOM_VICES = 3
         const val PHONE = "폰"
         const val BACKLOG_ASK = "밀린 글을 보내 줘"
         const val BACKLOG_EACH = 10

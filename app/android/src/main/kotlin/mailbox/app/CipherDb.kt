@@ -22,6 +22,11 @@ class CipherDb(file: File, key: ByteArray) : Db {
     init {
         // 끝난 트랜잭션은 바로 전원이 꺼져도 남아야 한다.
         listOf("journal_mode = WAL", "synchronous = FULL", "secure_delete = ON").forEach { pragma(it) }
+        settle()
+    }
+
+    override fun settle() {
+        pragma("wal_checkpoint(TRUNCATE)")
     }
 
     internal fun pragma(text: String): String? = db.rawQuery("PRAGMA $text", *arrayOf<Any?>()).use { if (it.moveToFirst()) it.getString(0) else null }

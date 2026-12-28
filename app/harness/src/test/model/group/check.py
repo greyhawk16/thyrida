@@ -79,7 +79,7 @@ def fuzz(seed,steps=50,cap=9):
             elif x<.87 and st.vices: A.write('demote',(rnd.choice(st.vices),))
             elif x<.91 and st.vices: A.write('kick',(rnd.choice(st.vices),))
             elif x<.95: A.write('pin')
-            elif x<.97: A.write('limit',(rnd.randint(len(st.vices),4),))
+            elif x<.97: A.write('limit',(rnd.randint(len(st.vices),3),))
         for _ in range(rnd.randint(0,3)): a,b=rnd.choice(list(apps)),rnd.choice(list(apps)); apps[b].recs.update(apps[a].recs)
     return apps,rnd
 def forge(rnd,recs,st,names,k):
