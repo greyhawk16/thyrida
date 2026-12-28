@@ -75,13 +75,49 @@ def fuzzed(seed):
         room.case(f'carry{k}',[r for r in recs if r.h!=l.h],[l])
     return room
 
+def crafted():
+    """무작위 방에서 잘 나오지 않는 경우를 손으로 만든다: 정원 다툼, 갈라진 부방장 줄, 방장의 나가기, 내보내기와 올리기가 겹친 때."""
+    room=Room('crafted'); App=check.App
+    def start(k,cap,vices): A=check.room(k,cap=cap,vices=vices); check.sync(A); return A
+    # 정원이 한 자리 남았을 때 부방장 둘이 동시에 들인다: 확정하지 않은 것끼리는 순번이 낮고 먼저 부방장이 된 쪽
+    A=start(5,6,2); A[1].write('add',('a1',)); A[1].write('add',('a2',)); mine=dict(A[1].recs); A[2].write('add',('b1',)); A[2].write('add',('b2',))
+    room.case('cap-race',list(mine.values())+list(A[2].recs.values()))
+    A[0].recs.update(A[2].recs); A[0].write('pin')                                   # 방장이 한쪽만 보고 확정하면 그쪽이 먼저다
+    room.case('cap-pinned',list(mine.values())+list(A[0].recs.values()))
+    A[0].recs.update(mine); A[0].write('pin'); room.case('cap-pinned-both',list(A[0].recs.values()))
+    # 정원이 찬 뒤에도 방장이 부방장으로 올린 사람은 밀려나지 않는다
+    A=start(5,6,2); A[1].write('add',('a1',)); mine=dict(A[1].recs); A[0].write('add',('x',)); room.case('cap-full',list(mine.values())+list(A[0].recs.values()))
+    A[0].write('promote',('a1',)); room.case('cap-full-named',list(mine.values())+list(A[0].recs.values()))
+    A[0].recs.update(mine); A[0].write('pin'); room.case('cap-full-named-pinned',list(A[0].recs.values()))
+    # 부방장이 자기 줄을 둘로 갈라 쓴다: 방장이 확정한 쪽만, 나갔으면 나가기 기록이 아는 쪽만 인정한다
+    A=start(6,20,1); base=dict(A[1].recs); x=A[1].write('kick',('m3',)); A[1].recs=dict(base); y=A[1].write('mute',('m4',True)); z=A[1].write('kick',('m5',))
+    both=list(base.values())+[x,y,z]; room.case('fork',both); room.case('fork-one',list(base.values())+[y,z])
+    o=App('m0',dict(base)); o.recs[x.h]=x; o.write('pin'); room.case('fork-pinned-x',both+list(o.recs.values()))
+    o=App('m0',dict(base)); o.recs[y.h]=y; o.write('pin'); room.case('fork-pinned-y',both+list(o.recs.values()))
+    v=App('m1',dict(base)); v.recs[x.h]=x; l=v.write('leave'); room.case('fork-left-x',both+[l])
+    v=App('m1',dict(base)); v.recs[y.h]=y; v.recs[z.h]=z; l2=v.write('leave'); room.case('fork-left-yz',both+[l2])
+    v=App('m1',dict(base)); v.recs[y.h]=y; l3=v.write('leave'); room.case('fork-left-y',both+[l3]); room.case('fork-left-twice',both+[l,l2])
+    room.case('fork-carry',both,[l])
+    # 방장이 쓴 나가기는 통하지 않는다. 방장은 방을 닫거나 없애서 나간다
+    A=start(4,20,1); l=A[0].write('leave'); room.case('owner-leave',list(A[0].recs.values())); room.case('owner-leave-carry',[r for r in A[0].recs.values() if r.h!=l.h],[l])
+    # 부방장이 내보내는 동시에 방장이 그 사람을 부방장으로 올렸다면 방장을 따라 남는다
+    A=start(5,20,1); k=A[1].write('kick',('m3',)); p=A[0].write('promote',('m3',)); room.case('kick-and-promote',list(A[0].recs.values())+[k])
+    A[1].recs.update(A[0].recs); k2=A[1].write('kick',('m3',)); room.case('kick-after-promote',list(A[1].recs.values()))
+    A[0].recs.update(A[1].recs); A[0].write('demote',('m3',)); A[1].recs.update(A[0].recs); k3=A[1].write('kick',('m3',)); room.case('kick-after-demote',list(A[1].recs.values()))
+    # 막기: 방장과 부방장이 동시에 바꾸면 방장, 부방장끼리는 먼저 된 사람, 보고 나서 바꾼 것은 나중 것
+    A=start(6,20,2); a=A[1].write('mute',('m4',True)); b=A[2].write('mute',('m4',False)); room.case('mute-vices',list(A[0].recs.values())+[a,b])
+    c=A[0].write('mute',('m4',False)); room.case('mute-owner',list(A[0].recs.values())+[a]); A[2].recs.update(A[0].recs); A[2].recs[a.h]=a
+    d=A[2].write('mute',('m4',True)); room.case('mute-later',list(A[2].recs.values())+[a])
+    e=A[1].write('all',(True,)); f=A[2].write('all',(False,)); room.case('all-one',list(A[2].recs.values())); room.case('all-vices',list(A[2].recs.values())+[e])
+    return room
+
 def rnd_cap(seed): return (9,9,9,5,20)[seed%5]
 
 if __name__=='__main__':
     out=[]
     for l in __doc__.strip().split('\n'): out.append(('# '+l).rstrip())
     old=sys.stdout; sys.stdout=sys.stderr
-    rooms=[scenarios()]+[fuzzed(seed) for seed in range(50)]
+    rooms=[scenarios()]+[fuzzed(seed) for seed in range(50)]+[crafted()]
     sys.stdout=old
     for r in rooms: r.dump(out)
     print('\n'.join(out))

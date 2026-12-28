@@ -6410,3 +6410,100 @@ case carry0 0-11,13-20 12
 = m0 3 20 m0,m2,m3,m4,m5 0,6,7,9,10 - - F F F - 0,1,2,3,4,5,6,7,8,9,10,11 -
 case carry1 0-17,19-20 18
 = m0 3 20 m0,m3,m4,m5,m7,m9,m10 0,7,9,10,15,19,20 m4,m7 - F F F - 0,1,2,3,4,5,6,7,8,9,10,11,13,14,15,16,17 19,20
+room crafted
+r 17cf9e317e5275f7 O m0 0 - - genesis 3 6
+r 89e116bb8e3b9dad O m0 1 17cf9e317e5275f7 - add m1
+r ae63882196144857 O m0 2 89e116bb8e3b9dad - add m2
+r 21948b5ddd54e31f O m0 3 ae63882196144857 - add m3
+r bdd165b4a77c0fd3 O m0 4 21948b5ddd54e31f - add m4
+r c137d9ce94b4762e O m0 5 bdd165b4a77c0fd3 - promote m1
+r d50b036df1523d63 O m0 6 c137d9ce94b4762e - promote m2
+r 3e61a42bcbbfd525 m1 m1 1 - O=d50b036df1523d63 add a1
+r 82ad2169bfea3990 m1 m1 2 3e61a42bcbbfd525 O=d50b036df1523d63 add a2
+r 0bab8241bab54925 m2 m2 1 - O=d50b036df1523d63 add b1
+r 416a5ae0dcd32978 m2 m2 2 0bab8241bab54925 O=d50b036df1523d63 add b2
+r 06fb0e4c9b6c5cec O m0 7 d50b036df1523d63 m2=416a5ae0dcd32978 pin
+r b59c9d56d9b76bc5 O m0 8 06fb0e4c9b6c5cec m1=82ad2169bfea3990,m2=416a5ae0dcd32978 pin
+r 7930d9d11a15d5cd O m0 7 d50b036df1523d63 - add x
+r 57b0b81bc04846dd O m0 8 7930d9d11a15d5cd - promote a1
+r 4ab41bc4b7658bba O m0 9 57b0b81bc04846dd m1=3e61a42bcbbfd525 pin
+r 0a2597c336a70e9a O m0 0 - - genesis 3 20
+r 3a4592f5d14680c4 O m0 1 0a2597c336a70e9a - add m1
+r 91336e3add851e4f O m0 2 3a4592f5d14680c4 - add m2
+r 91d7d4626f9288b9 O m0 3 91336e3add851e4f - add m3
+r 64faa77abb3032c9 O m0 4 91d7d4626f9288b9 - add m4
+r 4f7a279b0160aca3 O m0 5 64faa77abb3032c9 - add m5
+r 77ae34b523b99528 O m0 6 4f7a279b0160aca3 - promote m1
+r 7f8bfd72472f31bb m1 m1 1 - O=77ae34b523b99528 kick m3
+r 9288dd6fd08d3237 m1 m1 1 - O=77ae34b523b99528 mute m4 T
+r e7ecb0e1b3f40097 m1 m1 2 9288dd6fd08d3237 O=77ae34b523b99528 kick m5
+r 44ab4aa3d0db6ce4 O m0 7 77ae34b523b99528 m1=7f8bfd72472f31bb pin
+r 8a0873aa0421a705 O m0 7 77ae34b523b99528 m1=9288dd6fd08d3237 pin
+r 9057ef2cdd28b0e9 L m1 0 - O=77ae34b523b99528,m1=7f8bfd72472f31bb leave
+r 819108c599a8167e L m1 0 - O=77ae34b523b99528,m1=e7ecb0e1b3f40097 leave
+r 40219da9ee3c8328 L m1 0 - O=77ae34b523b99528,m1=9288dd6fd08d3237 leave
+r 969afc0d4448cf5b O m0 4 91d7d4626f9288b9 - promote m1
+r 816a0b028e2805ae L m0 0 - O=969afc0d4448cf5b leave
+r d968ea4ab8ecce79 O m0 5 64faa77abb3032c9 - promote m1
+r 26629a2298625075 O m0 6 d968ea4ab8ecce79 - promote m3
+r 4e7601d7aa4ea362 m1 m1 1 - O=d968ea4ab8ecce79 kick m3
+r 9a59fddaf1c784f7 m1 m1 2 4e7601d7aa4ea362 O=26629a2298625075 kick m3
+r 138923b34771df01 O m0 7 26629a2298625075 m1=9a59fddaf1c784f7 demote m3
+r 937aaae798b865b9 m1 m1 3 9a59fddaf1c784f7 O=138923b34771df01 kick m3
+r 78852c15e78ac6d6 O m0 7 77ae34b523b99528 - promote m2
+r 85f478488b92421a m1 m1 1 - O=78852c15e78ac6d6 mute m4 T
+r 4f260d94478154e9 m2 m2 1 - O=78852c15e78ac6d6 mute m4 F
+r 4e787aa828b625ee O m0 8 78852c15e78ac6d6 - mute m4 F
+r c10d786affb06724 m2 m2 2 4f260d94478154e9 O=4e787aa828b625ee,m1=85f478488b92421a mute m4 T
+r a3124d62053cab17 m2 m2 3 c10d786affb06724 O=4e787aa828b625ee,m1=85f478488b92421a all F
+r 2458bec8fd18c6ad m1 m1 2 85f478488b92421a O=78852c15e78ac6d6 all T
+case cap-race 0-10 -
+= m0 3 6 m0,m1,m2,m3,m4,a1 0,1,2,3,4,7 m1,m2 - F F F - 0,1,2,3,4,5,6 7,8,9,10
+case cap-pinned 0-11 -
+= m0 3 6 m0,m1,m2,m3,m4,b1 0,1,2,3,4,9 m1,m2 - F F F - 0,1,2,3,4,5,6,11 7,8,9,10
+case cap-pinned-both 0-12 -
+= m0 3 6 m0,m1,m2,m3,m4,b1 0,1,2,3,4,9 m1,m2 - F F F - 0,1,2,3,4,5,6,11,12 7,8,9,10
+case cap-full 0-7,13 -
+= m0 3 6 m0,m1,m2,m3,m4,x 0,1,2,3,4,13 m1,m2 - F F F - 0,1,2,3,4,5,6,13 7
+case cap-full-named 0-7,13-14 -
+= m0 3 6 m0,m1,m2,m3,m4,x,a1 0,1,2,3,4,13,7 m1,m2,a1 - F F F - 0,1,2,3,4,5,6,13,14 7
+case cap-full-named-pinned 0-7,13-15 -
+= m0 3 6 m0,m1,m2,m3,m4,x,a1 0,1,2,3,4,13,7 m1,m2,a1 - F F F - 0,1,2,3,4,5,6,13,14,15 7
+case fork 16-25 -
+= m0 3 20 m0,m1,m2,m3,m4,m5 16,17,18,19,20,21 m1 - F F F - 16,17,18,19,20,21,22 -
+case fork-one 16-22,24-25 -
+= m0 3 20 m0,m1,m2,m3,m4 16,17,18,19,20 m1 m4 F F F - 16,17,18,19,20,21,22 24,25
+case fork-pinned-x 16-26 -
+= m0 3 20 m0,m1,m2,m4,m5 16,17,18,20,21 m1 - F F F - 16,17,18,19,20,21,22,26 23
+case fork-pinned-y 16-25,27 -
+= m0 3 20 m0,m1,m2,m3,m4 16,17,18,19,20 m1 m4 F F F - 16,17,18,19,20,21,22,27 24,25
+case fork-left-x 16-25,28 -
+= m0 3 20 m0,m2,m4,m5 16,18,20,21 - - F F F - 16,17,18,19,20,21,22 23
+case fork-left-yz 16-25,29 -
+= m0 3 20 m0,m2,m3,m4 16,18,19,20 - m4 F F F - 16,17,18,19,20,21,22 24,25
+case fork-left-y 16-25,30 -
+= m0 3 20 m0,m2,m3,m4,m5 16,18,19,20,21 - m4 F F F - 16,17,18,19,20,21,22 24
+case fork-left-twice 16-25,28-29 -
+= m0 3 20 m0,m2,m3,m4 16,18,19,20 - m4 F F F - 16,17,18,19,20,21,22 24,25
+case fork-carry 16-25 28
+= m0 3 20 m0,m2,m3,m4,m5 16,18,19,20,21 - - F F F - 16,17,18,19,20,21,22 -
+case owner-leave 16-19,31-32 -
+= m0 3 20 m0,m1,m2,m3 16,17,18,19 m1 - F F F - 16,17,18,19,31 -
+case owner-leave-carry 16-19,31 32
+= m0 3 20 m0,m1,m2,m3 16,17,18,19 m1 - F F F - 16,17,18,19,31 -
+case kick-and-promote 16-20,33-35 -
+= m0 3 20 m0,m1,m2,m3,m4 16,17,18,19,20 m1,m3 - F F F - 16,17,18,19,20,33,34 35
+case kick-after-promote 16-20,33-36 -
+= m0 3 20 m0,m1,m2,m3,m4 16,17,18,19,20 m1,m3 - F F F - 16,17,18,19,20,33,34 35,36
+case kick-after-demote 16-20,33-38 -
+= m0 3 20 m0,m1,m2,m4 16,17,18,20 m1 - F F F - 16,17,18,19,20,33,34,37 35,36,38
+case mute-vices 16-22,39-41 -
+= m0 3 20 m0,m1,m2,m3,m4,m5 16,17,18,19,20,21 m1,m2 m4 F F F - 16,17,18,19,20,21,22,39 40,41
+case mute-owner 16-22,39-40,42 -
+= m0 3 20 m0,m1,m2,m3,m4,m5 16,17,18,19,20,21 m1,m2 - F F F - 16,17,18,19,20,21,22,39,42 40
+case mute-later 16-22,39-43 -
+= m0 3 20 m0,m1,m2,m3,m4,m5 16,17,18,19,20,21 m1,m2 m4 F F F - 16,17,18,19,20,21,22,39,42 40,41,43
+case all-one 16-22,39-44 -
+= m0 3 20 m0,m1,m2,m3,m4,m5 16,17,18,19,20,21 m1,m2 m4 F F F - 16,17,18,19,20,21,22,39,42 40,41,43,44
+case all-vices 16-22,39-45 -
+= m0 3 20 m0,m1,m2,m3,m4,m5 16,17,18,19,20,21 m1,m2 m4 T F F - 16,17,18,19,20,21,22,39,42 40,41,43,44,45
