@@ -26,7 +26,7 @@ work=$(mktemp -d)
 crowd=
 clean_up() {
     [[ -z $crowd ]] || kill "$crowd" 2>/dev/null || true
-    adb -s "$device" reverse --remove "tcp:$PORT" 2>/dev/null || true
+    for port in "$PORT" "$((PORT + 1))"; do adb -s "$device" reverse --remove "tcp:$port" 2>/dev/null || true; done
     for app in "${APPS[@]}"; do adb -s "$device" uninstall "$app" >/dev/null 2>&1 || true; done
     rm -rf "$work"
 }
@@ -40,7 +40,8 @@ for _ in $(seq 300); do [[ -s $work/ready ]] && break; kill -0 "$crowd" 2>/dev/n
 
 adb -s "$device" install -t app.apk >/dev/null
 adb -s "$device" install -t test.apk >/dev/null
-adb -s "$device" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null
+# 옆 포트는 19명이 밀린 글을 다 보냈는지 폰이 알아보는 데 쓴다.
+for port in "$PORT" "$((PORT + 1))"; do adb -s "$device" reverse "tcp:$port" "tcp:$port" >/dev/null; done
 echo "기기: $(adb -s "$device" shell getprop ro.product.model | tr -d '\r')"
 adb -s "$device" shell am instrument -w -r -e class mailbox.app.SpeedTest -e server "$server" -e big "$big" -e old "$old" \
     mailbox.app.test/androidx.test.runner.AndroidJUnitRunner >"$work/result" 2>&1 || true

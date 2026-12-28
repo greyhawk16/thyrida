@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import mailbox.core.group.Demote
 import mailbox.core.group.Kick
 import mailbox.core.group.Leave
+import mailbox.core.group.Rules
 import mailbox.core.group.Limit
 import mailbox.core.group.Mute
 import mailbox.core.group.MuteAll
@@ -751,6 +752,7 @@ class Engine(
             }
             store.removePeer(contact)
         }
+        db.settle()
         probe.at(Step.CONTACT_REMOVED)
         events.onContactChanged(contact)
         transmitting { handshake() }
@@ -988,6 +990,7 @@ class Engine(
     /** 아직 응답이 없는 초대를 거둔다. */
     suspend fun cancelInvite(id: Long) = lock.withLock {
         if (!invites.cancel(id)) return@withLock
+        db.settle()
         if (link != null) transmitting { handshake() }
     }
 
@@ -1058,9 +1061,9 @@ class Engine(
         return groupVault
     }
 
-    /** 방을 만든다. 만든 사람이 방장이다. [myName]은 이 방에서 다른 사람에게 보일 내 이름이다. */
-    suspend fun createRoom(name: String, myName: String): Long = lock.withLock {
-        val row = rooms.create(name, myName)
+    /** 방을 만든다. 만든 사람이 방장이다. [myName]은 이 방에서 다른 사람에게 보일 내 이름이다. [vices]는 부방장을 둘 것인지다. */
+    suspend fun createRoom(name: String, myName: String, vices: Boolean): Long = lock.withLock {
+        val row = rooms.create(name, myName, vices)
         probe.at(Step.ROOM_SAVED)
         row.id
     }
@@ -1139,6 +1142,7 @@ class Engine(
     suspend fun declineRoomInvite(id: Long) = lock.withLock {
         val offer = store.roomOffers().find { it.id == id } ?: return@withLock
         rooms.decline(offer)
+        db.settle()
         probe.at(Step.ROOM_NOTE_SAVED)
         if (link != null) transmitting { flush(offer.contact) }
     }
@@ -1182,6 +1186,16 @@ class Engine(
 
     /** 둘 수 있는 부방장 수를 바꾼다. 지금 부방장 수보다 적게는 못 한다. */
     suspend fun setViceLimit(room: Long, limit: Int) = change(room) { Limit(limit) }
+
+    /**
+     * 부방장을 둘지 정한다. 켜면 한도를 가장 큰 값으로 한다. 끄면 지금 부방장을 모두 참여자로 내린 뒤 한도를 0으로 한다.
+     * 내리다가 꺼지면 일부만 내려간 채로 남고, 다시 끄면 이어서 한다.
+     */
+    suspend fun allowVices(room: Long, on: Boolean) {
+        if (on) return setViceLimit(room, Rules.MAX_VICES)
+        for (vice in rooms().single { it.id == room }.members.filter { it.role == RoomRole.VICE }) setVice(room, vice.id, false)
+        setViceLimit(room, 0)
+    }
 
     /** @throws NotAllowed 써도 받아들여지지 않을 기록이면 */
     private suspend fun change(room: Long, act: ((Long) -> Id) -> Act) = lock.withLock {
@@ -1284,6 +1298,7 @@ class Engine(
             openRooms -= r
             groupVault().delete(r)
             db.tx { store.removeRoom(r) }
+            db.settle()
             rooms.forget(r)
             probe.at(Step.ROOM_REMOVED)
             events.onRoomChanged(r)

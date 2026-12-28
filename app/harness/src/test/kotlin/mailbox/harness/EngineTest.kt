@@ -105,7 +105,7 @@ class EngineTest {
         a.engine.sync()
         assertEquals("새 버전이 받은 것", a.fullHistory("b").last().text)
         assertNotNull(a.engine.photo(a.pictures("b").single(), full = true))
-        val room = a.engine.createRoom("새 방", "가")
+        val room = a.engine.createRoom("새 방", "가", true)
         a.engine.inviteToRoom(room, a.id("b"))
         b.engine.sync()
         b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "새 방", "나")

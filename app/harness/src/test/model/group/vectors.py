@@ -111,9 +111,14 @@ def crafted():
     c=A[0].write('mute',('m4',False)); room.case('mute-owner',list(A[0].recs.values())+[a]); A[2].recs.update(A[0].recs); A[2].recs[a.h]=a
     d=A[2].write('mute',('m4',True)); room.case('mute-later',list(A[2].recs.values())+[a])
     e=A[1].write('all',(True,)); f=A[2].write('all',(False,)); room.case('all-one',list(A[2].recs.values())); room.case('all-vices',list(A[2].recs.values())+[e])
-    # 부방장 수 한도는 5까지다. 넘는 값을 적은 기록은 통하지 않는다
-    A=start(3,20,1); base=dict(A[0].recs); A[0].write('limit',(5,)); room.case('limit-5',list(A[0].recs.values()))
-    A[0].recs=dict(base); A[0].write('limit',(6,)); room.case('limit-6',list(A[0].recs.values()))
+    # 부방장 수 한도는 3까지다. 넘는 값을 적은 기록은 통하지 않는다
+    A=start(3,20,1); base=dict(A[0].recs); A[0].write('limit',(3,)); room.case('limit-3',list(A[0].recs.values()))
+    A[0].recs=dict(base); A[0].write('limit',(4,)); room.case('limit-4',list(A[0].recs.values()))
+    # 한도 0은 부방장을 두지 않는 방이다. 부방장이 있으면 0으로 줄이지 못하고, 0인 방에서는 올리지 못한다
+    A[0].recs=dict(base); A[0].write('limit',(0,)); room.case('limit-0-with-vice',list(A[0].recs.values()))
+    A[0].recs=dict(base); A[0].write('demote',('m1',)); A[0].write('limit',(0,)); none=dict(A[0].recs); room.case('limit-0',list(A[0].recs.values()))
+    A[0].write('promote',('m2',)); room.case('limit-0-promote',list(A[0].recs.values()))
+    A[0].recs=dict(none); A[0].write('limit',(1,)); A[0].write('promote',('m2',)); room.case('limit-0-then-1',list(A[0].recs.values()))
     # 기록 하나가 가리키는 나가기 기록은 32개까지다. 넘으면 그 기록은 없는 것으로 친다
     A=start(3,20,1); base=list(A[0].recs.values()); st=A[0].st(); g=st.chain[0]
     ls=[R('L',f'q{i:02}',0,None,[('O',g.h)],'leave') for i in range(33)]

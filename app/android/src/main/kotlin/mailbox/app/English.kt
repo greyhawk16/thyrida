@@ -679,10 +679,20 @@ internal val ENGLISH_TEXTS = mapOf(
         "Mute everyone",
     "방장과 부방장만 쓸 수 있어요. 따로 막은 사람은 이것을 풀어도 막혀 있어요." to
         "Only the owner and vice owners can write. People muted individually stay muted when this is turned off.",
+    "부방장 두기" to
+        "Allow vice owners",
+    "부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 3명까지 둘 수 있어요. 끄면 방장 혼자 관리하고, 나중에 바꿀 수 있어요." to
+        "Vice owners can invite people, mute members and remove members. A room can have up to 3. When this is off, the owner manages the room alone. You can change it later.",
+    "부방장을 두지 않을까요?" to
+        "Stop allowing vice owners?",
+    "지금 부방장 {0}명이 참여자로 내려가요. 방에는 그대로 남아요." to
+        "The {0} current vice owners become members. They stay in the room.",
+    "내리고 끄기" to
+        "Demote and turn off",
     "부방장 수: {0}명까지" to
         "Vice owners: up to {0}",
-    "부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 5명까지 둘 수 있어요." to
-        "Vice owners can invite people, mute members and remove members. A room can have up to 5.",
+    "부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 3명까지 둘 수 있어요." to
+        "Vice owners can invite people, mute members and remove members. A room can have up to 3.",
     "줄이기" to
         "Fewer",
     "늘리기" to

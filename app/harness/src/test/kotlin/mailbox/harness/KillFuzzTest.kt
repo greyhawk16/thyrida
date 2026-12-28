@@ -260,7 +260,7 @@ private class Scenario(seed: Int) : AutoCloseable {
         val room = p.engine.rooms().firstOrNull()
         if (p === phones[0]) {
             if (room == null) {
-                p.engine.createRoom("방", "A")
+                p.engine.createRoom("방", "A", true)
                 return
             }
             val inside = room.members.map { it.name.lowercase() }

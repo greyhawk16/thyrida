@@ -63,7 +63,7 @@ class GroupChatTest {
     @Test
     @DisplayName("초대받은 사람이 들어오면 서로 모르던 참여자끼리도 연결되고, 글은 모두에게 한 번씩 간다")
     fun joinAndTalk() = started {
-        val ra = a.engine.createRoom("모임", "A")
+        val ra = a.engine.createRoom("모임", "A", true)
         assertTrue(a.room(ra).let { it.joined && it.role == RoomRole.OWNER && it.canInvite && it.members.isEmpty() })
         val rb = admit(a, ra, b)
         assertEquals(1, b.roomInvites)
@@ -103,7 +103,7 @@ class GroupChatTest {
     @Test
     @DisplayName("늦게 들어온 사람은 그 뒤의 글만 본다. 접속하지 않은 사람의 몫은 기다렸다가 간다")
     fun lateJoinerAndOffline() = started {
-        val ra = a.engine.createRoom("모임", "A")
+        val ra = a.engine.createRoom("모임", "A", true)
         val rb = admit(a, ra, b)
         a.say(ra, "둘만 있을 때")
         settle(2)
@@ -122,7 +122,7 @@ class GroupChatTest {
     @Test
     @DisplayName("아직 연결하지 못한 사람에게 쓴 글은 연결된 뒤에 간다")
     fun waitsForConnection() = started {
-        val ra = a.engine.createRoom("모임", "A")
+        val ra = a.engine.createRoom("모임", "A", true)
         val rb = admit(a, ra, b)
         // c가 들어오는 동안 b는 꺼져 있어서 c와 연결하지 못했다.
         b.engine.disconnect()
@@ -145,8 +145,8 @@ class GroupChatTest {
     @Test
     @DisplayName("한 방이 하루에 받을 양을 넘겨도 다른 방과 1:1 대화는 멈추지 않고, 다음 날 나머지를 순서대로 받는다")
     fun dailyLimitHoldsOnlyThatRoom() = started {
-        val busy = a.engine.createRoom("시끄러운 방", "A")
-        val quiet = a.engine.createRoom("조용한 방", "A")
+        val busy = a.engine.createRoom("시끄러운 방", "A", true)
+        val quiet = a.engine.createRoom("조용한 방", "A", true)
         val busyB = admit(a, busy, b)
         val quietB = admit(a, quiet, b)
         val busyC = admit(a, busy, c)
@@ -189,8 +189,8 @@ class GroupChatTest {
     @Test
     @DisplayName("방 전체가 하루에 받을 양을 넘기면 그 방은 멈추고 다른 방은 계속 받는다")
     fun roomLimit() = started {
-        val busy = a.engine.createRoom("시끄러운 방", "A")
-        val quiet = a.engine.createRoom("조용한 방", "A")
+        val busy = a.engine.createRoom("시끄러운 방", "A", true)
+        val quiet = a.engine.createRoom("조용한 방", "A", true)
         val rooms = listOf(b, c, d).associateWith { admit(a, busy, it) }
         val quietB = admit(a, quiet, b)
         val big = "나".repeat(3_600)
@@ -217,7 +217,7 @@ class GroupChatTest {
     @Test
     @DisplayName("초대를 받지 못한 짝은 번호가 큰 쪽이 초대를 새로 만들고, 둘과 연결된 사람이 전해 준다")
     fun repairsMissingPair() = started {
-        val ra = a.engine.createRoom("모임", "A")
+        val ra = a.engine.createRoom("모임", "A", true)
         val rb = admit(a, ra, b)
         // c가 만든 초대를 a가 b에게 전하기 전에 잃어버렸다.
         a.engine.inviteToRoom(ra, a.id("c"))
@@ -261,7 +261,7 @@ class GroupChatTest {
     @Test
     @DisplayName("명단에 없는 신원 키로는 방의 초대를 쓸 수 없다")
     fun strangerCannotUseRoomInvite() = started {
-        val ra = a.engine.createRoom("모임", "A")
+        val ra = a.engine.createRoom("모임", "A", true)
         val rb = admit(a, ra, b)
         // b가 아는 c의 명함을 바꿔, c가 명단에 없는 사람처럼 인사하게 만든다. b는 a에게서 c의 초대를 받아 손님으로 가므로
         // 반대로 c 쪽 명단에서 b의 신원 키를 바꾼다. c는 b의 인사를 받아 주지 않아야 한다.
@@ -283,7 +283,7 @@ class GroupChatTest {
     @Test
     @DisplayName("7일 동안 접속하지 않아 우편함에서 사라진 글이 있으면, 그 사람의 다음 글에 받지 못한 글이 있다고 표시한다")
     fun marksMissing() = started {
-        val ra = a.engine.createRoom("모임", "A")
+        val ra = a.engine.createRoom("모임", "A", true)
         val rb = admit(a, ra, b)
         val rc = admit(a, ra, c)
         a.say(ra, "하나")
@@ -306,7 +306,7 @@ class GroupChatTest {
     @Test
     @DisplayName("기록에 적힌 것과 다른 명함은 받아들이지 않는다")
     fun forgedCardIsIgnored() = started {
-        val ra = a.engine.createRoom("모임", "A")
+        val ra = a.engine.createRoom("모임", "A", true)
         admit(a, ra, c)
         // a가 c의 이름을 바꿔서 b에게 전한다. c를 들인 기록에는 진짜 명함의 해시가 있다.
         a.engine.disconnect()
@@ -324,8 +324,8 @@ class GroupChatTest {
     fun textForAnotherRoomIsDropped() = runBlocking {
         phones.forEach { it.connect() }
         link(a, b)
-        val one = a.engine.createRoom("하나", "A")
-        val two = a.engine.createRoom("둘", "A")
+        val one = a.engine.createRoom("하나", "A", true)
+        val two = a.engine.createRoom("둘", "A", true)
         val oneB = admit(a, one, b)
         admit(a, two, b)
         // b가 두 방의 연결을 바꿔 쓴다. "하나"에 쓴 글이 a에게는 "둘"의 연결로 온다.
@@ -347,7 +347,7 @@ class GroupChatTest {
     @Test
     @DisplayName("초대를 거절하면 방이 생기지 않고, 받지 않은 사람은 들어오지 못한다")
     fun decline() = started {
-        val ra = a.engine.createRoom("모임", "A")
+        val ra = a.engine.createRoom("모임", "A", true)
         a.engine.inviteToRoom(ra, a.id("b"))
         b.engine.sync()
         b.engine.declineRoomInvite(b.engine.roomInvites().single().id)

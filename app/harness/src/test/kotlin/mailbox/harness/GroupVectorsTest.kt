@@ -128,7 +128,7 @@ class GroupVectorsTest {
                 else -> error(text)
             }
         }
-        assertEquals(2026, cases)
+        assertEquals(2028, cases)
         assertEquals(setOf("frozen", "dead", "closed", "carry", "vice"), seenFlags)
     }
 

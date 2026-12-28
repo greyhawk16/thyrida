@@ -25,6 +25,9 @@ import mailbox.protocol.ServerInvite
 import mailbox.server.Core
 import mailbox.server.startServer
 import org.signal.libsignal.protocol.ecc.ECPrivateKey
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URI
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
@@ -49,7 +52,7 @@ fun main(args: Array<String>): Unit = runBlocking(Dispatchers.Default) {
     // 폰이 스무 번째로 들어올 방.
     val people = List(Rules.MAX_CAP - 1) { member("p$it") }
     val owner = people.first()
-    val room = owner.engine.createRoom(BIG_ROOM, "P0")
+    val room = owner.engine.createRoom(BIG_ROOM, "P0", true)
     for ((n, guest) in people.withIndex().drop(1)) {
         guest.engine.acceptInvite(owner.engine.createInvite(guest.name), "p0")
         val contact = until { owner.engine.contacts().find { it.name == guest.name && it.connected } }
@@ -59,9 +62,9 @@ fun main(args: Array<String>): Unit = runBlocking(Dispatchers.Default) {
         until { guest.engine.rooms().singleOrNull()?.takeIf { r -> r.members.count { it.connected } == n } }
     }
 
-    // 방장 줄이 끝까지 찬 방. 앱이 썼을 것과 같은 기록을 미리 넣는다. 마지막 기록은 부방장 수를 5로 바꾸는 것이다.
+    // 방장 줄이 끝까지 찬 방. 앱이 썼을 것과 같은 기록을 미리 넣는다. 마지막 기록은 부방장 수를 바꾸는 것이다.
     val elder = member("old")
-    val oldRoom = elder.engine.createRoom(OLD_ROOM, "OLD")
+    val oldRoom = elder.engine.createRoom(OLD_ROOM, "OLD", false)
     elder.offline { db ->
         val key = ECPrivateKey(db.query("SELECT my_key FROM room") { it.blob(0) }.single())
         val me = Id(key.getPublicKey().serialize())
@@ -82,12 +85,19 @@ fun main(args: Array<String>): Unit = runBlocking(Dispatchers.Default) {
         host.engine.inviteToRoom(id, phone.id)
     }
     // 폰이 청하면 저마다 열 개씩 쓴다. 폰은 그동안 잠겨 있다.
+    val sent = Channel<Unit>(Channel.UNLIMITED)
     for (p in people) launch {
         for (ask in p.asked) {
             val mine = p.engine.rooms().single().id
             p.engine.openRoom(mine)
             repeat(BACKLOG_EACH) { p.engine.sendToRoom(mine, "${p.name}의 밀린 글 $it") }
+            sent.send(Unit)
         }
+    }
+    // 모두 다 보내면 옆 포트를 연다. 폰은 이 포트가 열린 뒤에 잠금을 푼다. 그래야 잰 값에 19명이 쓰는 시간이 섞이지 않는다.
+    launch(Dispatchers.IO) {
+        repeat(people.size) { sent.receive() }
+        ServerSocket(port.toInt() + 1).use { while (true) it.accept().close() }
     }
     Path(ready).writeText(
         listOf(ServerInvite(url, core.invite()).encode(), owner.engine.createInvite(PHONE).encode(), elder.engine.createInvite(PHONE).encode()).joinToString("\n") + "\n",
@@ -96,10 +106,16 @@ fun main(args: Array<String>): Unit = runBlocking(Dispatchers.Default) {
 
 const val BIG_ROOM = "큰 방"
 const val OLD_ROOM = "오래된 방"
-const val OLD_ROOM_VICES = 5
+const val OLD_ROOM_VICES = 3
 const val PHONE = "폰"
 const val BACKLOG_ASK = "밀린 글을 보내 줘"
 const val BACKLOG_EACH = 10
+
+/** 19명이 밀린 글을 다 보낼 때까지 기다린다. [server]는 서버 초대다. */
+suspend fun allSent(server: String) {
+    val port = URI(ServerInvite.decode(server).url).port + 1
+    until { runCatching { Socket("127.0.0.1", port).close() }.isSuccess.takeIf { it } }
+}
 
 private suspend fun <T : Any> until(limit: kotlin.time.Duration = 3.minutes, what: suspend () -> T?): T = withTimeout(limit) {
     var found = what()
@@ -196,7 +212,7 @@ object SpeedProbe {
             println("측정: 19명에게 글 하나 보내기: 가운데 ${took[10] / 1_000_000} ms, 가장 긴 것 ${took.last() / 1_000_000} ms")
             engine.sendToRoom(room, BACKLOG_ASK)
         }
-        delay(10_000)
+        allSent(server)
         opened { engine, unlocked ->
             val expected = (Rules.MAX_CAP - 1) * BACKLOG_EACH
             engine.openRoom(room)

@@ -373,8 +373,8 @@ class Session(
 
     // 방
 
-    fun createRoom(name: String, myName: String) = act {
-        val room = engine.createRoom(name, myName)
+    fun createRoom(name: String, myName: String, vices: Boolean) = act {
+        val room = engine.createRoom(name, myName, vices)
         state.update { it.copy(pages = it.pages.dropLast(1) + Page.RoomChat(room)) }
         followPage()
     }
@@ -416,6 +416,7 @@ class Session(
     fun removeFromRoom(room: Long, member: Long) = manage { engine.removeFromRoom(room, member) }
     fun setVice(room: Long, member: Long, on: Boolean) = manage { engine.setVice(room, member, on) }
     fun setViceLimit(room: Long, limit: Int) = manage { engine.setViceLimit(room, limit) }
+    fun allowVices(room: Long, on: Boolean) = manage { engine.allowVices(room, on) }
     fun handOverRoom(room: Long, member: Long, leave: Boolean) = manage { engine.handOverRoom(room, member, leave) }
     fun cancelHandOver(room: Long) = manage { engine.cancelHandOver(room) }
     fun dissolveRoom(room: Long) = manage { engine.dissolveRoom(room) }

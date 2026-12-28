@@ -109,7 +109,7 @@ private suspend fun room(engine: Engine, name: String, peer: String, contact: Lo
     val room = all.firstOrNull { it.next == null }
     if (all.isEmpty() || room == null) {
         if (all.isNotEmpty()) return null
-        if (name < peer) engine.createRoom("방", name)
+        if (name < peer) engine.createRoom("방", name, true)
         return null
     }
     if (name < peer && room.previous == null && room.members.isEmpty()) engine.inviteToRoom(room.id, contact)

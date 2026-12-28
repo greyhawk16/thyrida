@@ -156,15 +156,16 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
     // 만들기와 초대
 
-    fun create(name: String, myName: String): RoomRow = db.tx { make(name, myName) }
+    /** [vices]가 아니면 부방장을 두지 않는 방이다. 방장이 나중에 바꿀 수 있다. */
+    fun create(name: String, myName: String, vices: Boolean): RoomRow = db.tx { make(name, myName, if (vices) Rules.MAX_VICES else 0) }
 
     /** 반드시 [Db.tx] 안에서 부른다. */
-    private fun make(name: String, myName: String): RoomRow {
+    private fun make(name: String, myName: String, limit: Int): RoomRow {
         checkName(name)
         checkName(myName)
         val key = ECKeyPair.generate()
         val me = Id(key.publicKey.serialize())
-        val wire = Pen.genesis(key.privateKey, me, Pen.card(store.identity.publicKey.serialize(), myName), VICES, Rules.MAX_CAP)
+        val wire = Pen.genesis(key.privateKey, me, Pen.card(store.identity.publicKey.serialize(), myName), limit, Rules.MAX_CAP)
         val row = store.addRoom(RecordFormat.open(wire).hash, name, key.privateKey.serialize(), myName)
         store.addRoomRecord(row.id, row.number, wire)
         return row
@@ -302,7 +303,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val owner = view.state.owner == me || people.any { it.number == view.state.owner && link(it)?.mailbox != null }
         return db.tx {
             val made = store.meta("${LocalStore.ROOM_RENEW}-${room.id}")?.let { store.room(ByteReader(it).i64()) }?.takeIf { canInvite(it) }
-                ?: make(room.name, room.myName).also { store.setMeta("${LocalStore.ROOM_RENEW}-${room.id}", ByteWriter().i64(it.id).done()) }
+                ?: make(room.name, room.myName, view.state.limit).also { store.setMeta("${LocalStore.ROOM_RENEW}-${room.id}", ByteWriter().i64(it.id).done()) }
             for (m in people) {
                 val c = link(m)?.takeIf { it.mailbox != null } ?: continue
                 ask(made, c.id, owner)
@@ -1140,7 +1141,6 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         const val MAX_NAME = 96
 
         /** 새 방의 부방장 수. 방장이 나중에 바꿀 수 있다. */
-        private const val VICES = 3
         private const val NOTE_INVITE = 1
         private const val NOTE_ACCEPT = 2
         private const val NOTE_DECLINE = 3

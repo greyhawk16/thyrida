@@ -225,7 +225,7 @@ class GroupRulesTest {
                     x < .87 && st.vices.isNotEmpty() -> a.write(Demote(st.vices.random(rnd)))
                     x < .91 && st.vices.isNotEmpty() -> a.write(Kick(st.vices.random(rnd)))
                     x < .95 -> a.write(Pin)
-                    x < .97 -> a.write(Limit(rnd.nextInt(st.vices.size, 5)))
+                    x < .97 -> a.write(Limit(rnd.nextInt(st.vices.size, Rules.MAX_VICES + 1)))
                 }
             }
             repeat(rnd.nextInt(4)) { apps.values.random(rnd).recs.putAll(apps.values.random(rnd).recs) }
