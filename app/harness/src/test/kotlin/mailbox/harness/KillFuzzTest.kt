@@ -88,6 +88,13 @@ class Tally {
 }
 
 /** 시드 하나로 정해지는 한 판. */
+/** 방을 빼고, 한 판에 몇 번만 지나가는 단계. 대화 상대를 만들고 지울 때와 설정을 바꿀 때다. */
+private val RARE = setOf(
+    Step.CONTACT_REMOVED, Step.DELETE_WIPED, Step.DELETE_DONE, Step.PHOTOS_WIPED, Step.SETTING_PUT,
+    Step.HELLO_ACCEPTED, Step.OFFER_ACCEPTED, Step.WELCOME_ACCEPTED, Step.DELETE_MARKED, Step.INVITE_SAVED,
+    Step.SETTING_SAVED, Step.PARCEL_SENT,
+)
+
 private class Scenario(seed: Int) : AutoCloseable {
     private val rnd = Random(seed)
     private val world = World(tempDir())
@@ -135,8 +142,8 @@ private class Scenario(seed: Int) : AutoCloseable {
     init {
         for (p in phones) {
             p.onStep = { step ->
-                // 방을 만들고 들어오는 단계는 한 판에 몇 번만 지나가므로 더 자주 죽인다.
-                val rare = step.name.startsWith("ROOM_") && step != Step.ROOM_TEXT_MARKED
+                // 한 판에 몇 번만 지나가는 단계는 더 자주 죽인다. 그러지 않으면 200판에서 한 번도 못 죽이는 날이 있다.
+                val rare = step in RARE || step.name.startsWith("ROOM_") && step != Step.ROOM_TEXT_MARKED
                 if (faulty && rnd.nextInt(if (rare) 12 else 70) == 0) {
                     tally.kills.merge(step, 1, Int::plus)
                     throw Killed(step)
