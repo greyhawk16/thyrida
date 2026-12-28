@@ -36,6 +36,18 @@ class Engine(
     private val vault = Vault(store, probe)
     private val album = Album(db)
     private val invites = Invites(db, store, events, clock, probe)
+
+    /** 방의 글을 두는 보관함. 방이 하나라도 있어야 연다. */
+    private val groupVault = Vault(store, probe, VaultKind.GROUP)
+    private var groupReady = false
+    private val rooms = Rooms(db, store, invites, clock)
+    private val openRooms = HashSet<Long>()
+
+    /** 방의 기록이나 명함을 받으면 다시 볼 메시지. 누가 보냈는지 아직 가릴 수 없어 우편함에 두었다. */
+    private val parked = ArrayList<Pair<Id, Id>>()
+
+    /** 방의 일로 연결 절차나 보낼 것이 새로 생겼다. [syncAll]이 한 바퀴 더 돈다. */
+    private var roomsMoved = false
     private val lock = Mutex()
     private var link: Link? = null
 
@@ -82,7 +94,10 @@ class Engine(
             skip.clear()
             waiting.clear()
             held.clear()
+            parked.clear()
+            groupReady = false
             vault.open(link)
+            if (store.rooms().isNotEmpty()) groupVault()
             vault.unfinishedDeletes().forEach { wipe(it) }
             db.tx { store.pruneReceived(clock()) }
             probe.at(Step.LINK_READY)
@@ -166,12 +181,20 @@ class Engine(
 
     private suspend fun syncAll() {
         invites.expire()
-        handshake()
-        for (p in store.peers()) {
-            if (p.mailbox == null) continue
-            drain(p.id)
-            flush(p.id)
-        }
+        rooms.expire()
+        var rounds = 0
+        do {
+            roomsMoved = false
+            rooms.repair()
+            handshake()
+            for (p in store.peers()) {
+                if (p.mailbox == null) continue
+                drain(p.id)
+                flush(p.id)
+            }
+            for (c in store.connections()) drain(c.id)
+            for (room in store.rooms()) flushRoom(room.id)
+        } while (roomsMoved && ++rounds < 8)
     }
 
     /**
@@ -181,6 +204,7 @@ class Engine(
     private suspend fun flush(contact: Long) {
         if (contact in waiting) return
         flushSetting(contact)
+        flushNotes(contact)
         flushOutbox(contact)
         flushBurns(contact)
     }
@@ -207,17 +231,35 @@ class Engine(
 
     private suspend fun drain(contact: Long) {
         val p = store.peer(contact) ?: return
-        if (p.mailbox == null) return
+        if (p.mailbox == null || p.myMailbox !in listening) return
         release(p)
         drainMailbox(p.myMailbox) { receive(contact, it) }
     }
 
     /** 날이 바뀌어 다시 받을 수 있으면 우편함에 둔 메시지를 가져오게 한다. */
     private fun release(p: Peer) {
-        if (p.id !in held || store.intake(p.id, clock()) >= DAILY_INTAKE) return
+        if (p.id !in held || full(p)) return
         skip[p.myMailbox]?.removeAll(held.remove(p.id)!!)
         dirty += p.myMailbox
-        events.onContactChanged(p.id)
+        changed(p)
+    }
+
+    private fun full(p: Peer): Boolean {
+        val member = p.roomMember ?: return store.intake(p.id, clock()) >= DAILY_INTAKE
+        return store.roomMember(member)?.let { rooms.full(p, it.room) } ?: false
+    }
+
+    /** 오늘은 더 받지 않고 우편함에 둔다. */
+    private fun hold(p: Peer, mail: Mail) {
+        keep(p.myMailbox, mail.id)
+        val first = p.id !in held
+        held.getOrPut(p.id) { HashSet() } += mail.id
+        if (first) changed(p)
+    }
+
+    private fun changed(p: Peer) {
+        val member = p.roomMember ?: return events.onContactChanged(p.id)
+        store.roomMember(member)?.let { events.onRoomChanged(it.room) }
     }
 
     private suspend fun receive(contact: Long, mail: Mail) {
@@ -241,6 +283,14 @@ class Engine(
 
     private suspend fun receive(p: Peer, mail: Mail, env: Envelope) {
         val contact = p.id
+        // 방 안의 연결로는 방의 것만, 연락처와의 연결로는 그 밖의 것만 다닌다.
+        if (p.roomMember != null) {
+            return when (env.kind) {
+                Kind.ROOM_TEXT -> receiveRoomText(p, mail, env)
+                Kind.ROOM_SYNC -> receiveRoomSync(p, mail, env)
+                else -> delete(p.myMailbox, mail.id)
+            }
+        }
         when (env.kind) {
             Kind.RECEIPT -> {
                 applyReceipt(p, env.payload)
@@ -257,20 +307,15 @@ class Engine(
                     events.onBurnWaiting(contact)
                 }
             }
-            Kind.OFFER, Kind.HELLO, Kind.WELCOME -> delete(p.myMailbox, mail.id)
+            Kind.ROOM_NOTE -> receiveNote(p, mail, env)
+            Kind.OFFER, Kind.HELLO, Kind.WELCOME, Kind.ROOM_TEXT, Kind.ROOM_SYNC -> delete(p.myMailbox, mail.id)
         }
     }
 
     private suspend fun receiveNormal(p: Peer, mail: Mail, env: Envelope) {
         if (!store.isReceived(p.id, env.id)) {
             // 보관함은 모든 상대가 함께 쓰고 오래된 것부터 밀려난다. 한 사람이 하루에 다 채우지 못하게 나머지는 우편함에 둔다.
-            if (store.intake(p.id, clock()) >= DAILY_INTAKE) {
-                keep(p.myMailbox, mail.id)
-                val first = p.id !in held
-                held.getOrPut(p.id) { HashSet() } += mail.id
-                if (first) events.onContactChanged(p.id)
-                return
-            }
+            if (full(p)) return hold(p, mail)
             val work = SignalWork(db, store, p.id)
             val plain = decrypt(work, env) ?: return reject(p, mail)
             probe.at(Step.RECEIVE_DECRYPTED)
@@ -360,7 +405,8 @@ class Engine(
 
     /** 풀 수 없는 메시지. "받음"을 보내지 않으므로 상대 화면에는 "보냄"으로 남는다. */
     private suspend fun reject(p: Peer, mail: Mail) {
-        events.onUndecryptable(p.id)
+        val member = p.roomMember?.let(store::roomMember)
+        if (member == null) events.onUndecryptable(p.id) else events.onRoomUndecryptable(member.room, member.id)
         delete(p.myMailbox, mail.id)
     }
 
@@ -372,6 +418,7 @@ class Engine(
             events.onContactChanged(p.id)
             return
         }
+        if (db.tx { store.noteConfirmed(p.id, id) }) return
         val list = burns[p.id]
         val at = list?.indexOfFirst { it.id == id } ?: -1
         if (at >= 0) {
@@ -527,17 +574,24 @@ class Engine(
      * 우편함에 둔 메시지가 있으면 보내지 않는다. 상대가 답을 받을 때마다 수신 체인이 바뀌고
      * libsignal은 최근 5개의 키만 두므로, 주고받기를 이어 가면 둔 메시지를 풀 수 없게 된다.
      */
-    private suspend fun transmit(contact: Long, kind: Kind, id: Id, plain: ByteArray): Boolean {
+    private suspend fun transmit(contact: Long, kind: Kind, id: Id, plain: ByteArray): Boolean = transmitWith(contact, kind, id, plain) {}
+
+    /** [saving]은 세션과 같은 DB 작업으로 저장할 것이다. */
+    private suspend fun transmitWith(contact: Long, kind: Kind, id: Id, plain: ByteArray, saving: () -> Unit): Boolean {
         if (contact in held) return false
         val p = store.peer(contact)!!
         val work = SignalWork(db, store, contact)
         val payload = encrypt(work, plain)
         probe.at(Step.SEND_ENCRYPTED)
-        db.tx { work.save() }
+        db.tx {
+            work.save()
+            saving()
+        }
         probe.at(Step.SEND_SESSION_SAVED)
         probe.sending(payload)
         val body = Envelope(kind, id, payload).seal(p.mailbox!!, p.key!!)
-        val res = request(Request.Put(p.mailbox, Limits.MAIL_TTL_DAYS, body, notice = kind != Kind.SETTING))
+        // 알림은 사람이 쓴 것에만 울린다.
+        val res = request(Request.Put(p.mailbox, Limits.MAIL_TTL_DAYS, body, notice = kind != Kind.SETTING && kind != Kind.ROOM_SYNC))
         probe.at(Step.SEND_PUT)
         return when (res) {
             Response.Ok -> true
@@ -592,7 +646,7 @@ class Engine(
      * 도중에 끊기면 연락처가 남으므로 다시 부르면 된다.
      */
     suspend fun removeContact(contact: Long) = online {
-        val p = store.peer(contact) ?: return@online
+        val p = store.peer(contact)?.takeIf { it.roomMember == null } ?: return@online
         burns.remove(contact)
         waiting.remove(contact)
         held.remove(contact)
@@ -859,7 +913,9 @@ class Engine(
                 db.tx { store.sent(o.id) }
             }
             val before = store.invites()
-            val wanted = (store.peers().map { it.myMailbox } + before.mapNotNull(invites::inbox)).toSet()
+            // 서버는 정해진 수까지만 들어 주고, 듣지 않는 우편함은 꺼내 주지도 않는다. 넘치면 접속 자체가 안 되므로 뒤의 것을 뺀다.
+            // 연락처, 방의 연결, 초대 순이다. 방과 초대를 만들 때 자리를 확인하므로([Rooms]) 보통은 넘치지 않는다.
+            val wanted = ((store.peers() + store.connections()).map { it.myMailbox } + before.mapNotNull(invites::inbox)).take(Limits.LISTEN_MAX).toSet()
             if (wanted != listening || alert != alerting) {
                 val alert = alert
                 ok(Request.Listen(wanted.toList(), alert))
@@ -869,18 +925,22 @@ class Engine(
                 listening = wanted
             }
             for (row in before) {
-                val mailbox = invites.inbox(row) ?: continue
-                drainMailbox(mailbox) { handshakeMail(row.id, mailbox, it) }
+                val mailbox = invites.inbox(row)?.takeIf { it in listening } ?: continue
+                drainMailbox(mailbox) { handshakeMail(row, mailbox, it) }
             }
             // 단계가 바뀌었으면 새로 보낼 것과 들을 우편함이 생겼다.
             val moved = store.invites().map { it.id to it.state } != before.map { it.id to it.state }
         } while (moved)
     }
 
-    private suspend fun handshakeMail(invite: Long, mailbox: Id, mail: Mail) {
-        when (val next = invites.receive(invite, mailbox, mail.body)) {
+    private suspend fun handshakeMail(invite: InviteRow, mailbox: Id, mail: Mail) {
+        when (val next = invites.receive(invite.id, mailbox, mail.body)) {
             Invites.Next.Ignore -> Unit
-            Invites.Next.Keep -> keep(mailbox, mail.id)
+            Invites.Next.Keep -> {
+                keep(mailbox, mail.id)
+                // 방의 초대에 온 인사는 그 사람의 명함을 받으면 다시 본다.
+                if (invite.room != null && invite.state == InviteState.OFFERED) parked += mailbox to mail.id
+            }
             Invites.Next.Delete -> delete(mailbox, mail.id)
             is Invites.Next.Conflict -> {
                 cancelConflict(next)
@@ -898,6 +958,273 @@ class Engine(
         wipePhotos(conflict.contact)
         vault.delete(conflict.contact)
         invites.cancelConflict(conflict)
+    }
+
+    // 방
+
+    private suspend fun groupVault(): Vault {
+        if (!groupReady) {
+            groupVault.open(link ?: throw LinkLost())
+            groupReady = true
+        }
+        return groupVault
+    }
+
+    /** 방을 만든다. 만든 사람이 방장이다. [myName]은 이 방에서 다른 사람에게 보일 내 이름이다. */
+    suspend fun createRoom(name: String, myName: String): Long = lock.withLock {
+        val row = rooms.create(name, myName)
+        probe.at(Step.ROOM_SAVED)
+        row.id
+    }
+
+    suspend fun rooms(): List<Room> = lock.withLock {
+        val convs = if (groupReady) groupVault.rooms().associateBy { it.contact } else emptyMap()
+        store.rooms().map { row ->
+            val state = rooms.view(row.id)?.state
+            val me = rooms.number(row)
+            val people = store.roomMembers(row.id).filter { state == null || it.number in state.members }
+            val connections = people.associateWith { store.connection(it.id) }
+            Room(
+                row.id, row.name, row.myName, joined = state != null && me in state.members, owner = state?.owner == me, canInvite = rooms.canInvite(row),
+                people.map { RoomPerson(it.id, it.name, connections[it]?.mailbox != null, it.number == state?.owner) },
+                convs[row.id]?.lastTime ?: 0, convs[row.id]?.unread ?: 0, held = connections.values.any { it != null && it.id in held },
+            )
+        }
+    }
+
+    /**
+     * 연결된 연락처를 방에 초대한다. 방장과 부방장만 할 수 있다. 상대가 받아들이면 접속해 있는 동안 뒤에서 이어진다.
+     * 오프라인이면 다음 접속 때 보낸다. 이미 초대해 두고 답을 기다리는 중이면 다시 보내지 않는다. 7일 동안 답이 없으면 다시 초대할 수 있다.
+     */
+    suspend fun inviteToRoom(room: Long, contact: Long) = lock.withLock {
+        val row = store.room(room) ?: error("no such room")
+        check(rooms.canInvite(row)) { "not allowed to invite" }
+        check(store.peer(contact)?.takeIf { it.roomMember == null }?.mailbox != null) { "not connected yet" }
+        if (!rooms.invite(row, contact)) return@withLock
+        probe.at(Step.ROOM_NOTE_SAVED)
+        if (link != null) transmitting { flush(contact) }
+    }
+
+    suspend fun roomInvites(): List<RoomInvite> = lock.withLock { store.roomOffers().map { RoomInvite(it.id, it.contact, it.name, it.count) } }
+
+    /**
+     * 방 초대를 받아들인다. [name]은 내 폰에서 이 방을 부를 이름, [myName]은 방에서 보일 내 이름이다.
+     * 초대한 사람이 나를 들이고 기록을 보내 줄 때까지는 [Room.joined]가 false다.
+     * @throws RoomsFull 듣는 우편함이 거의 다 찼으면
+     */
+    suspend fun acceptRoomInvite(id: Long, name: String, myName: String): Long = lock.withLock {
+        val offer = store.roomOffers().find { it.id == id } ?: error("no such invite")
+        val row = rooms.accept(offer, name, myName)
+        probe.at(Step.ROOM_SAVED)
+        if (link != null) {
+            transmitting {
+                handshake()
+                flush(offer.contact)
+            }
+        }
+        row.id
+    }
+
+    suspend fun declineRoomInvite(id: Long) = lock.withLock {
+        val offer = store.roomOffers().find { it.id == id } ?: return@withLock
+        rooms.decline(offer)
+        probe.at(Step.ROOM_NOTE_SAVED)
+        if (link != null) transmitting { flush(offer.contact) }
+    }
+
+    /** 방을 연다. 최근 글을 받아 오고 읽은 것으로 표시한다. */
+    suspend fun openRoom(room: Long) = online {
+        openRooms += room
+        groupVault().loadRecent()
+        groupVault.markRead(room)
+        transmitting { flushRoom(room) }
+    }
+
+    suspend fun closeRoom(room: Long): Unit = lock.withLock { openRooms -= room }
+
+    /** 화면에 보일 글. 메모리에 받아 둔 만큼만 나온다. 더 오래된 것은 [loadOlderInRooms]로 받는다. */
+    suspend fun roomHistory(room: Long): List<RoomText> = lock.withLock {
+        if (!groupReady) return@withLock emptyList()
+        groupVault.roomHistory(room).map { m ->
+            val missing = m.text.startsWith(GAP)
+            RoomText(m.key, room, m.sender, m.status, m.time, if (missing) m.text.drop(1) else m.text, missing)
+        }
+    }
+
+    suspend fun loadOlderInRooms(): Boolean = online { groupVault().loadOlder() }
+
+    /**
+     * 방에 글을 쓴다. 방이 열려 있어야 한다. 돌아왔으면 글은 보관함에 있고, 받을 사람마다 따로 보낸다.
+     * 아직 연결하지 못했거나 우편함이 찬 사람에게는 7일 동안 다시 보낸다. 돌려주는 것은 [RoomText.id]다.
+     */
+    suspend fun sendToRoom(room: Long, text: String): Id = online {
+        val data = text.toByteArray()
+        require(data.size in 1..MAX_TEXT && !text.startsWith(GAP)) { "message length" }
+        check(room in openRooms) { "room is not open" }
+        val row = store.room(room) ?: error("no such room")
+        for (m in store.roomMembers(room)) store.connection(m.id)?.let { drain(it.id) }
+        val state = rooms.view(room)?.state
+        check(state != null && rooms.number(row) in state.members) { "not in the room" }
+        val id = randomId(Envelope.ID_SIZE)
+        groupVault().appendToRoom(room, 0, id, clock(), data, read = true, waiting = rooms.recipients(room).map { it.id })
+        probe.at(Step.SEND_STORED)
+        transmitting { flushRoom(room) }
+        Vault.roomKey(0, id)
+    }
+
+    /** 이 방의 사람마다 아직 못 보낸 기록과 글을 보낸다. 한 사람에게 못 보내도 다음 사람으로 넘어간다. */
+    private suspend fun flushRoom(room: Long) {
+        val row = store.room(room) ?: return
+        val now = clock()
+        val state = rooms.view(room)?.state
+        val all = store.waiting(room)
+        // 7일 동안 못 보냈거나 그사이 방에서 나간 사람의 몫은 더 보내지 않는다.
+        val people = store.roomMembers(room)
+        val current = people.filter { state != null && it.number in state.members }.map { it.id }.toSet()
+        val dropped = all.filter { now - it.time > RESEND_MS || it.member !in current }
+        if (dropped.isNotEmpty()) {
+            db.tx { dropped.forEach { store.delivered(it.id, it.member) } }
+            dropped.map { it.id }.distinct().forEach { settled(room, it) }
+        }
+        for (m in people) {
+            val c = store.connection(m.id)?.takeIf { it.mailbox != null } ?: continue
+            if (!flushSync(c, m, row) || m.id !in current) continue
+            for (w in store.waiting(room).filter { it.member == m.id }) {
+                val text = groupVault().findInRoom(w)
+                if (text != null) {
+                    val p = store.peer(c.id)!!
+                    val seq = if (w.seq > 0) w.seq else p.roomSent + 1
+                    val sent = transmitWith(c.id, Kind.ROOM_TEXT, w.id, rooms.text(row, p, seq, w.time, text)) {
+                        store.setRoomSent(c.id, seq)
+                        store.setWaitingSeq(w.id, w.member, seq)
+                    }
+                    if (!sent) break
+                }
+                db.tx { store.delivered(w.id, w.member) }
+                probe.at(Step.ROOM_TEXT_MARKED)
+                settled(room, w.id)
+            }
+        }
+    }
+
+    private fun settled(room: Long, id: Id) {
+        if (store.waiting(room).none { it.id == id }) events.onRoomStatus(room, Vault.roomKey(0, id), Status.SENT)
+    }
+
+    /** 상대가 모르는 기록, 명함, 소개를 보낸다. 지금은 보낼 수 없으면 false. */
+    private suspend fun flushSync(c: Peer, m: RoomMember, row: RoomRow): Boolean {
+        while (true) {
+            val out = rooms.syncFor(c, m, row) ?: return true
+            if (!transmit(c.id, Kind.ROOM_SYNC, randomId(Envelope.ID_SIZE), out.plain)) return false
+            probe.at(Step.ROOM_SYNC_PUT)
+            rooms.sent(out)
+            probe.at(Step.ROOM_SYNC_MARKED)
+        }
+    }
+
+    /** 방의 일로 연락처에게 보낼 것. 상대가 받았다고 답하면 지운다. 7일 동안 답이 없으면 그만둔다. */
+    private suspend fun flushNotes(contact: Long) {
+        val now = clock()
+        for (n in store.notes(contact)) {
+            if (n.sentAt != null) {
+                if (now - n.sentAt > RESEND_MS) db.tx { store.removeNote(n.id) }
+                continue
+            }
+            if (!transmit(contact, Kind.ROOM_NOTE, n.id, n.plain)) return
+            probe.at(Step.ROOM_NOTE_PUT)
+            db.tx { store.noteSent(n.id, now) }
+        }
+    }
+
+    private suspend fun receiveNote(p: Peer, mail: Mail, env: Envelope) {
+        if (!store.isReceived(p.id, env.id)) {
+            val work = SignalWork(db, store, p.id)
+            val plain = decrypt(work, env) ?: return reject(p, mail)
+            val note = rooms.parseNote(plain)
+            val applied = db.tx {
+                work.save()
+                store.markReceived(p.id, env.id, clock())
+                rooms.apply(p, note)
+            }
+            probe.at(Step.ROOM_NOTE_APPLIED)
+            if (applied.offer) events.onRoomInvite()
+            applied.room?.let { moved(it) }
+        }
+        acknowledge(p, mail, env)
+    }
+
+    /** 방의 기록, 명단, 연결할 것이 바뀌었다. 미뤄 둔 메시지를 다시 보게 한다. */
+    private fun moved(room: Long) {
+        roomsMoved = true
+        for ((mailbox, mail) in parked) {
+            skip[mailbox]?.remove(mail)
+            dirty += mailbox
+        }
+        parked.clear()
+        events.onRoomChanged(room)
+    }
+
+    private suspend fun receiveRoomSync(p: Peer, mail: Mail, env: Envelope) {
+        val member = store.roomMember(p.roomMember!!)
+        val room = member?.let { store.room(it.room) } ?: return delete(p.myMailbox, mail.id)
+        if (!store.isReceived(p.id, env.id)) {
+            val work = SignalWork(db, store, p.id)
+            val plain = decrypt(work, env) ?: return reject(p, mail)
+            val sync = rooms.parseSync(plain)
+            if (sync.room != room.number) return reject(p, mail)
+            val changed = db.tx {
+                work.save()
+                store.markReceived(p.id, env.id, clock())
+                rooms.apply(p, member, room, sync)
+            }
+            probe.at(Step.ROOM_SYNC_APPLIED)
+            if (changed) moved(room.id)
+        }
+        // 방의 연결에서는 "받음"을 보내지 않는다. 사람 수만큼 봉투가 더 들기 때문이다.
+        delete(p.myMailbox, mail.id)
+    }
+
+    private suspend fun receiveRoomText(p: Peer, mail: Mail, env: Envelope) {
+        val member = store.roomMember(p.roomMember!!)
+        val room = member?.let { store.room(it.room) } ?: return delete(p.myMailbox, mail.id)
+        if (!store.isReceived(p.id, env.id)) {
+            if (full(p)) return hold(p, mail)
+            // 방의 기록을 받기 전에는 보낸 사람이 참여자인지 가릴 수 없다.
+            val state = rooms.view(room.id)?.state
+            if (state == null) {
+                keep(p.myMailbox, mail.id)
+                parked += p.myMailbox to mail.id
+                return
+            }
+            val work = SignalWork(db, store, p.id)
+            val plain = decrypt(work, env) ?: return reject(p, mail)
+            probe.at(Step.RECEIVE_DECRYPTED)
+            val t = rooms.parseText(plain)
+            if (t.room != room.number) return reject(p, mail)
+            val time = minOf(t.time, clock())
+            // 참여자가 아닌 사람의 글은 버린다. 고친 앱이 내보내진 뒤에도 보내는 경우다.
+            val shown = member.number in state.members
+            if (shown && !store.isVaulted(p.id, env.id)) {
+                val text = if (t.seq > p.roomGot + 1) GAP.toByteArray() + t.text else t.text
+                groupVault().appendToRoom(room.id, member.id, env.id, time, text, read = room.id in openRooms, connection = p.id)
+            }
+            probe.at(Step.RECEIVE_STORED)
+            db.tx {
+                work.save()
+                store.markReceived(p.id, env.id, clock())
+                store.setRoomGot(p.id, t.seq)
+                rooms.heard(p, room, t)
+                if (shown) {
+                    store.addIntake(p.id, Record.HEADER + t.text.size, clock())
+                    store.addRoomIntake(room.id, Record.HEADER + t.text.size, clock())
+                }
+            }
+            probe.at(Step.RECEIVE_SAVED)
+            if (shown) {
+                events.onRoomMessage(RoomText(Vault.roomKey(member.id, env.id), room.id, member.id, Status.RECEIVED, time, t.text.decodeToString(), t.seq > p.roomGot + 1))
+            }
+        }
+        delete(p.myMailbox, mail.id)
     }
 
     // 형식
@@ -934,6 +1261,9 @@ class Engine(
     companion object {
         /** UTF-8 바이트. 한글로 약 4,000자다. */
         const val MAX_TEXT = 12_000
+
+        /** 보관함에 쓸 때, 바로 앞에 받지 못한 글이 있었던 글 앞에 붙인다. */
+        private const val GAP = "\u0000"
         internal const val DAY_MS = 86_400_000L
 
         /** 한 상대에게서 하루에 받아 보관함에 쓰는 바이트. 보관함의 약 8분의 1이다. */

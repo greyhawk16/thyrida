@@ -8,6 +8,7 @@ import mailbox.core.Engine
 import mailbox.core.EngineEvents
 import mailbox.core.Message
 import mailbox.core.Probe
+import mailbox.core.RoomText
 import mailbox.core.Status
 import mailbox.protocol.ServerInvite
 import mailbox.core.StateFile
@@ -108,6 +109,9 @@ class Phone(val world: World, val name: String, file: StateFile = AtomicStateFil
     var conflicts = 0
     val settled = mutableListOf<Boolean>()
     var burnWaiting = 0
+    val roomStatuses = HashMap<Id, Status>()
+    val roomMessages = mutableListOf<RoomText>()
+    var roomInvites = 0
 
     var engine = build()
         private set
@@ -142,6 +146,17 @@ class Phone(val world: World, val name: String, file: StateFile = AtomicStateFil
     override fun onInviteConflict(contact: Long) { conflicts++ }
     override fun onPasswordSettled(changed: Boolean) { settled += changed }
     override fun onBurnWaiting(contact: Long) { burnWaiting++ }
+    override fun onRoomStatus(room: Long, message: Id, status: Status) { roomStatuses[message] = status }
+    override fun onRoomInvite() { roomInvites++ }
+    override fun onRoomUndecryptable(room: Long, member: Long) { undecryptable++ }
+    override fun onRoomMessage(message: RoomText) { roomMessages += message }
+
+    /** 방을 열고 보관함에 있는 글을 모두 받아 온다. */
+    suspend fun fullRoom(room: Long): List<RoomText> {
+        engine.openRoom(room)
+        do { val more = engine.loadOlderInRooms() } while (more)
+        return engine.roomHistory(room)
+    }
 
     suspend fun contact(peer: String): Contact? = engine.contacts().find { it.name == peer }
     suspend fun id(peer: String): Long = contact(peer)!!.id
