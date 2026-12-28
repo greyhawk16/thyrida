@@ -32,10 +32,15 @@ import mailbox.core.KeysGone
 import mailbox.core.LinkLost
 import mailbox.core.Message
 import mailbox.core.NoRoom
+import mailbox.core.NotAllowed
 import mailbox.core.OutboxFull
 import mailbox.core.PasswordChange
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
+import mailbox.core.Room
+import mailbox.core.RoomInvite
+import mailbox.core.RoomText
+import mailbox.core.RoomsFull
 import mailbox.core.Status
 import mailbox.core.Upload
 import mailbox.core.VaultRolledBack
@@ -58,6 +63,11 @@ sealed interface Page {
     data class Verify(val contact: Long) : Page
     data object Settings : Page
     data object ChangePassword : Page
+    data object NewRoom : Page
+    data class RoomChat(val room: Long) : Page
+    data class RoomInfo(val room: Long) : Page
+    data class RoomAdd(val room: Long) : Page
+    data class RoomOffer(val id: Long) : Page
 }
 
 /** 보낼 사진. 둘 다 위치 같은 정보를 뺀 JPEG다. */
@@ -106,8 +116,16 @@ data class View(
     val unsure: UnsureFile? = null,
     /** 내 사진 공간이 찬 정도(0~1). */
     val albumUse: Float = 0f,
+    val rooms: List<Room> = emptyList(),
+    /** 연락처가 보낸 방 초대 가운데 아직 답하지 않은 것. */
+    val roomOffers: List<RoomInvite> = emptyList(),
+    /** 열어 둔 방의 글. */
+    val roomTexts: List<RoomText> = emptyList(),
+    /** 지금 보는 방에 초대할 수 있는 연락처. */
+    val candidates: List<Long> = emptyList(),
 ) {
     val page: Page get() = pages.last()
+    fun room(id: Long): Room? = rooms.find { it.id == id }
     fun person(id: Long): Person? = people.find { it.contact.id == id }
 }
 
@@ -130,6 +148,10 @@ class Session(
     /** 엔진에 열어 둔 대화. [ready]가 아니면 아직 열리지 않았다. */
     private var opened: Long? = null
     private var ready = false
+
+    /** 엔진에 열어 둔 방. */
+    private var openedRoom: Long? = null
+    private var roomReady = false
     private val opening = Mutex()
     private var deadline: Job? = null
     private var wrongPasswords = 0
@@ -213,6 +235,12 @@ class Session(
 
     override fun onPasswordSettled(changed: Boolean) = passwordResult(changed)
 
+    override fun onRoomChanged(room: Long) = mark()
+    override fun onRoomMessage(message: RoomText) = mark()
+    override fun onRoomStatus(room: Long, message: Id, status: Status) = mark()
+    override fun onRoomInvite() = mark()
+    override fun onRoomUndecryptable(room: Long, member: Long) = notify(tr("방에서 받은 글 하나를 풀 수 없어서 버렸어요."))
+
     private fun mark() {
         stale.trySend(Unit)
     }
@@ -229,10 +257,18 @@ class Session(
         val albumUse = engine.albumUse()
         val chat = state.value.chat
         val messages = if (chat == null) emptyList() else inOrder(engine.history(chat), engine.burnMessages(chat))
+        val rooms = engine.rooms().sortedByDescending { it.lastTime }
+        val offers = engine.roomInvites()
+        val room = state.value.room
+        val texts = if (room == null) emptyList() else engine.roomHistory(room)
+        val adding = (state.value.page as? Page.RoomAdd)?.room
+        val candidates = if (adding == null) emptyList() else engine.roomCandidates(adding)
         state.update {
             it.copy(
                 loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard, capture = capture, albumUse = albumUse,
                 messages = if (it.chat == chat) messages else it.messages,
+                rooms = rooms, roomOffers = offers, roomTexts = if (it.room == room) texts else it.roomTexts,
+                candidates = if ((it.page as? Page.RoomAdd)?.room == adding) candidates else it.candidates,
             )
         }
     }
@@ -247,6 +283,7 @@ class Session(
     }.sortedBy { it.first }.map { it.second }
 
     private val View.chat: Long? get() = pages.firstNotNullOfOrNull { (it as? Page.Chat)?.contact }
+    private val View.room: Long? get() = pages.firstNotNullOfOrNull { (it as? Page.RoomChat)?.room }
 
     // 화면이 시키는 일
 
@@ -254,7 +291,8 @@ class Session(
 
     fun go(page: Page) {
         state.update { it.copy(pages = it.pages + page) }
-        if (page is Page.Chat) act(null) { followPage() }
+        if (page is Page.Chat || page is Page.RoomChat) act(null) { followPage() }
+        if (page is Page.RoomAdd) mark()
         if (page is Page.Person) {
             state.update { it.copy(safetyNumber = null, verificationCode = null) }
             act {
@@ -268,8 +306,13 @@ class Session(
     fun back() {
         val leaving = state.value.page
         if (state.value.pages.size == 1) return
-        state.update { it.copy(pages = it.pages.dropLast(1), unsure = null, messages = if (leaving is Page.Chat) emptyList() else it.messages) }
-        if (leaving is Page.Chat) act { followPage() }
+        state.update {
+            it.copy(
+                pages = it.pages.dropLast(1), unsure = null, messages = if (leaving is Page.Chat) emptyList() else it.messages,
+                roomTexts = if (leaving is Page.RoomChat) emptyList() else it.roomTexts,
+            )
+        }
+        if (leaving is Page.Chat || leaving is Page.RoomChat) act { followPage() }
     }
 
     /**
@@ -294,7 +337,92 @@ class Session(
             engine.openConversation(chat)
             ready = true
         }
+        val room = state.value.room
+        if (openedRoom != room) {
+            openedRoom?.let { engine.closeRoom(it) }
+            openedRoom = room
+            roomReady = false
+        }
+        if (room != null && !roomReady) {
+            engine.openRoom(room)
+            roomReady = true
+        }
         return chat
+    }
+
+    // 방
+
+    fun createRoom(name: String, myName: String) = act {
+        val room = engine.createRoom(name, myName)
+        state.update { it.copy(pages = it.pages.dropLast(1) + Page.RoomChat(room)) }
+        followPage()
+    }
+
+    /** 보관함에 들어갔으면 [done]에 true를 준다. */
+    fun sendToRoom(room: Long, text: String, done: (Boolean) -> Unit) = act(tr("연결이 끊겨서 보냈는지 알 수 없어요. 다시 연결되면 대화에 있는지 확인해 주세요.")) {
+        var stored = false
+        try {
+            opening.withLock {
+                follow()
+                if (openedRoom == room) {
+                    engine.sendToRoom(room, text)
+                    stored = true
+                }
+            }
+        } catch (_: NotAllowed) {
+            notify(tr("지금은 이 방에 글을 쓸 수 없어요."))
+        } finally {
+            done(stored)
+        }
+    }
+
+    fun loadOlderInRooms() = act(null) { engine.loadOlderInRooms() }
+
+    /** 방을 바꾸는 일. 그사이 권한이 바뀌었거나 다른 폰에서 이미 한 일이면 엔진이 거절한다. */
+    private fun manage(body: suspend () -> Unit) = act {
+        try {
+            body()
+        } catch (_: NotAllowed) {
+            notify(tr("지금은 할 수 없어요. 그사이 권한이 바뀌었거나 이미 된 일이에요."))
+        } catch (_: IllegalStateException) {
+            notify(tr("지금은 할 수 없어요. 그사이 권한이 바뀌었거나 이미 된 일이에요."))
+        }
+    }
+
+    fun inviteToRoom(room: Long, contact: Long) = manage { engine.inviteToRoom(room, contact) }
+    fun muteInRoom(room: Long, member: Long, on: Boolean) = manage { engine.muteInRoom(room, member, on) }
+    fun muteRoom(room: Long, on: Boolean) = manage { engine.muteRoom(room, on) }
+    fun removeFromRoom(room: Long, member: Long) = manage { engine.removeFromRoom(room, member) }
+    fun setVice(room: Long, member: Long, on: Boolean) = manage { engine.setVice(room, member, on) }
+    fun setViceLimit(room: Long, limit: Int) = manage { engine.setViceLimit(room, limit) }
+
+    /** 방에서 나가고 이 폰과 보관함에서 지운다. 이미 나온 방이면 지우기만 한다. */
+    fun leaveRoom(room: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")) {
+        try {
+            engine.leaveRoom(room)
+            state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomChat(room) && it != Page.RoomInfo(room) && it != Page.RoomAdd(room) }, roomTexts = emptyList()) }
+            followPage()
+        } catch (_: NotAllowed) {
+            notify(tr("방장은 나갈 수 없어요."))
+        }
+    }
+
+    fun acceptRoomInvite(id: Long, name: String, myName: String) = act {
+        try {
+            val room = engine.acceptRoomInvite(id, name, myName)
+            state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomOffer(id) } + Page.RoomChat(room)) }
+            followPage()
+        } catch (_: RoomsFull) {
+            notify(tr("들어가 있는 방과 사람이 너무 많아서 더 들어갈 수 없어요. 쓰지 않는 방에서 나간 뒤에 다시 해 주세요."))
+        } catch (_: IllegalStateException) {
+            notify(tr("이 초대는 끝났어요."))
+            state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomOffer(id) }) }
+        }
+    }
+
+    fun declineRoomInvite(id: Long) = act {
+        engine.declineRoomInvite(id)
+        state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomOffer(id) }) }
     }
 
     private fun home() {

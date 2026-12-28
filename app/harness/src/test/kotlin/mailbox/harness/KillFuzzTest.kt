@@ -5,7 +5,10 @@ import mailbox.core.Invite
 import mailbox.core.LinkLost
 import mailbox.core.Message
 import mailbox.core.BurnStopped
+import mailbox.core.NotAllowed
 import mailbox.core.OutboxFull
+import mailbox.core.RoomEvent
+import mailbox.core.RoomRole
 import mailbox.core.Status
 import mailbox.core.Step
 import mailbox.protocol.Id
@@ -87,7 +90,6 @@ class Tally {
             "일반 메시지 $normal, burn $burn(다시 보인 것 $burnReshown), 방의 글 $room, 검사한 암호문 $ciphertexts\n단계별 종료: $kills"
 }
 
-/** 시드 하나로 정해지는 한 판. */
 /** 방을 빼고, 한 판에 몇 번만 지나가는 단계. 대화 상대를 만들고 지울 때와 설정을 바꿀 때다. */
 private val RARE = setOf(
     Step.CONTACT_REMOVED, Step.DELETE_WIPED, Step.DELETE_DONE, Step.PHOTOS_WIPED, Step.SETTING_PUT,
@@ -95,6 +97,7 @@ private val RARE = setOf(
     Step.SETTING_SAVED, Step.PARCEL_SENT,
 )
 
+/** 시드 하나로 정해지는 한 판. */
 private class Scenario(seed: Int) : AutoCloseable {
     private val rnd = Random(seed)
     private val world = World(tempDir())
@@ -296,7 +299,11 @@ private class Scenario(seed: Int) : AutoCloseable {
             check(room.members.all { it.connected }) { "${p.name}: 연결 안 된 참여자 ${room.members.filter { !it.connected }.map { it.name }}" }
             check(p.engine.roomInvites().isEmpty()) { "${p.name}: 답하지 않은 방 초대" }
             val names = room.members.associate { it.id to it.name.lowercase() }
-            p.fullRoom(room.id).map { (if (it.sender == 0L) p.name else names.getValue(it.sender)) to it }
+            val all = p.fullRoom(room.id)
+            // 들어옴의 표시는 사람마다 한 번만 남는다. 표시하다가 죽어도 그렇다.
+            val joined = all.filter { it.event == RoomEvent.JOINED }.map { it.sender }
+            check(joined.size == joined.toSet().size && all.none { it.event == RoomEvent.LEFT }) { "${p.name}: 들어옴과 나감의 표시가 맞지 않음" }
+            all.filter { it.event == null }.map { (if (it.sender == 0L) p.name else names.getValue(it.sender)) to it }
         }
         for (p in phones) {
             val all = history.getValue(p)
@@ -319,6 +326,60 @@ private class Scenario(seed: Int) : AutoCloseable {
             check(mine.second.status == Status.SENT) { "${label(text)}: 쓴 쪽 상태 ${mine.second.status}" }
             for (q in s.to) check(history.getValue(q).any { it.second.text == text }) { "${label(text)}: ${q.name}에게 유실" }
         }
+    }
+
+    /**
+     * 방을 관리하는 일을 고장 속에서 한다: 방장이 b를 부방장으로 올리고, b가 c를 막고 내보낸 뒤 나간다.
+     * 도중에 죽어도 끝까지 가야 하고, 나감의 표시는 한 번씩만 남아야 한다.
+     */
+    private suspend fun manageRoom() {
+        val (a, b, c) = phones
+        val room = a.engine.rooms().single().id
+        val texts = a.fullRoom(room).filter { it.event == null }.map { it.text }
+        suspend fun act(p: Phone, body: suspend () -> Unit) {
+            // 기록을 쓴 뒤에 죽었으면 다시 할 때는 이미 된 일이라 거절된다.
+            do {
+                val done = online(p) {
+                    try {
+                        body()
+                    } catch (_: NotAllowed) {
+                    }
+                }
+            } while (!done)
+        }
+        suspend fun until(what: String, done: suspend () -> Boolean) {
+            repeat(200) {
+                var ok = false
+                // 묻는 것만으로는 죽지 않는다. 그래도 접속이 끊겨 있을 수 있어 attempt로 감싼다.
+                attempt(phones[0]) { ok = done() }
+                if (ok) return
+                for (p in phones) online(p) { p.engine.sync() }
+                // 서버가 다시 켜지면 다른 폰의 연결은 죽은 것인데, 보낼 것이 없는 폰은 그것을 알 길이 없다. 진짜 앱은 소켓이 끊겨서 안다.
+                if (it % 10 == 9) phones.forEach { p -> p.engine.disconnect() }
+            }
+            val state = ArrayList<String>()
+            for (p in phones) state += "${p.name}: " + p.engine.rooms().map { r -> "${r.joined} ${r.role} ${r.members.map { it.name + if (it.connected) "" else "(끊김)" }}" }
+            error("방 관리: $what 이(가) 끝나지 않음. $state")
+        }
+        suspend fun Phone.who(name: String) = engine.rooms().single().members.single { it.name == name }.id
+        faulty = true
+        act(a) { a.engine.setVice(room, a.who("B"), true) }
+        until("부방장") { b.engine.rooms().single().role == RoomRole.VICE }
+        act(b) { b.engine.muteInRoom(b.engine.rooms().single().id, b.who("C"), true) }
+        act(b) { b.engine.rooms().single().let { r -> r.members.find { it.name == "C" }?.let { b.engine.removeFromRoom(r.id, it.id) } } }
+        until("내보내기") { a.engine.rooms().single().members.none { it.name == "C" } }
+        while (b.engine.rooms().isNotEmpty()) online(b) { b.engine.rooms().firstOrNull()?.let { b.engine.leaveRoom(it.id) } }
+        until("나가기") { a.engine.rooms().single().members.isEmpty() && !c.engine.rooms().single().joined }
+        faulty = false
+        phones.forEach { it.restart(); it.connect() }
+        repeat(4) { phones.forEach { it.engine.sync() } }
+        check(b.engine.rooms().isEmpty()) { "나간 방이 돌아옴" }
+        check(!c.engine.rooms().single().joined) { "내보낸 사람이 방에 있음" }
+        val after = a.fullRoom(room)
+        check(after.filter { it.event == null }.map { it.text } == texts) { "방 관리 뒤에 방의 글이 달라짐" }
+        check(after.count { it.event == RoomEvent.LEFT } == 2) { "나감 표시 ${after.count { it.event == RoomEvent.LEFT }}개" }
+        check(after.count { it.event == RoomEvent.JOINED } <= 2) { "들어옴 표시 ${after.count { it.event == RoomEvent.JOINED }}개" }
+        for (p in phones) check(p.undecryptable == 0) { "${p.name}: 방 관리 뒤에 풀지 못한 메시지" }
     }
 
     private suspend fun sendPhoto(p: Phone, peer: Phone) {
@@ -393,6 +454,7 @@ private class Scenario(seed: Int) : AutoCloseable {
         verify()
         verifyPhotos()
         verifyRoom()
+        manageRoom()
         removeOne()
         tally.room = roomSent.size
         tally.normal = sent.values.count { it.burn == false }

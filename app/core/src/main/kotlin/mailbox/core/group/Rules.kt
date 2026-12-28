@@ -42,10 +42,29 @@ object Rules {
     const val MAX_CAP = 20
 
     /**
+     * 줄의 길이 한도. 방장의 줄은 이 순번까지, 부방장의 줄은 사람마다 [MAX_VICE]까지 유효하고, 넘는 기록은 없는 것으로 친다.
+     * 기록이 끝없이 쌓여 방이 느려지지 않게 한다. 방장은 한도에 닿기 전에 방을 닫고 이어야 한다.
+     */
+    const val MAX_OWNER = 4000
+    const val MAX_VICE = 1000
+
+    /** 부방장 수 한도의 최댓값. 부방장 줄마다 기록에 "본 기록"이 하나씩 붙으므로, 부방장이 많으면 기록이 커진다. */
+    const val MAX_VICES = 5
+
+    /**
+     * 기록 하나가 가리킬 수 있는 나가기 기록의 수. 넘는 기록은 없는 것으로 친다.
+     * 쓰는 쪽은 다른 본 기록을 거쳐 닿는 나가기는 적지 않고, 그러고도 넘으면 다음 기록에 적는다([Pen]).
+     */
+    const val MAX_SEEN_LEAVES = 32
+
+    fun tooManyLeaves(r: Record): Boolean = r.seen.count { it.line == Line.LEAVE } > MAX_SEEN_LEAVES
+
+    /**
      * @param carry 닫힌 방에서 쓰였지만 이어지는 방의 첫 기록에 반영되지 못한 나가기 기록. 본인 서명이라 누가 내놓아도 유효하다.
      * @return 온전한 첫 기록이 없으면 null.
      */
-    fun resolve(records: Collection<Record>, carry: Collection<Record> = emptyList()): RoomState? = Resolver(records, carry).run()
+    fun resolve(records: Collection<Record>, carry: Collection<Record> = emptyList(), ownerMax: Int = MAX_OWNER, viceMax: Int = MAX_VICE): RoomState? =
+        Resolver(records, carry, ownerMax, viceMax).run()
 }
 
 /** 부방장으로 있던 기간. 방장 줄의 순번으로 [start]부터 [end] 앞까지다. [cut]은 내려갈 때 방장이 그 줄에서 본 마지막 기록이다. */
@@ -60,7 +79,7 @@ private val joinOrder = compareBy<Join>({ it.k0 }, { it.k1 }, { it.k2 }, { it.k3
     compareBytes(a.hash?.bytes ?: ByteArray(0), b.hash?.bytes ?: ByteArray(0))
 }
 
-private class Resolver(records: Collection<Record>, carry: Collection<Record>) {
+private class Resolver(records: Collection<Record>, carry: Collection<Record>, private val ownerMax: Int, private val viceMax: Int) {
     private val all = ArrayList<Record>()
     private val index = HashMap<Id, Int>()
 
@@ -68,7 +87,7 @@ private class Resolver(records: Collection<Record>, carry: Collection<Record>) {
     private val known: ArrayList<BitSet?>
 
     init {
-        for (r in records) if (index.putIfAbsent(r.hash, all.size) == null) all.add(r)
+        for (r in records) if (!Rules.tooManyLeaves(r) && index.putIfAbsent(r.hash, all.size) == null) all.add(r)
         known = closures()
         // 예전 방의 나가기: 새 방의 어떤 기록도 모르는 나가기로 다룬다
         for (x in carry) {
@@ -160,6 +179,7 @@ private class Resolver(records: Collection<Record>, carry: Collection<Record>) {
         val ownerLine = recs.filter { it.line == Line.OWNER && it.writer == owner && it.prev != null }.groupBy { it.prev }
         while (true) { // 방장의 줄: 쓰는 사람은 방을 만든 방장 한 사람뿐이다
             val j = chain.size
+            if (j > ownerMax) break // 한도를 넘는 순번은 유효하지 않다
             val next = ownerLine[chain.last().hash].orEmpty().filter { it.seq == j && valid(it.act, vices, limit, owner) }
             if (next.isEmpty()) break
             if (next.size > 1) { // 같은 순번에 두 기록: 방이 깨진다. 갈라지기 전까지만 인정한다
@@ -216,7 +236,7 @@ private class Resolver(records: Collection<Record>, carry: Collection<Record>) {
             val left = leaves[v]?.let { known[at(it)]!! }
             var cur: Id? = null
             var seq = 1
-            while (true) {
+            while (seq <= viceMax) {
                 var c = mine[cur].orEmpty().filter { it.seq == seq }
                 if (c.size > 1) { // 두 줄을 쓴 부방장: 방장이 확정한 데까지만. 나간 사람이면 나가기 기록이 아는 줄까지
                     val p = c.filter { it.hash in pinned }
@@ -268,13 +288,17 @@ private class Resolver(records: Collection<Record>, carry: Collection<Record>) {
 
         val named = HashSet(vices).apply { add(owner) } // 지금 역할이 있는 사람은 부방장의 들임에 밀리지 않는다
         val pinnedAt = IntArray(all.size) { -1 } // 방장 줄이 그 기록을 처음 본 자리
+        var earlier: BitSet? = null
         for ((i, r) in chain.withIndex()) {
+            // 방장 줄의 기록은 앞 기록이 아는 것을 다 안다. 새로 알게 된 것만 본다.
             val bits = known[at(r)]!!
-            var b = bits.nextSetBit(0)
+            val fresh = (bits.clone() as BitSet).apply { earlier?.let(::andNot) }
+            var b = fresh.nextSetBit(0)
             while (b >= 0) {
-                if (pinnedAt[b] < 0) pinnedAt[b] = i
-                b = bits.nextSetBit(b + 1)
+                pinnedAt[b] = i
+                b = fresh.nextSetBit(b + 1)
             }
+            earlier = bits
         }
         val joins = ArrayList<Join>()
         for ((k, e) in first.roster.withIndex()) joins.add(Join(0, 0, k, 0, null, e.member, g))
@@ -299,10 +323,19 @@ private class Resolver(records: Collection<Record>, carry: Collection<Record>) {
         }
         val seated = vices.filter { it in members }
 
-        /** 같은 것을 바꾼 기록 가운데 이기는 것. 남의 기록을 보고 쓴 것이 이기고, 동시에 쓴 것끼리는 방장, 먼저 부방장이 된 사람 순서다. */
-        fun winner(ws: List<Record>): Record? = ws.filter { w -> ws.none { knows(it, w) } }.minWithOrNull(
+        fun winner0(ws: List<Record>): Record? = ws.filter { w -> ws.none { knows(it, w) } }.minWithOrNull(
             compareBy<Record>({ if (it.line == Line.OWNER) 0 else 1 }, { if (it.line == Line.OWNER) -it.seq else rank.getValue(it.writer) }).then(byHash),
         )
+
+        /** 같은 것을 바꾼 기록 가운데 이기는 것. 남의 기록을 보고 쓴 것이 이기고, 동시에 쓴 것끼리는 방장, 먼저 부방장이 된 사람 순서다. */
+        fun winner(all: List<Record>): Record? {
+            // 한 줄 안에서는 뒤 기록이 앞 기록을 알고, [all]은 줄마다 순서대로다. 그러니 줄마다 마지막 것만 견주면 된다.
+            // 전부 견주면 기록 수의 제곱만큼 걸려서, 같은 것을 수천 번 바꾼 방이 느려진다.
+            val last = LinkedHashMap<Pair<Line, Id>, Record>()
+            for (r in all) last[r.line to r.writer] = r
+            val ws = last.values.toList()
+            return winner0(ws)
+        }
 
         val changes = chain + ok
         val muted = HashSet<Id>()
@@ -322,7 +355,7 @@ private class Resolver(records: Collection<Record>, carry: Collection<Record>) {
     private fun valid(act: Act, vices: List<Id>, limit: Int, owner: Id): Boolean = when (act) {
         is Promote -> act.target !in vices && act.target != owner && vices.size < limit
         is Demote -> act.target in vices
-        is Limit -> act.limit >= vices.size
+        is Limit -> act.limit >= vices.size && act.limit <= Rules.MAX_VICES
         is Kick -> act.target != owner
         is Add, is Mute, is MuteAll, is Close, Dissolve, Pin -> true
         is Genesis, Leave -> false

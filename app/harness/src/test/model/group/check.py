@@ -8,14 +8,21 @@ class App:
         h={}
         for r in s.recs.values():
             if r.chain not in('O','L') and r.h in st.okv and (r.chain not in h or h[r.chain].seq<r.seq): h[r.chain]=r
-        return [(c,r.h) for c,r in h.items()]+[('L'+r.writer,r.h) for r in s.recs.values() if r.kind=='leave']
+        return [(c,r.h) for c,r in h.items()]
+    def unseen(s,prev,seen):
+        """나가기 기록 가운데 적을 것: 앞 기록이나 다른 본 기록을 거쳐 닿는 것은 빼고, 해시순으로 LSEEN개까지. 남은 것은 다음 기록이 적는다."""
+        reach=set()
+        for h in [prev]+[h for _,h in seen]:
+            if h: reach|=set(anc(s.recs,h) or ())
+        return sorted([('L'+r.writer,r.h) for r in s.recs.values() if r.kind=='leave' and r.h not in reach],key=lambda x:x[1])[:LSEEN]
     def write(s,kind,a=()):
-        st=s.st()
-        if kind=='leave': r=R('L',s.me,0,None,[('O',st.chain[-1].h)]+s.heads(st),'leave'); s.left=True
-        elif st.owner==s.me: r=R('O',s.me,len(st.chain),st.chain[-1].h,s.heads(st),kind,a)
+        st=s.st(); o=('O',st.chain[-1].h)
+        if kind=='leave': seen=[o]+s.heads(st); r=R('L',s.me,0,None,seen+s.unseen(None,seen),'leave'); s.left=True
+        elif st.owner==s.me: seen=s.heads(st); r=R('O',s.me,len(st.chain),st.chain[-1].h,seen+s.unseen(st.chain[-1].h,seen),kind,a)
         else:
             last=max([r for r in s.recs.values() if r.chain==s.me],key=lambda r:r.seq,default=None)
-            r=R(s.me,s.me,last.seq+1 if last else 1,last.h if last else None,[('O',st.chain[-1].h)]+[x for x in s.heads(st) if x[0]!=s.me],kind,a)
+            seen=[o]+[x for x in s.heads(st) if x[0]!=s.me]; prev=last.h if last else None
+            r=R(s.me,s.me,last.seq+1 if last else 1,prev,seen+s.unseen(prev,seen),kind,a)
         s.recs[r.h]=r; return r
 def sync(apps):
     u={}

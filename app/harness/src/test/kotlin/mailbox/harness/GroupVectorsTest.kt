@@ -91,6 +91,7 @@ class GroupVectorsTest {
         var given = emptyList<Record>()
         var carry = emptyList<Record>()
         var cases = 0
+        var limits = Rules.MAX_OWNER to Rules.MAX_VICE
         val seenFlags = HashSet<String>()
         for (text in Path("src/test/resources/group/vectors.txt").readLines()) {
             val f = text.split(" ")
@@ -99,7 +100,9 @@ class GroupVectorsTest {
                 "room" -> {
                     room = f[1]
                     records = ArrayList()
+                    limits = Rules.MAX_OWNER to Rules.MAX_VICE
                 }
+                "limits" -> limits = f[1].toInt() to f[2].toInt()
                 "r" -> records.add(record(f))
                 "case" -> {
                     label = "$room ${f[1]}"
@@ -108,7 +111,7 @@ class GroupVectorsTest {
                 }
                 "=" -> {
                     val at = records.withIndex().associate { it.value.hash to it.index }
-                    val st = Rules.resolve(given, carry)!!
+                    val st = Rules.resolve(given, carry, limits.first, limits.second)!!
                     val got = listOf(
                         "=", st.owner.text(), st.limit, st.cap, st.order.names(), st.order.map { at[st.members.getValue(it).hash] }.joined(),
                         st.vices.names(), st.muted.map { it.text() }.sorted().joined(), st.all.letter(), st.dead.letter(), st.frozen.letter(),
@@ -125,7 +128,7 @@ class GroupVectorsTest {
                 else -> error(text)
             }
         }
-        assertEquals(2015, cases)
+        assertEquals(2026, cases)
         assertEquals(setOf("frozen", "dead", "closed", "carry", "vice"), seenFlags)
     }
 

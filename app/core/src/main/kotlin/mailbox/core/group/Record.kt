@@ -208,12 +208,13 @@ object RecordFormat {
         }
         if (!fits) throw MalformedException("record does not fit its line")
         if (act is Limit && act.limit > Rules.MAX_CAP) throw MalformedException("limit too large")
+        if (Rules.tooManyLeaves(Record(Id(ByteArray(HASH)), room, line, writer, seq, prev, seen, act))) throw MalformedException("too many leaves seen")
         return Record(Id(MessageDigest.getInstance("SHA-256").digest(body)), room, line, writer, seq, prev, seen, act)
     }
 
     private fun wellFormed(g: Genesis, writer: Id): Boolean {
         val roster = g.roster.map { it.member }
-        return g.cap in 1..Rules.MAX_CAP && g.limit <= Rules.MAX_CAP && roster.size <= g.cap + 1 + g.limit && writer in roster &&
+        return g.cap in 1..Rules.MAX_CAP && g.limit <= Rules.MAX_VICES && roster.size <= g.cap + 1 + g.limit && writer in roster &&
             roster.toSet().size == roster.size && g.vices.toSet().size == g.vices.size && g.muted.toSet().size == g.muted.size &&
             roster.containsAll(g.vices) && roster.containsAll(g.muted) && writer !in g.vices && g.vices.size <= g.limit
     }

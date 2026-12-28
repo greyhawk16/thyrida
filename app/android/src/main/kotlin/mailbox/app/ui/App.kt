@@ -103,6 +103,11 @@ private fun OpenPages(session: Session, onLock: () -> Unit, onLanguage: (Languag
             is Page.Verify -> VerifyPage(view, session, page.contact)
             Page.ChangePassword -> ChangePasswordPage(view, session)
             Page.Settings -> SettingsPage(view, session, onLock, onLanguage)
+            Page.NewRoom -> NewRoomPage(session)
+            is Page.RoomChat -> RoomChatPage(view, session, page.room)
+            is Page.RoomInfo -> RoomInfoPage(view, session, page.room)
+            is Page.RoomAdd -> RoomAddPage(view, session, page.room)
+            is Page.RoomOffer -> RoomOfferPage(view, session, page.id)
         }
         view.notice?.let { text ->
             LaunchedEffect(text) {

@@ -62,6 +62,7 @@ import mailbox.core.InviteCheck
 import mailbox.core.Passwords
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
+import mailbox.core.Room
 import kotlin.math.roundToInt
 
 @Composable
@@ -74,7 +75,7 @@ fun PeoplePage(view: View, session: Session, onLock: () -> Unit) = PageFrame(
         IconAction(R.drawable.ic_settings, tr("설정")) { session.go(Page.Settings) }
     },
 ) { padding ->
-    if (view.people.isEmpty() && view.invites.isEmpty()) {
+    if (view.people.isEmpty() && view.invites.isEmpty() && view.rooms.isEmpty() && view.roomOffers.isEmpty()) {
         Box(Modifier.padding(padding)) {
             Centered {
                 Text(tr("아직 연결한 상대가 없어요"), style = MaterialTheme.typography.titleMedium)
@@ -84,6 +85,10 @@ fun PeoplePage(view: View, session: Session, onLock: () -> Unit) = PageFrame(
         }
     } else {
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+            items(view.roomOffers, { "o${it.id}" }) { o ->
+                ListRow(o.room, tr("{0}님이 보낸 방 초대", view.person(o.contact)?.contact?.name ?: tr("알 수 없는 상대")), null, 1) { session.go(Page.RoomOffer(o.id)) }
+            }
+            items(view.rooms, { "r${it.id}" }) { RoomRow(it) { session.go(Page.RoomChat(it.id)) } }
             items(view.people, { "p${it.contact.id}" }) { PersonRow(it) { session.go(Page.Chat(it.contact.id)) } }
             items(view.invites, { "i${it.id}" }) { InviteRow(it) { session.go(Page.ShowInvite(it.id)) } }
         }
@@ -120,6 +125,18 @@ private fun PersonRow(p: Person, onClick: () -> Unit) {
 }
 
 @Composable
+private fun RoomRow(r: Room, onClick: () -> Unit) {
+    val notes = listOfNotNull(
+        tr("방 · {0}명", r.members.size + if (r.joined) 1 else 0),
+        tr("더 쓸 수 없는 방").takeIf { r.broken },
+        tr("나온 방").takeIf { !r.joined && !r.broken },
+        tr("채팅 막힘").takeIf { r.joined && !r.broken && !r.canTalk },
+        tr("연결하는 중인 사람 있음").takeIf { r.joined && r.members.any { !it.connected } },
+    )
+    ListRow(r.name, notes.joinToString(" · "), r.lastTime.takeIf { it > 0 }?.let(::shortTime), r.unread, onClick)
+}
+
+@Composable
 private fun InviteRow(i: PendingInvite, onClick: () -> Unit) =
     ListRow(i.name, if (i.mine) tr("상대가 초대를 쓰기를 기다리는 중") else tr("상대의 응답을 기다리는 중"), null, 0, onClick)
 
@@ -138,6 +155,9 @@ fun NewInvitePage(session: Session) = PageFrame(tr("상대 추가"), session::ba
         Text(tr("초대받았을 때"), style = MaterialTheme.typography.titleMedium)
         WideButton(tr("상대의 QR 비추기")) { session.go(Page.ScanInvite) }
         WideButton(tr("들은 문구 입력하기")) { session.go(Page.TypePhrase()) }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Text(tr("여러 사람과 이야기하기"), style = MaterialTheme.typography.titleMedium)
+        WideButton(tr("방 만들기")) { session.back(); session.go(Page.NewRoom) }
     }
 }
 

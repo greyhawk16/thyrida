@@ -1,0 +1,360 @@
+package mailbox.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import mailbox.app.Page
+import mailbox.app.R
+import mailbox.app.Session
+import mailbox.app.View
+import mailbox.app.tr
+import mailbox.core.Engine
+import mailbox.core.Room
+import mailbox.core.RoomEvent
+import mailbox.core.RoomPerson
+import mailbox.core.RoomRole
+import mailbox.core.RoomText
+import mailbox.core.group.Rules
+import mailbox.core.Status
+
+/** 방에서 쓰는 이름의 글자 수. 엔진은 UTF-8로 96바이트까지 받는다. 한글은 한 글자가 3바이트다. */
+private const val NAME_LIMIT = 30
+
+/** 방의 사람을 부르는 이름. 내 연락처에 있는 사람이면 내가 붙인 이름을 함께 보인다. */
+private fun View.label(p: RoomPerson): String {
+    val mine = p.contact?.let { person(it)?.contact?.name }
+    return if (mine == null || mine == p.name) p.name else "${p.name} ($mine)"
+}
+
+@Composable
+private fun RoomNameField(state: TextFieldState, label: String) = PrivateTyping(state, limit = NAME_LIMIT) {
+    OutlinedTextField(state, it.fillMaxWidth(), label = { Text(label) }, lineLimits = TextFieldLineLimits.SingleLine)
+}
+
+@Composable
+fun NewRoomPage(session: Session) = PageFrame(tr("방 만들기"), session::back) { padding ->
+    val room = remember { TextFieldState() }
+    val me = remember { TextFieldState() }
+    var busy by remember { mutableStateOf(false) }
+    Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        Note(tr("여러 사람이 함께 이야기하는 방이에요. 만든 사람이 방장이 되고, 연결된 상대를 초대할 수 있어요. 지금은 글만 주고받을 수 있어요."))
+        RoomNameField(room, tr("방 이름"))
+        RoomNameField(me, tr("방에서 쓸 내 이름"))
+        Note(tr("방 이름은 초대받는 사람에게 보이고, 내 이름은 방의 모든 사람에게 보여요."))
+        WideButton(tr("만들기"), !busy && room.text.isNotBlank() && me.text.isNotBlank()) {
+            busy = true
+            session.createRoom(room.text.toString().trim(), me.text.toString().trim())
+        }
+    }
+}
+
+@Composable
+fun RoomOfferPage(view: View, session: Session, id: Long) {
+    val offer = view.roomOffers.find { it.id == id }
+    PageFrame(tr("방 초대"), session::back) { padding ->
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+            if (offer == null) {
+                Text(tr("이 초대는 끝났어요."), style = MaterialTheme.typography.titleMedium)
+                return@Column
+            }
+            val room = remember { TextFieldState(offer.room.take(NAME_LIMIT)) }
+            val me = remember { TextFieldState() }
+            var busy by remember { mutableStateOf(false) }
+            val from = view.person(offer.contact)?.contact?.name ?: tr("알 수 없는 상대")
+            Text(tr("{0}님이 방 \"{1}\"에 초대했어요.", from, offer.room), style = MaterialTheme.typography.titleMedium)
+            Note(tr("지금 {0}명이 있는 방이에요. 들어가면 방의 모든 사람이 내가 정한 이름을 보고, 나와 암호화된 연결을 따로 맺어요.", offer.members))
+            RoomNameField(room, tr("내 폰에서 부를 방 이름"))
+            RoomNameField(me, tr("방에서 쓸 내 이름"))
+            WideButton(tr("들어가기"), !busy && room.text.isNotBlank() && me.text.isNotBlank()) {
+                busy = true
+                session.acceptRoomInvite(id, room.text.toString().trim(), me.text.toString().trim())
+            }
+            InlineButton(tr("거절하기"), danger = true) { session.declineRoomInvite(id) }
+        }
+    }
+}
+
+@Composable
+fun RoomChatPage(view: View, session: Session, id: Long) {
+    val room = view.room(id) ?: return
+    val names = room.members.associate { it.id to view.label(it) }
+    var failed by remember { mutableStateOf<RoomText?>(null) }
+    PageFrame(
+        title = room.name,
+        onBack = session::back,
+        actions = { TextButton({ session.go(Page.RoomInfo(id)) }) { Text(tr("방 정보")) } },
+        bottom = {
+            Column(Modifier.background(MaterialTheme.colorScheme.background).navigationBarsPadding().imePadding()) {
+                val note = when {
+                    room.broken -> tr("방장이 기록을 잘못 써서 이 방은 더 쓸 수 없어요. 읽을 수만 있어요.")
+                    !room.joined -> tr("이 방에서 나왔어요. 예전 글은 읽을 수 있어요.")
+                    !room.canTalk -> tr("채팅이 막혀 있어요. 방장이나 부방장이 풀어 줘야 쓸 수 있어요.")
+                    else -> null
+                }
+                if (room.held) Note(tr("이 방에 오늘 온 글이 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요."))
+                if (note != null) Text(note, Modifier.fillMaxWidth().padding(16.dp), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                else RoomComposer(view, session, id)
+            }
+        },
+    ) { padding ->
+        val list = rememberLazyListState()
+        val newest = view.roomTexts.lastOrNull()
+        LaunchedEffect(newest?.id) { if (newest?.sender == 0L || list.firstVisibleItemIndex <= 2) list.scrollToItem(0) }
+        val atTop by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == list.layoutInfo.totalItemsCount - 1 } }
+        LaunchedEffect(atTop, view.roomTexts.size) { if (atTop && view.roomTexts.isNotEmpty()) session.loadOlderInRooms() }
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp), list, reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
+        ) {
+            // 번호는 쓴 사람이 정하므로 쓴 사람과 함께 열쇠로 쓴다.
+            items(view.roomTexts.asReversed(), { "${it.sender} ${it.id} ${it.event}" }) { t ->
+                val who = if (t.sender == 0L) room.myName else names[t.sender] ?: tr("나간 사람")
+                when (t.event) {
+                    RoomEvent.JOINED -> Mark(tr("{0}님이 들어왔어요", who))
+                    RoomEvent.LEFT -> Mark(tr("{0}님이 나갔어요", who))
+                    null -> RoomBubble(t, who) { failed = t }
+                }
+            }
+        }
+    }
+    failed?.let { t ->
+        val lost = t.failed.map { names[it] ?: tr("나간 사람") }
+        AlertDialog(
+            onDismissRequest = { failed = null },
+            title = { Text(tr("일부에게 보내지 못함")) },
+            text = { Text(tr("7일 동안 연결되지 않아서 이 글을 받지 못한 사람: {0}", lost.joinToString(", "))) },
+            confirmButton = { TextButton({ failed = null }) { Text(tr("닫기")) } },
+        )
+    }
+}
+
+@Composable
+private fun Mark(text: String) = Text(
+    text, Modifier.fillMaxWidth().padding(vertical = 6.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+    style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+)
+
+@Composable
+private fun RoomBubble(t: RoomText, who: String, onFailed: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val mine = t.sender == 0L
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+        if (t.missingBefore) Mark(tr("{0}님이 이 앞에 쓴 글 가운데 받지 못한 것이 있어요", who))
+        if (!mine) Text(who, Modifier.padding(horizontal = 6.dp), colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+        // 글을 선택하거나 복사하는 기능은 일부러 넣지 않았다. 클립보드는 다른 앱도 볼 수 있다.
+        Text(
+            t.text,
+            Modifier.widthIn(max = 300.dp)
+                .background(if (mine) colors.primaryContainer else colors.secondaryContainer, RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            if (mine) colors.onPrimaryContainer else colors.onSecondaryContainer,
+        )
+        val undelivered = mine && t.failed.isNotEmpty()
+        val status = when {
+            !mine -> null
+            undelivered -> tr("일부에게 보내지 못함")
+            t.status == Status.SENDING -> tr("보내는 중")
+            else -> tr("보냄")
+        }
+        Text(
+            listOfNotNull(status, clockTime(t.time)).joinToString(" · "),
+            Modifier.padding(horizontal = 6.dp, vertical = 2.dp).then(if (undelivered) Modifier.clickable(onClick = onFailed) else Modifier),
+            if (undelivered) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+private fun RoomComposer(view: View, session: Session, room: Long) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom,
+) {
+    val typed = remember { TextFieldState() }
+    val text = typed.text.toString()
+    var sending by remember { mutableStateOf(false) }
+    val tooLong = text.toByteArray().size > Engine.MAX_TEXT
+    PrivateTyping(typed, multiline = true, system = view.systemKeyboard) {
+        OutlinedTextField(
+            typed, it.weight(1f), trailingIcon = { PasteMessage(typed, session::notify) }, placeholder = { Text(tr("메시지")) }, shape = RoundedCornerShape(24.dp),
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
+            isError = tooLong, supportingText = if (tooLong) ({ Text(tr("너무 길어요. 한글로 약 4,000자까지 보낼 수 있어요.")) }) else null,
+        )
+    }
+    FilledIconButton({
+        sending = true
+        session.sendToRoom(room, text) { stored ->
+            sending = false
+            if (stored) typed.clearText()
+        }
+    }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
+}
+
+@Composable
+fun RoomInfoPage(view: View, session: Session, id: Long) {
+    val room = view.room(id) ?: return
+    var picked by remember { mutableStateOf<Long?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    val active = room.joined && !room.broken
+    PageFrame(room.name, session::back) { padding ->
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+            Column(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(12.dp)) {
+                if (room.broken) ErrorNote(tr("방장이 기록을 잘못 써서 이 방은 더 쓸 수 없어요. 읽을 수만 있어요."))
+                if (room.renewSoon) ErrorNote(tr("이 방에서 더 바꿀 수 있는 횟수가 얼마 남지 않았어요. 곧 방을 닫고 새 방으로 이어야 해요."))
+                Text(tr("사람 {0}명", room.members.size + if (room.joined) 1 else 0), style = MaterialTheme.typography.titleMedium)
+            }
+            if (room.joined) MemberRow(tr("{0} (나)", room.myName), role(room.role), null)
+            for (p in room.members) {
+                val notes = listOfNotNull(role(p.role), tr("채팅 막힘").takeIf { p.muted }, tr("연결하는 중").takeIf { !p.connected })
+                MemberRow(view.label(p), notes.joinToString(" · "), if (active && room.canInvite && manageable(room, p)) ({ picked = p.id }) else null)
+            }
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
+                if (active && room.canInvite) {
+                    WideButton(tr("사람 초대하기")) { session.go(Page.RoomAdd(id)) }
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("전체 채팅 막기"))
+                            Note(tr("방장과 부방장만 쓸 수 있어요. 따로 막은 사람은 이것을 풀어도 막혀 있어요."))
+                        }
+                        Switch(room.allMuted, { session.muteRoom(id, it) })
+                    }
+                }
+                if (active && room.role == RoomRole.OWNER) {
+                    val vices = room.members.count { it.role == RoomRole.VICE }
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("부방장 수: {0}명까지", room.viceLimit))
+                            Note(tr("부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 5명까지 둘 수 있어요."))
+                        }
+                        TextButton({ session.setViceLimit(id, room.viceLimit - 1) }, enabled = room.viceLimit > vices) { Text(tr("줄이기")) }
+                        TextButton({ session.setViceLimit(id, room.viceLimit + 1) }, enabled = room.viceLimit < Rules.MAX_VICES) { Text(tr("늘리기")) }
+                    }
+                }
+                HorizontalDivider()
+                when {
+                    !room.joined || room.broken -> InlineButton(tr("이 방 지우기"), danger = true) { leaving = true }
+                    room.role == RoomRole.OWNER -> Note(tr("방장은 나갈 수 없어요. 방을 닫고 넘기는 기능은 다음 버전에 들어가요."))
+                    else -> InlineButton(tr("방에서 나가기"), danger = true) { leaving = true }
+                }
+            }
+        }
+    }
+    room.members.find { it.id == picked }?.let { p -> MemberActions(view.label(p), room, p, session) { picked = null } }
+    if (leaving) {
+        val gone = !room.joined || room.broken
+        Confirm(
+            if (gone) tr("이 방을 지울까요?") else tr("방에서 나갈까요?"),
+            if (gone) tr("이 폰과 보관함에서 방과 글이 지워져요. 되돌릴 수 없어요.")
+            else tr("남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요."),
+            if (gone) tr("지우기") else tr("나가기"), { leaving = false },
+        ) { session.leaveRoom(id) }
+    }
+}
+
+@Composable
+private fun role(role: RoomRole) = when (role) {
+    RoomRole.OWNER -> tr("방장")
+    RoomRole.VICE -> tr("부방장")
+    RoomRole.MEMBER -> tr("참여자")
+}
+
+/** 내가 이 사람에게 할 수 있는 일이 있는지. 부방장은 참여자만, 방장은 누구든 다룬다. */
+private fun manageable(room: Room, p: RoomPerson) = room.role == RoomRole.OWNER || room.role == RoomRole.VICE && p.role == RoomRole.MEMBER
+
+@Composable
+private fun MemberRow(name: String, note: String, onClick: (() -> Unit)?) = Column(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleMedium)
+            if (note.isNotEmpty()) Note(note)
+        }
+        if (onClick != null) Text(tr("관리"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun MemberActions(name: String, room: Room, p: RoomPerson, session: Session, onDone: () -> Unit) {
+    var removing by remember { mutableStateOf(false) }
+    if (removing) {
+        Confirm(
+            tr("{0}님을 내보낼까요?", name), tr("이 사람은 방의 글을 더 받지 못해요. 다시 들어오려면 초대를 받아야 해요."), tr("내보내기"), onDone,
+        ) { session.removeFromRoom(room.id, p.id) }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(name) },
+        text = {
+            Column {
+                if (p.role == RoomRole.MEMBER) {
+                    InlineButton(if (p.muted) tr("채팅 막기 풀기") else tr("채팅 막기")) { session.muteInRoom(room.id, p.id, !p.muted); onDone() }
+                }
+                if (room.role == RoomRole.OWNER) {
+                    val full = room.members.count { it.role == RoomRole.VICE } >= room.viceLimit
+                    if (p.role == RoomRole.VICE) InlineButton(tr("참여자로 내리기")) { session.setVice(room.id, p.id, false); onDone() }
+                    else if (!full) InlineButton(tr("부방장으로 올리기")) { session.setVice(room.id, p.id, true); onDone() }
+                    else Note(tr("부방장 수가 찼어요. 올리려면 부방장 수를 먼저 늘려 주세요."))
+                }
+                InlineButton(tr("내보내기"), danger = true) { removing = true }
+            }
+        },
+        confirmButton = { TextButton(onDone) { Text(tr("닫기")) } },
+    )
+}
+
+@Composable
+fun RoomAddPage(view: View, session: Session, id: Long) {
+    val room = view.room(id)
+    PageFrame(tr("사람 초대하기"), session::back) { padding ->
+        val people = view.people.filter { it.contact.id in view.candidates }
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+            Column(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(12.dp)) {
+                Note(tr("연결이 끝난 상대만 초대할 수 있어요. 상대가 받아들이면 방에 들어와요. 답이 없는 초대는 7일 뒤에 끝나요."))
+                if (room == null || !room.canInvite) ErrorNote(tr("지금은 이 방에 초대할 수 없어요."))
+                else if (people.isEmpty()) Text(tr("초대할 수 있는 상대가 없어요. 이미 방에 있거나 초대를 보낸 상대는 나오지 않아요."))
+            }
+            if (room != null && room.canInvite) {
+                for (p in people) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Text(p.contact.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    TextButton({ session.inviteToRoom(id, p.contact.id) }) { Text(tr("초대하기")) }
+                }
+            }
+        }
+    }
+}
