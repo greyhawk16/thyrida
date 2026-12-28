@@ -22,6 +22,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Maven Central이 GitHub 실행기의 내려받기를 가끔 거절한다(429). 받은 것을 두었다가 다시 쓴다.
+          # 다시 쓰는 파일도 gradle/verification-metadata.xml의 해시와 맞아야 한다.
+          cache: gradle
       - run: |
           set -f # 별표를 파일 이름으로 바꾸지 않는다.
           env -u ANDROID_HOME ./gradlew :app:harness:test ${{ matrix.test }}

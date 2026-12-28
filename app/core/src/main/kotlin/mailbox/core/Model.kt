@@ -193,6 +193,25 @@ class Room(
     val unread: Int,
     /** 오늘 받을 수 있는 양을 넘겨 나머지를 우편함에 두었다. 다음 날 접속하면 받는다. */
     val held: Boolean,
+    /** 방장이 방을 닫았다. 읽을 수만 있다. [next]가 있으면 그 방으로 이어졌고, 없으면 나는 새 방의 명단에 없거나 아직 새 방을 받지 못했다. */
+    val closed: Boolean = false,
+    /** 방장이 방을 없앴다. 읽을 수만 있다. */
+    val dissolved: Boolean = false,
+    /** 닫혀서 이 방으로 이어진 이전 방. 지난 글은 거기에 있다. */
+    val previous: Long? = null,
+    /** 이 방이 닫혀서 이어진 새 방. 있으면 이 방은 목록에 따로 보이지 않고 새 방에서 "이전 방"으로 본다. */
+    val next: Long? = null,
+    /** 이 방으로 넘어온 닫기가 둘이었다. 이전 방의 방장이 다른 사람들을 다른 방으로 보냈을 수 있다. */
+    val forked: Boolean = false,
+    /** 방장이 넘겨서 내가 이 방의 방장이 되었고, 아직 그 알림을 보지 않았다([Engine.dismissRoomNotice]). */
+    val becameOwner: Boolean = false,
+    /** 이전 방에서 내가 들였지만 방장이 그것을 못 보고 닫아서 이 방에는 없는 사람들의 이름. 다시 초대해야 한다. */
+    val reinvite: List<String> = emptyList(),
+    /** 방장인 내가 넘기기를 청해 두고 답을 기다리는 사람([RoomPerson.id]). [handingLeave]면 나는 새 방에 들어가지 않는다. */
+    val handingTo: Long? = null,
+    val handingLeave: Boolean = false,
+    /** 부방장이 된 지 가장 오래된 사람([RoomPerson.id]). 방장이 나가면 이 사람이 새 방의 방장이 된다. 부방장이 없으면 null. */
+    val nextOwner: Long? = null,
 )
 
 class RoomPerson(
@@ -207,8 +226,16 @@ class RoomPerson(
     val contact: Long? = null,
 )
 
-/** 연락처 [contact]가 보낸 방 초대. [members]는 그때 방에 있던 사람 수다. */
-class RoomInvite(val id: Long, val contact: Long, val room: String, val members: Int)
+/**
+ * 연락처 [contact]가 보낸 방 초대. [members]는 그때 방에 있던 사람 수다.
+ *
+ * 함께 있는 방의 참여자가 그 방을 대신할 새 방을 만들어 초대한 것이면 [contact]는 0이고, [fromRoom]과 [fromMember]가 그 방과 그 사람([RoomPerson.id])이다.
+ * [withOwner]는 그 방의 방장도 초대했다고 만든 사람이 알려 온 것이다. 수락해도 예전 방에서 나가지는 않는다.
+ */
+class RoomInvite(
+    val id: Long, val contact: Long, val room: String, val members: Int,
+    val fromRoom: Long? = null, val fromMember: Long? = null, val withOwner: Boolean = false,
+)
 
 /** 방에 쓴 글. [sender]는 [RoomPerson.id]이고 내 글이면 0이다. */
 class RoomText(

@@ -259,6 +259,19 @@ class Session(
         val messages = if (chat == null) emptyList() else inOrder(engine.history(chat), engine.burnMessages(chat))
         val rooms = engine.rooms().sortedByDescending { it.lastTime }
         val offers = engine.roomInvites()
+        // 방장이 넘기고 나갔거나 없앤 방은 알리고 나면 사라진다. 그 방의 화면이 남아 있으면 닫는다.
+        if (state.value.pages.any { p -> roomOf(p)?.let { r -> rooms.none { it.id == r } } == true }) {
+            state.update { v -> v.copy(pages = v.pages.filter { p -> roomOf(p)?.let { r -> rooms.any { it.id == r } } != false }) }
+            followPage()
+        }
+        // 보고 있던 방이 방금 닫혀 새 방으로 이어졌으면 새 방으로 데려간다. 이전 방은 새 방의 방 정보에서 본다.
+        val moved = state.value.rooms.filter { it.next == null }.mapNotNull { old -> rooms.find { it.id == old.id }?.next?.let { old.id to it } }.toMap()
+        if (state.value.pages.any { roomOf(it) in moved }) {
+            state.update { v ->
+                v.copy(pages = v.pages.mapNotNull { p -> if (p is Page.RoomChat && p.room in moved) Page.RoomChat(moved.getValue(p.room)) else p.takeIf { roomOf(it) !in moved } }, roomTexts = emptyList())
+            }
+            followPage()
+        }
         val room = state.value.room
         val texts = if (room == null) emptyList() else engine.roomHistory(room)
         val adding = (state.value.page as? Page.RoomAdd)?.room
@@ -283,7 +296,15 @@ class Session(
     }.sortedBy { it.first }.map { it.second }
 
     private val View.chat: Long? get() = pages.firstNotNullOfOrNull { (it as? Page.Chat)?.contact }
-    private val View.room: Long? get() = pages.firstNotNullOfOrNull { (it as? Page.RoomChat)?.room }
+    /** 이전 방을 새 방 위에 열 수 있으므로 맨 위의 것을 본다. */
+    private val View.room: Long? get() = pages.asReversed().firstNotNullOfOrNull { (it as? Page.RoomChat)?.room }
+
+    private fun roomOf(page: Page): Long? = when (page) {
+        is Page.RoomChat -> page.room
+        is Page.RoomInfo -> page.room
+        is Page.RoomAdd -> page.room
+        else -> null
+    }
 
     // 화면이 시키는 일
 
@@ -395,6 +416,17 @@ class Session(
     fun removeFromRoom(room: Long, member: Long) = manage { engine.removeFromRoom(room, member) }
     fun setVice(room: Long, member: Long, on: Boolean) = manage { engine.setVice(room, member, on) }
     fun setViceLimit(room: Long, limit: Int) = manage { engine.setViceLimit(room, limit) }
+    fun handOverRoom(room: Long, member: Long, leave: Boolean) = manage { engine.handOverRoom(room, member, leave) }
+    fun cancelHandOver(room: Long) = manage { engine.cancelHandOver(room) }
+    fun dissolveRoom(room: Long) = manage { engine.dissolveRoom(room) }
+    fun dismissRoomNotice(room: Long) = act { engine.dismissRoomNotice(room) }
+
+    /** 이 방에 남은 사람들을 새 방에 초대하고 그 방을 연다. */
+    fun renewRoom(room: Long) = manage {
+        val made = engine.renewRoom(room)
+        state.update { v -> v.copy(pages = v.pages.filter { roomOf(it) != room } + Page.RoomChat(made)) }
+        followPage()
+    }
 
     /** 방에서 나가고 이 폰과 보관함에서 지운다. 이미 나온 방이면 지우기만 한다. */
     fun leaveRoom(room: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")) {
@@ -403,7 +435,7 @@ class Session(
             state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomChat(room) && it != Page.RoomInfo(room) && it != Page.RoomAdd(room) }, roomTexts = emptyList()) }
             followPage()
         } catch (_: NotAllowed) {
-            notify(tr("방장은 나갈 수 없어요."))
+            notify(tr("방장은 그냥 나갈 수 없어요. 방장을 넘기거나 방을 없애야 해요."))
         }
     }
 

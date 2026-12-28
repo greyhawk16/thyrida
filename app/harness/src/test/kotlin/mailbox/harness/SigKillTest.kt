@@ -115,6 +115,7 @@ class SigKillTest {
             assertEquals(0, undecryptable)
             var accepted = 0
             var inRoom = 0
+            var moved = 0
             for (from in names) {
                 val to = names.single { it != from }
                 val engine = engines.getValue(to)
@@ -129,12 +130,20 @@ class SigKillTest {
                 accepted += ok.size
 
                 // 둘이 함께 있는 방도 같은 기준으로 본다.
-                val room = engine.rooms().single()
+                // 방장을 넘길 때마다 방이 닫히고 새 방으로 이어진다. 이어진 순서대로 모두 읽는다.
+                val rooms = engine.rooms()
+                val line = generateSequence(rooms.single { it.previous == null }) { r -> rooms.find { it.previous == r.id } }.toList()
+                assertEquals(rooms.size, line.size, "$to: 이어지지 않은 방이 있다")
+                val room = line.last()
                 assertTrue(room.joined && room.members.single().connected, "$to: 방에 들어가지 못함")
-                engine.openRoom(room.id)
-                do { val more = engine.loadOlderInRooms() } while (more)
-                val all = engine.roomHistory(room.id)
-                // 들어옴의 표시는 죽었다 살아나도 한 번만 남는다.
+                assertTrue(!room.closed && !room.forked, "$to: 마지막 방이 닫혔거나 깨짐")
+                val all = line.flatMap { r ->
+                    engine.openRoom(r.id)
+                    do { val more = engine.loadOlderInRooms() } while (more)
+                    engine.roomHistory(r.id)
+                }
+                moved = maxOf(moved, line.size - 1)
+                // 들어옴의 표시는 죽었다 살아나도, 방을 옮겨도 한 번만 남는다.
                 assertTrue(all.count { it.event != null } <= 1, "$to: 방의 표시 ${all.count { it.event != null }}개")
                 val texts = all.filter { it.sender != 0L && it.event == null }
                 assertTrue(texts.none { it.missingBefore }, "$from->$to 방에서 받지 못한 글이 있다고 나옴")
@@ -149,7 +158,8 @@ class SigKillTest {
             }
             assertTrue(accepted > 50, "주고받은 메시지가 너무 적다: $accepted")
             assertTrue(inRoom > 30, "방에 쓴 글이 너무 적다: $inRoom")
-            println("kill -9: 서버 ${kills[0]}, 앱 ${kills[1]} + ${kills[2]}. 메시지 $accepted, 방의 글 $inRoom, 검사한 암호문 ${keys.count}")
+            assertTrue(moved >= 1, "방장을 넘겨 옮긴 적이 없다")
+            println("kill -9: 서버 ${kills[0]}, 앱 ${kills[1]} + ${kills[2]}. 메시지 $accepted, 방의 글 $inRoom, 옮긴 방 $moved, 검사한 암호문 ${keys.count}")
         }
     }
 }

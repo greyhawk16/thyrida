@@ -89,7 +89,7 @@ class EngineTest {
             db.run("DROP TABLE photo")
             for (name in listOf("room_member", "room_sent", "room_got")) db.run("ALTER TABLE contact DROP COLUMN $name")
             for (name in listOf("room", "room_member")) db.run("ALTER TABLE invite DROP COLUMN $name")
-            for (name in listOf("group_slot", "room", "room_member", "room_record", "room_waiting", "room_known", "room_offer", "room_asked", "room_spare", "room_intro", "room_failed", "note")) {
+            for (name in listOf("group_slot", "room", "room_member", "room_record", "room_waiting", "room_known", "room_offer", "room_asked", "room_spare", "room_intro", "room_failed", "room_next", "room_carry", "note")) {
                 db.run("DROP TABLE $name")
             }
         }

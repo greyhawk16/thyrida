@@ -601,8 +601,6 @@ internal val ENGLISH_TEXTS = mapOf(
         "You cannot write in this room right now.",
     "지금은 할 수 없어요. 그사이 권한이 바뀌었거나 이미 된 일이에요." to
         "That is not possible right now. Your role changed in the meantime, or it has already been done.",
-    "방장은 나갈 수 없어요." to
-        "The owner cannot leave.",
     "들어가 있는 방과 사람이 너무 많아서 더 들어갈 수 없어요. 쓰지 않는 방에서 나간 뒤에 다시 해 주세요." to
         "You are in too many rooms with too many people to join another. Leave a room you do not use and try again.",
     "이 초대는 끝났어요." to
@@ -691,8 +689,6 @@ internal val ENGLISH_TEXTS = mapOf(
         "More",
     "이 방 지우기" to
         "Delete this room",
-    "방장은 나갈 수 없어요. 방을 닫고 넘기는 기능은 다음 버전에 들어가요." to
-        "The owner cannot leave. Closing a room and handing it over comes in a later version.",
     "방에서 나가기" to
         "Leave the room",
     "이 방을 지울까요?" to
@@ -737,4 +733,88 @@ internal val ENGLISH_TEXTS = mapOf(
         "There is no one to invite. Contacts already in the room or already invited are not listed.",
     "초대하기" to
         "Invite",
+    "\"{0}\" 방의 {1}님이 그 방을 대신할 새 방을 만들어 초대했어요." to
+        "{1} from the room \"{0}\" created a new room to replace it and invited you.",
+    "{0} (가장 오래된 부방장)" to
+        "{0} (longest-serving vice owner)",
+    "{0}님에게 방장을 넘기고 나가는 중이에요. 그 사람의 앱이 접속하면 방이 닫히고 남은 사람들이 새 방으로 옮겨 가요." to
+        "Handing the room over to {0} and leaving. Once their app comes online, this room closes and the others move to the new room.",
+    "{0}님에게 방장을 넘기는 중이에요. 그 사람의 앱이 접속하면 방이 닫히고 모두 새 방으로 옮겨 가요." to
+        "Handing the room over to {0}. Once their app comes online, this room closes and everyone moves to the new room.",
+    "그 방의 방장도 초대했다고 해요." to
+        "They say the owner of that room was invited too.",
+    "그 방의 방장은 초대하지 않았다고 해요." to
+        "They say the owner of that room was not invited.",
+    "나는 새 방에 들어가지 않아요. 내 폰과 보관함에서는 방과 글이 지워져요." to
+        "You will not be in the new room. The room and its messages are deleted from your phone and vault.",
+    "나는 새 방의 참여자가 돼요." to
+        "You become a regular member of the new room.",
+    "남은 사람들에게는 방이 없어졌다고 보이고 읽을 수만 있게 돼요. 내 폰과 보관함에서는 방과 글이 지워져요. 되돌릴 수 없어요." to
+        "The others will see that the room was dissolved and can only read it. The room and its messages are deleted from your phone and vault. This cannot be undone.",
+    "넘기기 그만두기" to
+        "Cancel the handover",
+    "넘기지 않고 방 없애기" to
+        "Dissolve the room instead",
+    "다시 초대할 사람이 있어요" to
+        "Someone needs a new invite",
+    "닫힌 방" to
+        "Closed room",
+    "들어가도 예전 방에서 나가지는 않아요. 예전 방은 따로 지워야 해요. 같은 방의 다른 사람이 만든 초대가 또 올 수도 있어요. 어느 방에 들어갈지는 직접 고르세요." to
+        "Joining does not remove you from the old room. Delete the old room separately. Other people in that room may send invites of their own. You choose which room to join.",
+    "방을 없앨까요?" to
+        "Dissolve this room?",
+    "방장 넘기기" to
+        "Hand over the room",
+    "방장은 그냥 나갈 수 없어요. 방장을 넘기거나 방을 없애야 해요." to
+        "The owner cannot simply leave. Hand the room over or dissolve it.",
+    "방장을 넘기고 나가기" to
+        "Hand over and leave",
+    "방장이 되었어요" to
+        "You are now the owner",
+    "방장이 바뀌어 새 방으로 이어졌어요. 여기는 읽을 수만 있어요." to
+        "The owner changed and the room continues in a new room. This one is read-only.",
+    "방장이 사라졌거나 방을 더 쓸 수 없을 때 쓰세요. 새 방을 만들고 이 방에 남은 사람들을 초대해요. 받은 사람이 수락해야 들어오고, 내가 새 방의 방장이 돼요." to
+        "Use this when the owner is gone or the room can no longer be used. It creates a new room and invites the people left in this one. They join only if they accept, and you become the owner of the new room.",
+    "방장이 이 방을 닫았어요. 새 방의 명단에 내가 없거나, 새 방을 아직 받지 못했어요." to
+        "The owner closed this room. Either you are not on the list of the new room, or the new room has not reached you yet.",
+    "방장이 이 방을 닫았어요. 읽을 수만 있어요." to
+        "The owner closed this room. It is read-only.",
+    "방장이 이 방을 없앴어요. 읽을 수만 있어요." to
+        "The owner dissolved this room. It is read-only.",
+    "새 방 만들고 모두 초대하기" to
+        "Create a new room and invite everyone",
+    "새 방 만들기" to
+        "Start a new room",
+    "새 방으로 가기" to
+        "Go to the new room",
+    "새 방을 만들까요?" to
+        "Create a new room?",
+    "없애기" to
+        "Dissolve",
+    "없어진 방" to
+        "Dissolved room",
+    "연결된 사람이 없어요." to
+        "No one is connected yet.",
+    "오래 답이 없으면 그만두고 다른 사람을 고르세요. 그때까지 방은 그대로예요." to
+        "If there is no answer for a long time, cancel and pick someone else. Until then the room stays as it is.",
+    "이 방에 남은 사람 가운데 연결된 사람 모두에게 초대가 가요. 이 방은 그대로 남아요. 이 방을 지우면 아직 답하지 않은 초대는 사라져요." to
+        "Everyone left in this room who is connected to you gets an invite. This room stays as it is. If you delete this room, invites that have not been answered are lost.",
+    "이 이전 방 지우기" to
+        "Delete this previous room",
+    "이 폰과 보관함에서 이 방과 더 오래된 이전 방의 글이 지워져요. 새 방에는 그대로 남아요. 되돌릴 수 없어요." to
+        "This room and any older previous rooms are deleted from this phone and the vault. You stay in the new room. This cannot be undone.",
+    "이전 방 보기" to
+        "View the previous room",
+    "이전 방에서 내가 들였지만 이 방에는 없는 사람: {0}. 다시 초대해야 해요." to
+        "People you added in the previous room who are not in this one: {0}. Invite them again.",
+    "이전 방의 방장이 방을 두 번 닫았어요. 다른 사람들은 다른 방으로 옮겨 갔을 수 있어요." to
+        "The owner of the previous room closed it twice. Other people may have moved to a different room.",
+    "이전 방의 방장이 방장을 넘겨서, 이제 내가 이 방의 방장이에요. 사람들은 모두 이 방으로 옮겨 왔어요." to
+        "The owner of the previous room handed it over, so you are now the owner of this room. Everyone has moved here.",
+    "한 방의 방장은 바뀌지 않아요. 그래서 이 방을 닫고, 고른 사람이 방장인 새 방으로 모두 옮겨 가요. 지난 글은 이전 방에 남아요." to
+        "The owner of a room never changes. So this room is closed and everyone moves to a new room owned by the person you pick. Earlier messages stay in the previous room.",
+    "확인" to
+        "OK",
+    "이어진 이전 방의 글도 함께 지워져요." to
+        "Messages in the previous rooms it continues are deleted too.",
 )

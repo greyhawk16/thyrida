@@ -13,6 +13,7 @@ import mailbox.core.LinkLost
 import mailbox.core.Lock
 import mailbox.core.OutboxFull
 import mailbox.core.Probe
+import mailbox.core.RoomRole
 import mailbox.core.Step
 import mailbox.core.UnlockResult
 import mailbox.protocol.hex
@@ -34,12 +35,15 @@ import kotlin.io.path.writeText
  * - `OK n`: send가 돌아왔다. 이때부터 잃으면 안 된다
  * - `KEY <나간 암호문>`: 메시지 키 재사용 검사용
  * - `GTRY n`, `GOK n`: 둘이 함께 있는 방에 쓴 글. 뜻은 위와 같다
+ * - `HAND n`: 방에 글을 n개 쓴 때에 방장을 넘기기 시작했다. 방장인 쪽이 글 [HAND_EVERY]개마다 넘긴다
  */
 fun main(args: Array<String>) {
     val (dirArg, name, peer) = args
     val dir = Path(dirArg)
     runBot(dir, name, peer)
 }
+
+private const val HAND_EVERY = 12
 
 private fun runBot(dir: Path, name: String, peer: String) {
     val ledgerPath = dir.resolve("$name.ledger")
@@ -61,6 +65,7 @@ private fun runBot(dir: Path, name: String, peer: String) {
         introduce(engine, dir.resolve("invite"), name, peer)
         var n = next
         var g = nextInRoom
+        var handed = ledgerPath.takeIf { it.exists() }?.readLines()?.lastOrNull { it.startsWith("HAND ") }?.removePrefix("HAND ")?.toIntOrNull() ?: 0
         while (true) {
             val contact = engine.contacts().find { it.name == peer && it.connected }
             try {
@@ -75,6 +80,12 @@ private fun runBot(dir: Path, name: String, peer: String) {
                         note("GTRY $g")
                         engine.sendToRoom(room, "$name*#${g++}")
                         note("GOK ${g - 1}")
+                        val live = engine.rooms().single { it.id == room }
+                        if (live.role == RoomRole.OWNER && live.handingTo == null && g - handed >= HAND_EVERY) {
+                            note("HAND $g")
+                            handed = g
+                            engine.handOverRoom(room, live.members.single().id, false)
+                        }
                     }
                 }
             } catch (_: LinkLost) {
@@ -90,12 +101,15 @@ private fun runBot(dir: Path, name: String, peer: String) {
 /** 이름이 앞선 쪽이 방을 만들어 상대를 초대한다. 상대가 명단에 있어야 방 번호를 돌려준다. 그때부터 쓴 글은 상대에게 가야 한다. */
 private suspend fun room(engine: Engine, name: String, peer: String, contact: Long): Long? {
     engine.roomInvites().firstOrNull()?.let { engine.acceptRoomInvite(it.id, "방", name) }
-    val room = engine.rooms().firstOrNull()
-    if (room == null) {
+    val all = engine.rooms()
+    // 방장을 넘기면 닫힌 방이 남는다. 글은 이어진 마지막 방에 쓴다.
+    val room = all.firstOrNull { it.next == null }
+    if (all.isEmpty() || room == null) {
+        if (all.isNotEmpty()) return null
         if (name < peer) engine.createRoom("방", name)
         return null
     }
-    if (name < peer && room.members.isEmpty()) engine.inviteToRoom(room.id, contact)
+    if (name < peer && room.previous == null && room.members.isEmpty()) engine.inviteToRoom(room.id, contact)
     return room.id.takeIf { room.joined && room.members.isNotEmpty() }
 }
 
