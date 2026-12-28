@@ -159,7 +159,13 @@ interface EngineEvents {
 
     /** 연락처가 나를 방에 초대했다. [Engine.roomInvites]로 본다. */
     fun onRoomInvite() {}
+
+    /** 서버가 버전을 알려 주었다. [Engine.versions]로 본다. */
+    fun onVersions() {}
 }
+
+/** [server]는 서버의 버전, [app]은 서버가 아는 가장 새 앱 버전이다. 서버가 모르면 빈 글이다. */
+data class Versions(val server: String, val app: String)
 
 enum class RoomRole { OWNER, VICE, MEMBER }
 

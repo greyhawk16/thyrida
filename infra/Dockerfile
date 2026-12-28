@@ -6,6 +6,8 @@ COPY server/build/install/server /app
 COPY --chmod=755 infra/msgctl /app/msgctl
 ARG VERSION=dev
 LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.licenses=AGPL-3.0-only
+# 앱의 설정 화면에 보이는 서버 버전.
+ENV MAILBOX_VERSION=$VERSION
 USER 1000:1000
 WORKDIR /tmp
 ENV JAVA_OPTS="-Xmx384m -XX:-HeapDumpOnOutOfMemoryError -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/dev/null"

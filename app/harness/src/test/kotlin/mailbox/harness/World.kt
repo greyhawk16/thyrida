@@ -63,15 +63,20 @@ class KeyLedger {
     }
 }
 
+const val SERVER_VERSION = "0.1.12"
+
 class World(val dir: Path) : AutoCloseable {
     var now = TimeUnit.DAYS.toMillis(20_000)
     var onDestroyStep: (DestroyStep) -> Unit = {}
     var onServerStep: (VaultStep) -> Unit = {}
     val keys = KeyLedger()
+
+    /** 서버가 아는 가장 새 앱 버전. */
+    var newestApp = ""
     var core = open()
         private set
 
-    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) }, { onDestroyStep(it) }, capacity = 20, parcelCapacity = 4096, fill = false)
+    private fun open() = Core(dir.resolve("server"), { now }, { onServerStep(it) }, { onDestroyStep(it) }, capacity = 20, parcelCapacity = 4096, fill = false, version = SERVER_VERSION, newestApp = { newestApp })
 
     fun restartServer() {
         core.close()

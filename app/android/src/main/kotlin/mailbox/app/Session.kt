@@ -45,6 +45,7 @@ import mailbox.core.Status
 import mailbox.core.Upload
 import mailbox.core.VaultRolledBack
 import mailbox.core.Verification
+import mailbox.core.Versions
 import mailbox.core.scrub.Scrub
 import mailbox.protocol.Id
 import mailbox.protocol.MalformedException
@@ -116,6 +117,8 @@ data class View(
     val unsure: UnsureFile? = null,
     /** 내 사진 공간이 찬 정도(0~1). */
     val albumUse: Float = 0f,
+    /** 서버가 알려 준 서버 버전과 가장 새 앱 버전. 아직 받지 못했으면 null. */
+    val versions: Versions? = null,
     val rooms: List<Room> = emptyList(),
     /** 연락처가 보낸 방 초대 가운데 아직 답하지 않은 것. */
     val roomOffers: List<RoomInvite> = emptyList(),
@@ -239,6 +242,7 @@ class Session(
     override fun onRoomMessage(message: RoomText) = mark()
     override fun onRoomStatus(room: Long, message: Id, status: Status) = mark()
     override fun onRoomInvite() = mark()
+    override fun onVersions() = mark()
     override fun onRoomUndecryptable(room: Long, member: Long) = notify(tr("방에서 받은 글 하나를 풀 수 없어서 버렸어요."))
 
     private fun mark() {
@@ -255,6 +259,7 @@ class Session(
         val systemKeyboard = engine.option(SYSTEM_KEYBOARD)
         val capture = engine.option(CAPTURE)
         val albumUse = engine.albumUse()
+        val versions = engine.versions()
         val chat = state.value.chat
         val messages = if (chat == null) emptyList() else inOrder(engine.history(chat), engine.burnMessages(chat))
         val rooms = engine.rooms().sortedByDescending { it.lastTime }
@@ -278,7 +283,7 @@ class Session(
         val candidates = if (adding == null) emptyList() else engine.roomCandidates(adding)
         state.update {
             it.copy(
-                loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard, capture = capture, albumUse = albumUse,
+                loaded = it.loaded || it.online, people = people, invites = invites, systemKeyboard = systemKeyboard, capture = capture, albumUse = albumUse, versions = versions,
                 messages = if (it.chat == chat) messages else it.messages,
                 rooms = rooms, roomOffers = offers, roomTexts = if (it.room == room) texts else it.roomTexts,
                 candidates = if ((it.page as? Page.RoomAdd)?.room == adding) candidates else it.candidates,

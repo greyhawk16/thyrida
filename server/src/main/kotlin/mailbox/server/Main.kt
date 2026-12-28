@@ -179,7 +179,9 @@ private fun run(dir: Path, port: Int) {
     LogManager.getLogManager().reset()
     Logger.getLogger("").level = Level.OFF
     val tls = Tls.open(dir)
-    val core = Core(dir, fingerprint = tls.fingerprint)
+    val releases = Releases().also { it.start() }
+    // 이미지를 만들 때 Dockerfile이 넣는다.
+    val core = Core(dir, fingerprint = tls.fingerprint, version = System.getenv("MAILBOX_VERSION").orEmpty(), newestApp = { releases.newest })
     Admin.listen(core, dir)
     // Docker가 다시 켠다.
     startServer(core, port, tls) {
