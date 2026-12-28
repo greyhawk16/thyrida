@@ -15,6 +15,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # 이미지가 어느 커밋에서 어느 워크플로로 만들어졌는지 GitHub가 서명해 남긴다. infra/sign-release가 서명 전에 확인한다.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -27,6 +30,7 @@ jobs:
       # 서버만 만들므로 Android 모듈은 뺀다.
       - run: env -u ANDROID_HOME ./gradlew :server:installDist
       - name: Build and push the image
+        id: build
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -40,4 +44,12 @@ jobs:
           docker buildx build --push --provenance=false -f infra/Dockerfile --build-arg "VERSION=$version" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$image" .
           # infra/INSTALL에 적을 값.
-          echo "$version@$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')" | tee -a "$GITHUB_STEP_SUMMARY"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          echo "$version@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Record which commit and workflow built the image
+        if: steps.build.outputs.digest != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/greyhawk16/mailbox-messenger
+          subject-digest: ${{ steps.build.outputs.digest }}
