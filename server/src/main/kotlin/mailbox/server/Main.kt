@@ -145,6 +145,9 @@ fun startServer(core: Core, port: Int, tls: Tls? = null, gate: Gate = Gate(), st
     }
 }
 
+/** 데이터 폴더의 형식 때문에 켜지 않을 때의 종료 값. */
+internal const val EXIT_FORMAT = 3
+
 private const val USAGE = """Usage:
   server run <data folder> <port>
   server invite <data folder> <IP[:port]>        Create an invite that works once, within 24 hours
@@ -178,6 +181,19 @@ private fun run(dir: Path, port: Int) {
     // Netty는 slf4j-nop을 쓰지 않고 이쪽으로 남긴다. TLS 연결에 실패한 상대의 IP가 로그 파일에 남지 않게 끈다.
     LogManager.getLogManager().reset()
     Logger.getLogger("").level = Level.OFF
+    // 새 버전이 형식을 바꾼 폴더를 예전 버전이 열면 데이터가 깨진다. 무엇도 열기 전에 본다.
+    when (val format = openFormat(dir)) {
+        FormatResult.Ready -> {}
+        FormatResult.Newer -> {
+            System.err.println("The data folder was written by a newer version of the server. This version will not open it.")
+            exitProcess(EXIT_FORMAT)
+        }
+        is FormatResult.Stuck -> {
+            // 어느 단계인지만 적는다. 데이터의 내용은 적지 않는다.
+            System.err.println("Could not finish converting the data folder to storage format ${format.to}. The server will not accept connections.")
+            exitProcess(EXIT_FORMAT)
+        }
+    }
     val tls = Tls.open(dir)
     val releases = Releases().also { it.start() }
     // 이미지를 만들 때 Dockerfile이 넣는다.

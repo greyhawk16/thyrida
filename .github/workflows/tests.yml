@@ -27,6 +27,11 @@ jobs:
       - run: env -u ANDROID_HOME ./gradlew --continue :protocol:test :app:harness:test :server:test :server:installDist
       # 서버가 지웠다고 한 것이 진짜 디스크에도 남지 않았는지 본다.
       - run: sudo --preserve-env=JAVA_HOME app/harness/volume-check.sh
+      # 서버 업데이트: 서명이 틀리거나 모양이 다른 릴리스를 받았을 때 서버를 건드리지 않는지 본다.
+      - run: sudo infra/msgctl-test.sh
+      - run: infra/sign-release-test.sh
+      # 실수를 막는 검사다. 같은 PR에서 열쇠와 서명을 함께 바꾸면 통과하므로 공격은 막지 못한다.
+      - run: infra/check-release
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 45

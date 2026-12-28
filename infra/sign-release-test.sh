@@ -1,0 +1,165 @@
+#!/bin/bash
+# infra/sign-release와 infra/check-release를 시험한다. 임시 저장소와 시험용 열쇠, 가짜 gh를 쓴다.
+# GitHub의 빌드 증명 자체는 여기서 확인하지 못한다. gh에 넘기는 조건이 맞는지만 본다.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "${T:?}"' EXIT
+mkdir -p "$T/bin" "$T/keys"
+ssh-keygen -q -t ed25519 -N '' -C test -f "$T/keys/good"
+ssh-keygen -q -t ed25519 -N '' -C other -f "$T/keys/other"
+DIGEST=sha256:$(printf 'a%.0s' {1..64})
+cat >"$T/bin/gh" <<'GH'
+#!/bin/bash
+echo "$*" >>"$GH_LOG"
+[[ ! -f $GH_LOG.refuse ]]
+GH
+chmod 755 "$T/bin/gh"
+export GH_LOG=$T/gh.log
+
+git_() { git -C "$R" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
+round=0
+# 새 저장소: 기준 커밋, 그 뒤에 버전을 0.1.12로 올린 커밋(이미지를 만든 커밋), 그 뒤에 INSTALL을 적은 커밋.
+reset() {
+    round=$((round + 1))
+    R=$T/repo$round
+    mkdir -p "$R/infra" "$R/.github/workflows" "$R/server"
+    git -C "$R" init -q -b main
+    cp "$here/sign-release" "$here/check-release" "$here/STORAGE-CHECK" "$R/infra/"
+    sed "s|^RELEASE_KEY=.*|RELEASE_KEY=\${RELEASE_KEY:-$(cut -d' ' -f1,2 "$T/keys/good.pub")}|" "$here/msgctl" >"$R/infra/msgctl"
+    printf 'variable "image" {\n  default = "ghcr.io/test/image"\n}\n' >"$R/infra/main.tf"
+    echo 0.1.11 >"$R/infra/VERSION"
+    echo "0.1.11@sha256:$(printf '1%.0s' {1..64})" >"$R/infra/INSTALL"
+    echo "plugins {}" >"$R/build.gradle.kts"
+    echo "old" >"$R/server/code.kt"
+    git_ add -A && git_ commit -qm "Base"
+    BASE=$(git_ rev-parse HEAD)
+    echo 0.1.12 >"$R/infra/VERSION"
+    echo 'plugins { id("changed") }' >"$R/build.gradle.kts"
+    echo "new" >"$R/server/code.kt"
+    git_ add -A && git_ commit -qm "Version 0.1.12"
+    BUILT=$(git_ rev-parse HEAD)
+    echo "0.1.12@$DIGEST" >"$R/infra/INSTALL"
+    git_ add -A && git_ commit -qm "Install 0.1.12"
+    : >"$GH_LOG"
+    mv -f "$GH_LOG.refuse" "$GH_LOG.was" 2>/dev/null || true
+}
+# sign <대답> 인자... : 결과는 OUT과 CODE에.
+sign() {
+    local answer=$1
+    shift
+    CODE=0
+    OUT=$(cd "$R" && printf '%s\n' "$answer" | PATH=$T/bin:$PATH KEY=${USE_KEY:-$T/keys/good} bash infra/sign-release "$@" 2>&1) || CODE=$?
+}
+verify() { CODE=0; OUT=$("$R/infra/check-release" 2>&1) || CODE=$?; }
+
+failed=0
+count=0
+check() {
+    local what=$1
+    shift
+    count=$((count + 1))
+    if "$@"; then return; fi
+    failed=$((failed + 1))
+    echo "FAIL: $what"
+    echo "  exit $CODE, output: ${OUT:0:1500}"
+}
+says() { [[ $OUT == *"$1"* ]]; }
+unsigned() { [[ $CODE != 0 && ! -e $R/infra/RELEASE ]] && says "$1"; }
+
+reset
+sign yes --base "$BASE" 0.1.11 same "First signed release."
+check "첫 릴리스에 서명한다" [ "$CODE" = 0 ]
+check "본문의 줄" diff <(head -n 7 "$R/infra/RELEASE" | sed 's/^date: .*/date: D/') <(printf '%s\n' "version: 0.1.12" "image: $DIGEST" "commit: $BUILT" "date: D" "from: 0.1.11" "storage: same" "note: First signed release.")
+check "증명에 저장소, main, 커밋, 워크플로를 모두 맞춘다" grep -qx "attestation verify oci://ghcr.io/test/image@$DIGEST --repo greyhawk16/thyrida --signer-workflow greyhawk16/thyrida/.github/workflows/server-image.yml --source-ref refs/heads/main --source-digest $BUILT --deny-self-hosted-runners" "$GH_LOG"
+check "커밋 목록을 보여 준다" says "Version 0.1.12"
+check "이미지에 들지 않은 뒤의 커밋은 보여 주지 않는다" eval '! says "Install 0.1.12"'
+check "빌드 파일은 전체 diff를 보여 준다" says '+plugins { id("changed") }'
+check "나머지 파일은 줄 수만 보여 준다" eval 'says "server/code.kt" && ! says "+new"'
+verify
+check "서명이 msgctl의 열쇠로 확인되고 INSTALL과 맞는다" [ "$CODE" = 0 ]
+
+# 다음 릴리스: 기준은 지난 RELEASE의 commit이고, 옛 서명 블록은 남지 않는다.
+git_ add -A && git_ commit -qm "Sign 0.1.12"
+echo 0.1.13 >"$R/infra/VERSION"; git_ add -A && git_ commit -qm "Version 0.1.13"; NEXT=$(git_ rev-parse HEAD)
+echo "0.1.13@$DIGEST" >"$R/infra/INSTALL"; git_ add -A && git_ commit -qm "Install 0.1.13"
+sign yes --base "$BASE" 0.1.12 same "Second."
+check "둘째 릴리스부터는 --base를 받지 않는다" says "--base is only for the first signed release"
+sign yes 0.1.12 same "Second."
+check "둘째 릴리스에 서명한다" [ "$CODE" = 0 ]
+check "지난 릴리스의 커밋부터 보여 준다" says "Commits from $BUILT to $NEXT"
+check "서명 블록은 하나다" [ "$(grep -c 'BEGIN SSH SIGNATURE' "$R/infra/RELEASE")" = 1 ]
+verify
+check "둘째 릴리스도 확인된다" [ "$CODE" = 0 ]
+
+reset
+sign yes 0.1.11 same "No base."
+check "첫 릴리스에 --base가 없으면 서명하지 않는다" unsigned "Pass a commit you checked yourself"
+
+reset
+sign no --base "$BASE" 0.1.11 same "Not read."
+check "yes가 아니면 서명하지 않는다" unsigned "Cancelled."
+
+reset; touch "$GH_LOG.refuse"
+sign yes --base "$BASE" 0.1.11 same "Wrong image."
+check "빌드 증명이 맞지 않으면 서명하지 않는다" unsigned "GitHub does not say"
+
+reset
+git_ checkout -q --orphan other && git_ commit -qm "Unrelated" && OTHER=$(git_ rev-parse HEAD) && git_ checkout -q main
+sign yes --base "$OTHER" 0.1.11 same "Rewritten."
+check "지난 릴리스에서 이어지지 않는 커밋이면 서명하지 않는다" unsigned "The history was rewritten"
+
+reset; echo "x" >>"$R/infra/main.tf"
+sign yes --base "$BASE" 0.1.11 same "Dirty."
+check "커밋하지 않은 변경이 있으면 서명하지 않는다" unsigned "not committed"
+
+reset
+for bad in "0.1" "0.1.11-rc1" "00.1.11"; do
+    sign yes --base "$BASE" "$bad" same "Bad from."
+    check "from이 버전이 아닌 $bad" unsigned "must be three numbers"
+done
+sign yes --base "$BASE" 0.1.11 maybe "Bad storage."
+check "모르는 storage 값" unsigned "must be same or changed"
+sign yes --base "$BASE" 0.1.11 same $'Two\nlines'
+check "설명에 줄바꿈" unsigned "plain ASCII on one line"
+sign yes --base "$BASE" 0.1.11 same "한글"
+check "설명에 ASCII가 아닌 글자" unsigned "plain ASCII on one line"
+
+# --- check-release ---
+reset; USE_KEY=$T/keys/other sign yes --base "$BASE" 0.1.11 same "Other key."
+verify
+check "검사: 다른 열쇠의 서명" eval '[[ $CODE != 0 ]] && says "does not match the key"'
+
+reset; sign yes --base "$BASE" 0.1.11 same "Tampered."; sed -i 's/^note: Tampered/note: tampered/' "$R/infra/RELEASE"
+verify
+check "검사: 한 바이트를 바꾼 내용" eval '[[ $CODE != 0 ]] && says "does not match the key"'
+
+reset; sign yes --base "$BASE" 0.1.11 same "Appended."; echo "version: 9.9.9" >>"$R/infra/RELEASE"
+verify
+check "검사: END 뒤에 줄을 붙인 파일" eval '[[ $CODE != 0 ]] && says "exactly one signature"'
+
+reset; sign yes --base "$BASE" 0.1.11 same "Other install."; echo "0.1.12@sha256:$(printf 'b%.0s' {1..64})" >"$R/infra/INSTALL"
+verify
+check "검사: INSTALL과 다른 해시" eval '[[ $CODE != 0 ]] && says "but infra/INSTALL says"'
+
+reset; sign yes --base "$BASE" 0.1.11 changed "Storage from too low."
+verify
+check "검사: 형식을 바꾸는 릴리스의 from이 상수보다 낮음" eval '[[ $CODE != 0 ]] && says "must have from: 0.1.12 or later"'
+
+reset; sign yes --base "$BASE" 0.1.12 changed "Storage."
+verify
+check "검사: 형식을 바꾸는 릴리스의 from이 상수와 같음" [ "$CODE" = 0 ]
+
+reset; echo 0.1.9 >"$R/infra/STORAGE-CHECK"; git_ add -A; git_ commit -qm c; sign yes --base "$BASE" 0.1.10 changed "Storage."
+verify
+check "검사: from이 상수보다 높음 (0.1.10 > 0.1.9)" [ "$CODE" = 0 ]
+
+reset
+verify
+check "검사: RELEASE가 아직 없으면 통과" [ "$CODE" = 0 ]
+
+if ((failed)); then
+    echo "$failed of $count checks failed."
+    exit 1
+fi
+echo "All $count checks passed."

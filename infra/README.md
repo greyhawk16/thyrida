@@ -120,9 +120,24 @@ Use these after you connect.
 | `msgctl status` | Shows the version, number of members, disk use and recent errors |
 | `msgctl members` | Lists member numbers |
 | `msgctl remove <number>` | Removes a member and erases their key share and chats. This cannot be undone |
-| `msgctl update <version>` | Switches to a new version. If it does not start, goes back to the previous one. If the new version changes `msgctl` itself, it shows the changes and asks first |
+| `msgctl update` | Finds the latest signed version and switches to it after asking. If it does not start, goes back to the previous one. If the new version changes `msgctl` itself, it shows the changes and asks first |
+| `msgctl update <version>@sha256:<digest>` | Switches to exactly that image without checking a signature |
 
-For `<version>`, use the whole line in [`INSTALL`](INSTALL), such as `0.1.11@sha256:…`. The hash makes sure you get exactly the image that was published.
+### Updating
+
+The `Latest:` line of `msgctl status` tells you whether there is a new version. `msgctl update` downloads the [`RELEASE`](RELEASE) file of the repository, checks its signature, shows the version, date and note, and waits for `yes`. If the signature is wrong or the version is not higher than the one running, nothing is changed. Nothing updates by itself.
+
+- Releases are signed with a key that exists only on the project owner's computer. The public key is inside `msgctl`, and its fingerprint is in [SECURITY.md](../SECURITY.md). Someone who takes over the GitHub account can change `RELEASE` or the image, but the signature will not match and the server will not take it.
+- If, after an update, the changes to `msgctl` come with a **warning that the key is different**, do not accept them. First check whether the project has announced a new key.
+- A version that warns that it changes how data is stored cannot go back to the previous version once it has started. If it does not start, the server stays stopped instead of going back. The server program does not open data in a newer format than its own.
+- If a new version tells you to update to another version first, go through that version.
+- The server writes the highest signed version it has seen to `/etc/mailbox.seen`. If it later receives a lower one, someone may be hiding a newer version, and it warns. It cannot tell if a version was hidden from the start, so look at the date on the `Latest:` line.
+
+`msgctl update <version>@sha256:<digest>` does not check a signature. Use it only to go back to an older version, to update a server on 0.1.11 or older for the first time, or to run your own image. Give the digest too, like the line in [`INSTALL`](INSTALL) (`0.1.11@sha256:…`). A version without a digest is refused, because a tag can later be pointed at a different image.
+
+The `msgctl` of a server on 0.1.11 or older knows nothing about signatures. Update it once the old way (`msgctl update <the line in INSTALL>`) and accept the new `msgctl` it shows. That one time you are trusting the GitHub repository. After that, `msgctl update` is enough.
+
+If you copied the repository and run your own image, write `REPO=owner/name` and `RELEASE_KEY="ssh-ed25519 …"` (your public key, one line) in `/etc/mailbox.conf`.
 
 When you update from 0.1.10 or older, first run the command below once on the server. At its first start the new version fills 3 GB of space for photos, which takes a while, and the old `msgctl` goes back to the previous version after about 30 seconds.
 

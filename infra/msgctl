@@ -2,11 +2,93 @@
 # 서버 관리 명령. EC2에 설치되며, Session Manager로 접속해 쓴다.
 set -euo pipefail
 [[ $EUID == 0 ]] || exec sudo "$0" "$@"
-. /etc/mailbox.conf # IMAGE(태그 없는 이미지 이름), ADDRESS(고정 IP)
+. /etc/mailbox.conf # IMAGE(태그 없는 이미지 이름), ADDRESS(고정 IP). REPO와 RELEASE_KEY는 없어도 된다.
 NAME=mailbox
+# 릴리스를 받는 저장소와, 릴리스에 서명한 열쇠의 공개 열쇠. 저장소를 복사해 자기 이미지를 쓰는 사람은 /etc/mailbox.conf에서 바꾼다.
+# 이 열쇠의 비밀 열쇠는 프로젝트 주인의 컴퓨터에만 있고 GitHub에는 없다. 이 줄이 바뀐 msgctl을 받으라고 하면 반드시 까닭을 확인한다.
+REPO=${REPO:-greyhawk16/thyrida}
+RELEASE_KEY=${RELEASE_KEY:-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB8XHPbgDT7QWEfmYnlzj2tTIvkevnx4JSTR3QVJBDxK}
+# 같은 열쇠로 한 다른 서명을 끌어다 쓰지 못하게 용도를 정해 둔다.
+PURPOSE=thyrida-server-release
+# 서명을 확인한 릴리스 가운데 가장 높은 버전. 그보다 낮은 것을 받으면 누가 새 버전을 숨기는 것일 수 있다.
+SEEN=/etc/mailbox.seen
+PART='(0|[1-9][0-9]{0,4})'
 
 server() { docker exec "$NAME" /app/bin/server "$@"; }
 version() { docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1"; }
+
+# 앞자리 0이 없는 숫자 셋만 버전으로 친다. 0.1.12-rc1이나 00.1.12는 버전이 아니다.
+is_version() { [[ $1 =~ ^$PART\.$PART\.$PART$ ]]; }
+
+# 첫째가 둘째보다 높으면 0. 자리별로 숫자로 견준다.
+higher() {
+    local a b i
+    IFS=. read -r -a a <<<"$1"
+    IFS=. read -r -a b <<<"$2"
+    for i in 0 1 2; do
+        ((a[i] > b[i])) && return 0
+        ((a[i] < b[i])) && return 1
+    done
+    return 1
+}
+
+# 서명된 최신 릴리스를 받아 확인하고 R_VERSION, R_IMAGE, R_DATE, R_FROM, R_STORAGE, R_NOTE에 넣는다. 인자는 기다릴 초.
+# 하나라도 어긋나면 까닭을 RELEASE_ERROR에 넣고 1을 돌려준다. 서명을 확인한 그 바이트만 읽는다.
+latest_release() {
+    local dir file body sig allowed code line n=0
+    RELEASE_ERROR=
+    [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { RELEASE_ERROR="REPO in /etc/mailbox.conf must look like owner/name."; return 1; }
+    # 허용 열쇠 파일에 줄이 둘이면 둘째 열쇠의 서명도 통과한다.
+    [[ $RELEASE_KEY =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || { RELEASE_ERROR="This msgctl has no release key, so it cannot check signatures."; return 1; }
+    dir=$(mktemp -d)
+    file=$dir/release body=$dir/body sig=$dir/sig allowed=$dir/allowed
+    code=0
+    # 리디렉션은 따르지 않는다. 크기를 넘으면 curl이 63으로 끝나지만 잘린 파일이 남으므로 종료 코드를 본다.
+    curl -sS --proto '=https' --tlsv1.2 --max-redirs 0 --max-time "$1" --max-filesize 4096 -o "$file" \
+        "https://raw.githubusercontent.com/$REPO/main/infra/RELEASE" 2>/dev/null || code=$?
+    if [[ $code != 0 || ! -f $file || $(wc -c <"$file") -gt 4096 ]]; then
+        rm -rf "$dir"
+        RELEASE_ERROR="Could not download the release file."
+        return 1
+    fi
+    # 서명 블록 뒤에 덧붙인 줄이 있어도 ssh-keygen은 통과시킨다. 블록은 하나뿐이고 파일의 끝이어야 한다.
+    if [[ $(grep -c '^-----BEGIN SSH SIGNATURE-----$' "$file") != 1 || $(grep -c '^-----END SSH SIGNATURE-----$' "$file") != 1 ||
+        $(tail -n 1 "$file") != '-----END SSH SIGNATURE-----' ]]; then
+        rm -rf "$dir"
+        RELEASE_ERROR="The release file does not end with exactly one signature. Nothing was changed."
+        return 1
+    fi
+    awk -v body="$body" -v sig="$sig" '/^-----BEGIN SSH SIGNATURE-----$/ { s = 1 } { print > (s ? sig : body) }' "$file"
+    printf '%s namespaces="%s" %s\n' release "$PURPOSE" "$RELEASE_KEY" >"$allowed"
+    # check-novalidate는 다른 열쇠의 서명도 통과시키므로 쓰지 않는다.
+    if [[ ! -s $body || ! -s $sig ]] || ! ssh-keygen -Y verify -f "$allowed" -I release -n "$PURPOSE" -s "$sig" <"$body" >/dev/null 2>&1; then
+        rm -rf "$dir"
+        RELEASE_ERROR="The signature of the release file is wrong. Nothing was changed."
+        return 1
+    fi
+    # 줄은 정해진 일곱 개가 정해진 순서로 있어야 한다. 글자는 보이는 ASCII만 받는다.
+    if LC_ALL=C grep -q '[^ -~]' "$body"; then n=-1; fi
+    while IFS= read -r line && ((n >= 0)); do
+        case $n in
+            0) [[ $line =~ ^version:\ (.+)$ ]] && R_VERSION=${BASH_REMATCH[1]} && is_version "$R_VERSION" || n=-2 ;;
+            1) [[ $line =~ ^image:\ (sha256:[0-9a-f]{64})$ ]] && R_IMAGE=${BASH_REMATCH[1]} || n=-2 ;;
+            2) [[ $line =~ ^commit:\ [0-9a-f]{40}$ ]] || n=-2 ;;
+            3) [[ $line =~ ^date:\ ([0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] && R_DATE=${BASH_REMATCH[1]} || n=-2 ;;
+            4) [[ $line =~ ^from:\ (.+)$ ]] && R_FROM=${BASH_REMATCH[1]} && is_version "$R_FROM" || n=-2 ;;
+            5) [[ $line =~ ^storage:\ (same|changed)$ ]] && R_STORAGE=${BASH_REMATCH[1]} || n=-2 ;;
+            6) [[ $line =~ ^note:\ (.{1,200})$ ]] && R_NOTE=${BASH_REMATCH[1]} || n=-2 ;;
+            *) n=-2 ;;
+        esac
+        n=$((n + 1))
+    done <"$body"
+    rm -rf "$dir"
+    [[ $n == 7 ]] || { RELEASE_ERROR="The release file is signed but does not have the expected lines. Nothing was changed."; return 1; }
+    if [[ -f $SEEN ]] && is_version "$(cat "$SEEN")" && higher "$(cat "$SEEN")" "$R_VERSION"; then
+        echo "Warning: this server has seen signed release $(cat "$SEEN") before, but the repository now offers $R_VERSION. Someone may be hiding a newer version." >&2
+    elif [[ ! -f $SEEN ]] || ! is_version "$(cat "$SEEN")" || higher "$R_VERSION" "$(cat "$SEEN")"; then
+        echo "$R_VERSION" >"$SEEN"
+    fi
+}
 
 # SQLite가 네이티브 코드를 /tmp에 풀어 실행한다.
 start() {
@@ -60,6 +142,14 @@ offer_msgctl() {
     echo
     echo "This version comes with a changed msgctl. It runs as root on this server, so look at the changes first:"
     # 화면을 속이는 제어 문자는 빼고, 글자의 방향을 바꾸거나 보이지 않는 문자는 <?>로 보여 준다.
+    # 릴리스의 서명을 확인하는 열쇠가 바뀌면 그 뒤의 모든 업데이트를 새 열쇠의 주인이 정한다.
+    if [[ $(grep -c '^RELEASE_KEY=' "$new") != 1 || $(grep '^RELEASE_KEY=' "$0") != "$(grep '^RELEASE_KEY=' "$new")" ]]; then
+        echo "**********************************************************************"
+        echo "WARNING: THE RELEASE KEY IS DIFFERENT IN THE NEW msgctl."
+        echo "Whoever holds the new key decides every later update of this server."
+        echo "Replace it only if the project announced a new key. Compare it with SECURITY.md."
+        echo "**********************************************************************"
+    fi
     diff -a -u --label "msgctl now" --label "msgctl in $(version "$NAME")" "$0" "$new" | LC_ALL=C tr -d '\000-\010\013-\037\177' |
         LC_ALL=C sed 's/\xe2\x80[\x8b-\x8f\xaa-\xae]/<?>/g; s/\xe2\x81[\xa0-\xaf]/<?>/g; s/\xd8\x9c/<?>/g; s/\xef\xbb\xbf/<?>/g; s/\xc2[\x80-\x9f]/<?>/g' || true
     read -rp "Type yes to replace msgctl, or press Enter to keep the current one: " answer || true
@@ -89,6 +179,15 @@ case "${1:-}" in
         ;;
     status)
         echo "Version: $(version "$NAME")"
+        if latest_release 5; then
+            if is_version "$(version "$NAME")" && higher "$R_VERSION" "$(version "$NAME")"; then
+                echo "Latest: $R_VERSION ($R_DATE). Run: msgctl update"
+            else
+                echo "Latest: $R_VERSION ($R_DATE). This server is up to date."
+            fi
+        else
+            echo "Latest: could not check. $RELEASE_ERROR"
+        fi
         echo "State: $(docker inspect -f '{{.State.Status}} since {{.State.StartedAt}}, restarts: {{.RestartCount}}' "$NAME")"
         echo "Members: $(server members /data | wc -l)"
         df -h /data | awk 'NR == 2 { print "Disk: " $3 " used, " $4 " free" }'
@@ -96,15 +195,62 @@ case "${1:-}" in
         docker logs --tail 20 "$NAME" 2>&1 | sed 's/^/  /'
         ;;
     update)
-        [[ $# == 2 ]] || { echo "Usage: msgctl update <version>[@sha256:<digest>]"; exit 2; }
+        [[ $# -le 2 ]] || { echo "Usage: msgctl update    or    msgctl update <version>@sha256:<digest>"; exit 2; }
+        storage=same
+        if [[ $# == 1 ]]; then
+            installed
+            latest_release 10 || { echo "$RELEASE_ERROR"; exit 1; }
+            now=$(version "$NAME")
+            is_version "$now" || { echo "This server runs version '$now', which cannot be compared. Use msgctl update <version>@sha256:<digest>."; exit 1; }
+            if [[ $now == "$R_VERSION" ]]; then
+                echo "This server already runs the latest version, $now ($R_DATE)."
+                exit 0
+            fi
+            higher "$R_VERSION" "$now" || { echo "The signed release is $R_VERSION, which is older than this server ($now). Nothing was changed."; exit 1; }
+            if higher "$R_FROM" "$now"; then
+                echo "Version $R_VERSION can only be installed over $R_FROM or later, and this server runs $now."
+                echo "Update to $R_FROM first with msgctl update <version>@sha256:<digest>. The digest is in the release notes of that version."
+                exit 1
+            fi
+            [[ -t 0 ]] || { echo "Version $R_VERSION ($R_DATE) is available. Run msgctl update in a terminal to install it."; exit 1; }
+            echo "Signed release: $R_VERSION ($R_DATE)"
+            echo "This server:    $now"
+            echo "Note: $R_NOTE"
+            if [[ $R_STORAGE == changed ]]; then
+                echo "WARNING: this version changes how data is stored. Once it has started, this server cannot go back to $now."
+                echo "If it does not start, the server stays stopped instead of going back."
+            fi
+            read -rp "Type yes to install $R_VERSION: " answer || true
+            [[ ${answer:-} == yes ]] || { echo "Cancelled."; exit 1; }
+            target=$R_VERSION@$R_IMAGE
+            wanted=$R_VERSION
+            storage=$R_STORAGE
+        else
+            # 이름표만 주면 받지 않는다. 이름표는 나중에 다른 이미지를 가리키게 바꿀 수 있다.
+            [[ $2 =~ ^([^@]+)@sha256:[0-9a-f]{64}$ ]] || { echo "Usage: msgctl update    or    msgctl update <version>@sha256:<digest>"; exit 2; }
+            echo "This path does not check a signature. Use it only with a digest you trust."
+            target=$2
+            wanted=${BASH_REMATCH[1]}
+        fi
         before=$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null || true)
-        docker pull "$IMAGE:$2"
-        start "$IMAGE:$2" || true # 켜지지 않으면 아래에서 되돌린다.
+        docker pull "$IMAGE:$target"
+        # 다음 업데이트는 이 라벨로 버전을 견준다.
+        if [[ $(version "$IMAGE:$target") != "$wanted" ]]; then
+            echo "The image says it is version '$(version "$IMAGE:$target")', not $wanted. It was not started."
+            exit 1
+        fi
+        start "$IMAGE:$target" || true # 켜지지 않으면 아래에서 되돌린다.
         if healthy; then
-            echo "Updated to version $2."
+            echo "Updated to version $wanted."
             docker image prune -af >/dev/null
-            [[ $2 == *@sha256:* ]] || echo "Image: $(docker inspect -f '{{index .RepoDigests 0}}' "$IMAGE:$2") (compare it with infra/INSTALL in the repository)"
             offer_msgctl
+        elif [[ $storage == changed ]]; then
+            # 일부만 새 형식으로 바뀐 데이터 위에 예전 프로그램을 켜면 안 된다.
+            echo "The new version did not start. It changes how data is stored, so the previous version was NOT started again."
+            docker logs --tail 20 "$NAME" 2>&1 || true
+            docker stop "$NAME" >/dev/null 2>&1 || true
+            echo "The server is stopped. Report the lines above before trying anything else."
+            exit 1
         elif [[ -n $before ]]; then
             echo "The new version did not start. Going back to the previous version."
             docker logs --tail 20 "$NAME" 2>&1 || true
@@ -122,7 +268,9 @@ msgctl invite            Show a server invite as a QR code and as words. It work
 msgctl members           List member numbers
 msgctl remove <number>   Remove a member and erase their key share and messages
 msgctl status            Show the version, members, disk use, and recent errors
-msgctl update <version>  Install another version. Goes back if it does not start
+msgctl update            Install the latest signed version after asking. Goes back if it does not start
+msgctl update <version>@sha256:<digest>
+                         Install exactly this image without checking a signature
 HELP
         exit 2
         ;;
