@@ -127,13 +127,19 @@
       "Resource": "arn:aws:ssm:ap-northeast-2:*:document/SSM-SessionManagerRunShell"
     },
     {
-      "Sid": "EndOwnSession",
+      "Sid": "UseOwnSession",
       "Effect": "Allow",
       "Action": [
         "ssm:TerminateSession",
-        "ssm:ResumeSession"
+        "ssm:ResumeSession",
+        "ssmmessages:OpenDataChannel"
       ],
-      "Resource": "arn:aws:ssm:*:*:session/${aws:username}-*"
+      "Resource": "arn:aws:ssm:*:*:session/*",
+      "Condition": {
+        "StringEquals": {
+          "ssm:resourceTag/aws:ssmmessages:session-id": "${aws:userid}"
+        }
+      }
     },
     {
       "Sid": "ServerRole",
