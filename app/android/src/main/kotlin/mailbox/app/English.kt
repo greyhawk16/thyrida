@@ -595,4 +595,146 @@ internal val ENGLISH_TEXTS = mapOf(
         "The app cannot tell whether details such as the author or device were all removed from {0}. It cannot look inside password-protected files either. Send it anyway?",
     "그래도 보내기" to
         "Send anyway",
+    "방에서 받은 글 하나를 풀 수 없어서 버렸어요." to
+        "One message in a room could not be decrypted and was discarded.",
+    "지금은 이 방에 글을 쓸 수 없어요." to
+        "You cannot write in this room right now.",
+    "지금은 할 수 없어요. 그사이 권한이 바뀌었거나 이미 된 일이에요." to
+        "That is not possible right now. Your role changed in the meantime, or it has already been done.",
+    "방장은 나갈 수 없어요." to
+        "The owner cannot leave.",
+    "들어가 있는 방과 사람이 너무 많아서 더 들어갈 수 없어요. 쓰지 않는 방에서 나간 뒤에 다시 해 주세요." to
+        "You are in too many rooms with too many people to join another. Leave a room you do not use and try again.",
+    "이 초대는 끝났어요." to
+        "This invite has ended.",
+    "{0}님이 보낸 방 초대" to
+        "Room invite from {0}",
+    "알 수 없는 상대" to
+        "Unknown contact",
+    "방 · {0}명" to
+        "Room · {0} people",
+    "더 쓸 수 없는 방" to
+        "Room can no longer be used",
+    "나온 방" to
+        "You left",
+    "채팅 막힘" to
+        "Muted",
+    "연결하는 중인 사람 있음" to
+        "Still connecting to someone",
+    "여러 사람과 이야기하기" to
+        "Talk with several people",
+    "방 만들기" to
+        "Create a room",
+    "여러 사람이 함께 이야기하는 방이에요. 만든 사람이 방장이 되고, 연결된 상대를 초대할 수 있어요. 지금은 글만 주고받을 수 있어요." to
+        "A room is where several people talk together. Whoever creates it is the owner and can invite connected contacts. For now, rooms carry text only.",
+    "방 이름" to
+        "Room name",
+    "방에서 쓸 내 이름" to
+        "Your name in the room",
+    "방 이름은 초대받는 사람에게 보이고, 내 이름은 방의 모든 사람에게 보여요." to
+        "People you invite see the room name, and everyone in the room sees your name.",
+    "만들기" to
+        "Create",
+    "방 초대" to
+        "Room invite",
+    "{0}님이 방 \"{1}\"에 초대했어요." to
+        "{0} invited you to the room \"{1}\".",
+    "지금 {0}명이 있는 방이에요. 들어가면 방의 모든 사람이 내가 정한 이름을 보고, 나와 암호화된 연결을 따로 맺어요." to
+        "The room has {0} people now. If you join, everyone in it sees the name you choose and sets up a separate encrypted connection with you.",
+    "내 폰에서 부를 방 이름" to
+        "Room name on your phone",
+    "들어가기" to
+        "Join",
+    "거절하기" to
+        "Decline",
+    "방 정보" to
+        "Room info",
+    "방장이 기록을 잘못 써서 이 방은 더 쓸 수 없어요. 읽을 수만 있어요." to
+        "The owner wrote conflicting records, so this room can no longer be used. You can only read it.",
+    "이 방에서 나왔어요. 예전 글은 읽을 수 있어요." to
+        "You are no longer in this room. You can still read earlier messages.",
+    "채팅이 막혀 있어요. 방장이나 부방장이 풀어 줘야 쓸 수 있어요." to
+        "You are muted. The owner or a vice owner has to unmute you before you can write.",
+    "이 방에 오늘 온 글이 너무 많아 나머지는 내일 받아요. 다른 대화가 보관함에서 밀려나지 않게 하려는 거예요." to
+        "This room received too many messages today, so the rest will arrive tomorrow. This keeps other chats from being pushed out of your vault.",
+    "나간 사람" to
+        "Someone who left",
+    "{0}님이 들어왔어요" to
+        "{0} joined",
+    "{0}님이 나갔어요" to
+        "{0} left",
+    "일부에게 보내지 못함" to
+        "Not sent to everyone",
+    "7일 동안 연결되지 않아서 이 글을 받지 못한 사람: {0}" to
+        "No connection for 7 days, so these people did not get this message: {0}",
+    "{0}님이 이 앞에 쓴 글 가운데 받지 못한 것이 있어요" to
+        "Some earlier messages from {0} did not arrive",
+    "이 방에서 더 바꿀 수 있는 횟수가 얼마 남지 않았어요. 곧 방을 닫고 새 방으로 이어야 해요." to
+        "This room can only be changed a few more times. It will soon have to be closed and continued in a new room.",
+    "사람 {0}명" to
+        "{0} people",
+    "{0} (나)" to
+        "{0} (you)",
+    "사람 초대하기" to
+        "Invite people",
+    "전체 채팅 막기" to
+        "Mute everyone",
+    "방장과 부방장만 쓸 수 있어요. 따로 막은 사람은 이것을 풀어도 막혀 있어요." to
+        "Only the owner and vice owners can write. People muted individually stay muted when this is turned off.",
+    "부방장 수: {0}명까지" to
+        "Vice owners: up to {0}",
+    "부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 5명까지 둘 수 있어요." to
+        "Vice owners can invite people, mute members and remove members. A room can have up to 5.",
+    "줄이기" to
+        "Fewer",
+    "늘리기" to
+        "More",
+    "이 방 지우기" to
+        "Delete this room",
+    "방장은 나갈 수 없어요. 방을 닫고 넘기는 기능은 다음 버전에 들어가요." to
+        "The owner cannot leave. Closing a room and handing it over comes in a later version.",
+    "방에서 나가기" to
+        "Leave the room",
+    "이 방을 지울까요?" to
+        "Delete this room?",
+    "방에서 나갈까요?" to
+        "Leave the room?",
+    "이 폰과 보관함에서 방과 글이 지워져요. 되돌릴 수 없어요." to
+        "The room and its messages are deleted from this phone and your vault. This cannot be undone.",
+    "남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요." to
+        "The others are told you left, and the room and its messages are deleted from this phone and your vault. To come back you need a new invite.",
+    "나가기" to
+        "Leave",
+    "방장" to
+        "Owner",
+    "부방장" to
+        "Vice owner",
+    "참여자" to
+        "Member",
+    "관리" to
+        "Manage",
+    "{0}님을 내보낼까요?" to
+        "Remove {0}?",
+    "이 사람은 방의 글을 더 받지 못해요. 다시 들어오려면 초대를 받아야 해요." to
+        "This person will no longer receive the room's messages. To come back they need a new invite.",
+    "내보내기" to
+        "Remove",
+    "채팅 막기 풀기" to
+        "Unmute",
+    "채팅 막기" to
+        "Mute",
+    "참여자로 내리기" to
+        "Make a member",
+    "부방장으로 올리기" to
+        "Make a vice owner",
+    "부방장 수가 찼어요. 올리려면 부방장 수를 먼저 늘려 주세요." to
+        "The room has as many vice owners as allowed. Raise the number first.",
+    "연결이 끝난 상대만 초대할 수 있어요. 상대가 받아들이면 방에 들어와요. 답이 없는 초대는 7일 뒤에 끝나요." to
+        "You can only invite contacts you are fully connected to. They join once they accept. An unanswered invite ends after 7 days.",
+    "지금은 이 방에 초대할 수 없어요." to
+        "You cannot invite anyone to this room right now.",
+    "초대할 수 있는 상대가 없어요. 이미 방에 있거나 초대를 보낸 상대는 나오지 않아요." to
+        "There is no one to invite. Contacts already in the room or already invited are not listed.",
+    "초대하기" to
+        "Invite",
 )

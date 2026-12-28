@@ -1217,4 +1217,96 @@ class ScreenTest {
         assertFalse(DeviceCheck.isOpen(ByteArray(80)))
         assertFalse(DeviceCheck.isOpen(null))
     }
+
+    private fun friendRoom() = runBlocking { friend.rooms().single() }
+
+    @Test
+    fun invitedToRoom() {
+        joinAndOpen()
+        meetFriend()
+        val room = runBlocking {
+            friend.createRoom("산악회", "지우개").also { friend.inviteToRoom(it, friend.contacts().single().id) }
+        }
+        see("님이 보낸 방 초대")
+        tap("산악회")
+        see("초대했어요")
+        field("방에서 쓸 내 이름").performTextInput("나무")
+        picture("20-room-invite")
+        tap("들어가기")
+        compose.waitUntil(10_000) { friendRoom().members.singleOrNull()?.connected == true }
+        runBlocking {
+            friend.openRoom(room)
+            friend.sendToRoom(room, "모두 안녕")
+        }
+        see("모두 안녕")
+        // 내 연락처에 있는 사람은 방에서 쓰는 이름 옆에 내가 붙인 이름이 보인다.
+        see("지우개 (지우)")
+        field("메시지").performTextInput("반가워요")
+        compose.onNodeWithContentDescription("보내기").performClick()
+        compose.waitUntil(10_000) { runBlocking { friend.roomHistory(room).any { it.text == "반가워요" } } }
+        picture("21-room")
+        val me = friendRoom().members.single().id
+        runBlocking { friend.muteInRoom(room, me, true) }
+        see("채팅이 막혀 있어요")
+        runBlocking { friend.muteInRoom(room, me, false) }
+        gone("채팅이 막혀 있어요")
+        runBlocking { friend.setVice(room, me, true) }
+        tap("방 정보")
+        see("사람 초대하기")
+        see("방에서 나가기")
+        picture("22-room-info")
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        runBlocking { friend.removeFromRoom(room, me) }
+        see("이 방에서 나왔어요")
+        // 나온 방에는 내보낸 표시와 예전 글이 남아 있다.
+        see("모두 안녕")
+        tap("방 정보")
+        tap("이 방 지우기")
+        tap("지우기")
+        gone("산악회")
+        see("지우")
+    }
+
+    @Test
+    fun ownRoomIsManaged() {
+        joinAndOpen()
+        meetFriend()
+        compose.onNodeWithContentDescription("상대 추가").performClick()
+        tap("방 만들기")
+        field("방 이름").performTextInput("가족")
+        field("방에서 쓸 내 이름").performTextInput("나무")
+        tap("만들기")
+        see("방 정보")
+        tap("방 정보")
+        see("나무 (나)")
+        tap("사람 초대하기")
+        tap("초대하기")
+        compose.waitUntil(10_000) { runBlocking { friend.roomInvites().isNotEmpty() } }
+        // 이미 초대한 상대는 다시 나오지 않는다.
+        see("초대할 수 있는 상대가 없어요")
+        runBlocking { friend.acceptRoomInvite(friend.roomInvites().single().id, "가족", "지우개") }
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        see("지우개 (지우)")
+        gone("연결하는 중")
+        tap("지우개 (지우)")
+        tap("채팅 막기")
+        see("채팅 막힘")
+        compose.waitUntil(10_000) { !friendRoom().canTalk }
+        tap("지우개 (지우)")
+        tap("부방장으로 올리기")
+        compose.waitUntil(10_000) { friendRoom().role == mailbox.core.RoomRole.VICE }
+        // 부방장은 따로 막혀 있어도 쓸 수 있다.
+        assertTrue(friendRoom().canTalk)
+        picture("23-room-manage")
+        tap("전체 채팅 막기")
+        tap("지우개 (지우)")
+        tap("내보내기")
+        see("내보낼까요")
+        tap("내보내기")
+        gone("지우개 (지우)")
+        see("사람 1명")
+        compose.waitUntil(10_000) { !friendRoom().joined }
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        see("님이 나갔어요")
+    }
 }

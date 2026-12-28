@@ -2,6 +2,14 @@
 Kotlin 구현(app/core의 Rules.kt)은 vectors.py가 뽑은 시험 벡터로 이 모델과 맞춘다. 규칙을 바꾸면 여기부터 고친다."""
 import hashlib
 CAP=40
+# 줄의 길이 한도: 방장 줄은 순번 OMAX까지, 부방장 줄은 사람마다 VMAX까지 유효하다. 넘는 기록은 없는 것으로 친다.
+# 기록이 끝없이 쌓여 방이 느려지지 않게 한다. 방장은 한도에 닿기 전에 방을 닫고 이어야 한다.
+OMAX=4000; VMAX=1000
+# 부방장 수 한도의 최댓값. 부방장 줄마다 기록에 "본 기록"이 하나씩 붙으므로, 부방장이 많으면 기록이 커진다.
+VLIMIT=5
+# 기록 하나가 가리킬 수 있는 나가기 기록의 수. 넘는 기록은 없는 것으로 친다. 쓰는 쪽은 다른 본 기록을 거쳐 닿는 나가기는 적지 않는다.
+LSEEN=32
+def leaves_seen(r): return sum(1 for c,_ in r.seen if c.startswith('L'))
 class R:
     __slots__=('chain','writer','seq','prev','seen','kind','a','h')
     def __init__(s,chain,writer,seq,prev,seen,kind,a=()):
@@ -11,7 +19,7 @@ class State: pass
 _memo={}
 def resolve(recs,carry=()):
     """carry: 새로 시작하기 전 방에서 쓰였지만 새 첫 기록에 반영되지 못한 나가기 기록. 본인 서명이라 누가 내놓아도 유효하다."""
-    key=(frozenset(r.h for r in recs),frozenset(r.h for r in carry))
+    key=(frozenset(r.h for r in recs),frozenset(r.h for r in carry),OMAX,VMAX)
     if key not in _memo:
         if len(_memo)>100000: _memo.clear()
         _memo[key]=_resolve({r.h:r for r in recs},carry)
@@ -26,6 +34,7 @@ def anc(by,h):
     return out
 OWNERKINDS=('add','mute','all','kick','promote','demote','limit','close','dissolve','pin')
 def _resolve(by,carry=()):
+    by={h:r for h,r in by.items() if leaves_seen(r)<=LSEEN}; carry=[x for x in carry if leaves_seen(x)<=LSEEN]
     complete={h:a for h in by if (a:=anc(by,h)) is not None}
     recs=[by[h] for h in complete]
     for x in carry:                               # 예전 방의 나가기: 새 방의 어떤 기록도 모르는 나가기로 다룬다
@@ -53,6 +62,7 @@ def _resolve(by,carry=()):
     st.closed=None
     while True:                                    # 방장 줄: 쓰는 사람은 방을 만든 방장 한 사람뿐이다
         j=len(chain); head=chain[-1]
+        if j>OMAX: break                            # 한도를 넘는 순번은 유효하지 않다
         C=[r for r in recs if r.chain=='O' and r.seq==j and r.prev==head.h and r.writer==owner and r.kind in OWNERKINDS and valid(r,vices,limit,owner)]
         if not C: break
         if len(C)>1: st.frozen=True; break         # 같은 순번에 두 기록: 방이 깨진다
@@ -75,6 +85,7 @@ def _resolve(by,carry=()):
             while h and h in by and h not in pinned: pinned.add(h); h=by[h].prev
         cur=None; seq=1
         while True:
+            if seq>VMAX: break
             c=[r for r in mine if r.seq==seq and r.prev==cur]
             if len(c)>1:                                       # 두 줄을 쓴 부방장: 방장이 확정한 데까지만. 나간 사람이면 나가기 기록이 아는 줄까지
                 p=[r for r in c if r.h in pinned]
@@ -142,7 +153,7 @@ def valid(r,vices,limit,o):
     k,a=r.kind,r.a
     if k=='promote': return a[0] not in vices and a[0]!=o and len(vices)<limit
     if k=='demote': return a[0] in vices
-    if k=='limit': return a[0]>=len(vices)
+    if k=='limit': return len(vices)<=a[0]<=VLIMIT
     if k=='kick': return a[0]!=o
     return k in('add','mute','all','dissolve','pin','close')
 def sig(s): return (s.owner,tuple(s.vices),frozenset(s.members),frozenset(s.muted),s.all,s.dead,s.frozen,s.closed)

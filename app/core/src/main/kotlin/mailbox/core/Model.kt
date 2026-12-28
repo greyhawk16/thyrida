@@ -161,6 +161,11 @@ interface EngineEvents {
     fun onRoomInvite() {}
 }
 
+enum class RoomRole { OWNER, VICE, MEMBER }
+
+/** 지금은 할 수 없는 일이다. 권한이 없거나, 방이 깨졌거나 닫혔거나, 이미 그 상태다. */
+class NotAllowed : Exception("not allowed in this room")
+
 /** 여러 사람이 함께 쓰는 방. */
 class Room(
     val id: Long,
@@ -169,9 +174,19 @@ class Room(
     val myName: String,
     /** 방의 기록을 받았다. 그 전에는 명단을 모르고 글을 쓸 수 없다. */
     val joined: Boolean,
-    val owner: Boolean,
-    /** 다른 사람을 들일 수 있다. */
+    val role: RoomRole,
+    /** 다른 사람을 들이고, 막고, 내보낼 수 있다. */
     val canInvite: Boolean,
+    /** 지금 글을 쓸 수 있다. 막혔거나 방이 깨졌으면 false다. */
+    val canTalk: Boolean,
+    /** 참여자 전체가 막혀 있다. 방장과 부방장은 쓸 수 있다. */
+    val allMuted: Boolean,
+    /** 방장이 같은 순번에 기록을 둘 써서 방이 깨졌다. 읽을 수만 있다. */
+    val broken: Boolean,
+    /** 둘 수 있는 부방장 수. */
+    val viceLimit: Int,
+    /** 내가 방장이고, 이 방에서 더 바꿀 수 있는 횟수가 얼마 남지 않았다. 방을 닫고 새 방으로 이어야 한다. */
+    val renewSoon: Boolean,
     /** 나를 뺀 참여자. */
     val members: List<RoomPerson>,
     val lastTime: Long,
@@ -185,7 +200,11 @@ class RoomPerson(
     val name: String,
     /** 아직 이 사람과 연결하는 중이면 false. 내 글은 연결될 때까지 7일 동안 기다린다. */
     val connected: Boolean,
-    val owner: Boolean,
+    val role: RoomRole,
+    /** 이 사람만 따로 막혀 있다. */
+    val muted: Boolean,
+    /** 내 연락처에 있는 사람이면 그 연락처. [name]은 그 사람이 방에서 쓰기로 한 이름이라, 내가 붙인 이름과 다를 수 있다. */
+    val contact: Long? = null,
 )
 
 /** 연락처 [contact]가 보낸 방 초대. [members]는 그때 방에 있던 사람 수다. */
@@ -201,7 +220,13 @@ class RoomText(
     val text: String,
     /** 이 글 바로 앞에 이 사람이 쓴 글 가운데 받지 못한 것이 있다. */
     val missingBefore: Boolean,
+    /** 글이 아니라 [sender]가 들어왔거나 나갔다는 표시면 그 종류. 그때 [text]는 비어 있다. */
+    val event: RoomEvent? = null,
+    /** 7일 안에 내 글을 보내지 못한 사람들([RoomPerson.id]). 있으면 [status]는 [Status.UNCONFIRMED]다. */
+    val failed: List<Long> = emptyList(),
 )
+
+enum class RoomEvent { JOINED, LEFT }
 
 enum class PasswordChange {
     CHANGED,

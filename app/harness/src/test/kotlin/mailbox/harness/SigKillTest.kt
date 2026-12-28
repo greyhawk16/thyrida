@@ -133,7 +133,10 @@ class SigKillTest {
                 assertTrue(room.joined && room.members.single().connected, "$to: 방에 들어가지 못함")
                 engine.openRoom(room.id)
                 do { val more = engine.loadOlderInRooms() } while (more)
-                val texts = engine.roomHistory(room.id).filter { it.sender != 0L }
+                val all = engine.roomHistory(room.id)
+                // 들어옴의 표시는 죽었다 살아나도 한 번만 남는다.
+                assertTrue(all.count { it.event != null } <= 1, "$to: 방의 표시 ${all.count { it.event != null }}개")
+                val texts = all.filter { it.sender != 0L && it.event == null }
                 assertTrue(texts.none { it.missingBefore }, "$from->$to 방에서 받지 못한 글이 있다고 나옴")
                 val gotInRoom = texts.map { it.text.substringAfter("*#").toInt() }
                 assertEquals(gotInRoom.distinct(), gotInRoom, "$from->$to 방 중복")

@@ -10,3 +10,4 @@ local.properties
 *.keystore
 *.jks
 *.tf.bak
+__pycache__/

@@ -4,10 +4,19 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import mailbox.core.group.Demote
+import mailbox.core.group.Kick
+import mailbox.core.group.Leave
+import mailbox.core.group.Limit
+import mailbox.core.group.Mute
+import mailbox.core.group.MuteAll
+import mailbox.core.group.Promote
+import mailbox.core.group.Act
 import mailbox.protocol.ByteReader
 import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
 import mailbox.protocol.Limits
+import mailbox.protocol.hex
 import mailbox.protocol.Mail
 import mailbox.protocol.MalformedException
 import mailbox.protocol.Request
@@ -97,7 +106,10 @@ class Engine(
             parked.clear()
             groupReady = false
             vault.open(link)
-            if (store.rooms().isNotEmpty()) groupVault()
+            if (store.rooms().isNotEmpty() || store.meta(GROUP_USED) != null) {
+                groupVault().unfinishedDeletes().forEach { removeRoom(it) }
+                rooms.pin()
+            }
             vault.unfinishedDeletes().forEach { wipe(it) }
             db.tx { store.pruneReceived(clock()) }
             probe.at(Step.LINK_READY)
@@ -966,6 +978,7 @@ class Engine(
         if (!groupReady) {
             groupVault.open(link ?: throw LinkLost())
             groupReady = true
+            if (store.meta(GROUP_USED) == null) db.tx { store.setMeta(GROUP_USED, ByteArray(1)) }
         }
         return groupVault
     }
@@ -979,14 +992,18 @@ class Engine(
 
     suspend fun rooms(): List<Room> = lock.withLock {
         val convs = if (groupReady) groupVault.rooms().associateBy { it.contact } else emptyMap()
+        val contacts = store.peers().mapNotNull { p -> store.peerIdentity(p.id)?.let { it.serialize().hex() to p.id } }.toMap()
         store.rooms().map { row ->
-            val state = rooms.view(row.id)?.state
+            val view = rooms.view(row.id)
             val me = rooms.number(row)
-            val people = store.roomMembers(row.id).filter { state == null || it.number in state.members }
+            val people = store.roomMembers(row.id).filter { view == null || it.number in view.audience }
             val connections = people.associateWith { store.connection(it.id) }
             Room(
-                row.id, row.name, row.myName, joined = state != null && me in state.members, owner = state?.owner == me, canInvite = rooms.canInvite(row),
-                people.map { RoomPerson(it.id, it.name, connections[it]?.mailbox != null, it.number == state?.owner) },
+                row.id, row.name, row.myName, joined = view != null && me in view.audience, role = view?.role(me) ?: RoomRole.MEMBER,
+                canInvite = rooms.canInvite(row), canTalk = rooms.canTalk(row), allMuted = view?.state?.all == true, broken = view?.state?.frozen == true,
+                viceLimit = view?.state?.limit ?: 0,
+                renewSoon = view != null && view.state.owner == me && view.state.chain.size >= Rooms.RENEW_AT,
+                people.map { RoomPerson(it.id, it.name, connections[it]?.mailbox != null, view?.role(it.number) ?: RoomRole.MEMBER, view?.state?.muted?.contains(it.number) == true, it.identity?.let { key -> contacts[key.hex()] }) },
                 convs[row.id]?.lastTime ?: 0, convs[row.id]?.unread ?: 0, held = connections.values.any { it != null && it.id in held },
             )
         }
@@ -1003,6 +1020,13 @@ class Engine(
         if (!rooms.invite(row, contact)) return@withLock
         probe.at(Step.ROOM_NOTE_SAVED)
         if (link != null) transmitting { flush(contact) }
+    }
+
+    /** 이 방에 초대할 수 있는 연락처. 연결이 끝났고, 방에 없고, 답을 기다리는 초대가 없는 사람이다. */
+    suspend fun roomCandidates(room: Long): List<Long> = lock.withLock {
+        val row = store.room(room)?.takeIf { rooms.canInvite(it) } ?: return@withLock emptyList()
+        val asked = store.asked(room)
+        store.peers().filter { it.mailbox != null && it.id !in asked && !rooms.inside(row, it.id) }.map { it.id }
     }
 
     suspend fun roomInvites(): List<RoomInvite> = lock.withLock { store.roomOffers().map { RoomInvite(it.id, it.contact, it.name, it.count) } }
@@ -1045,9 +1069,86 @@ class Engine(
     /** 화면에 보일 글. 메모리에 받아 둔 만큼만 나온다. 더 오래된 것은 [loadOlderInRooms]로 받는다. */
     suspend fun roomHistory(room: Long): List<RoomText> = lock.withLock {
         if (!groupReady) return@withLock emptyList()
+        val failed = store.failed(room)
         groupVault.roomHistory(room).map { m ->
             val missing = m.text.startsWith(GAP)
-            RoomText(m.key, room, m.sender, m.status, m.time, if (missing) m.text.drop(1) else m.text, missing)
+            val event = if (m.text.startsWith(MARK)) (if (m.text.endsWith("+")) RoomEvent.JOINED else RoomEvent.LEFT) else null
+            val text = if (event != null) "" else if (missing) m.text.drop(1) else m.text
+            val lost = failed[m.key].orEmpty()
+            RoomText(m.key, room, m.sender, if (lost.isEmpty() || m.status == Status.SENDING) m.status else Status.UNCONFIRMED, m.time, text, missing, event, lost)
+        }
+    }
+
+    // 방 관리
+
+    /** 한 사람의 채팅을 막거나 푼다. 방장과 부방장이 참여자에게만 할 수 있다. */
+    suspend fun muteInRoom(room: Long, member: Long, on: Boolean) = change(room) { Mute(it(member), on) }
+
+    /** 참여자 전체의 채팅을 막거나 푼다. 따로 막아 둔 사람은 풀어도 그대로 막혀 있다. */
+    suspend fun muteRoom(room: Long, on: Boolean) = change(room) { MuteAll(on) }
+
+    /** 내보낸다. 부방장은 참여자만, 방장은 부방장도 내보낼 수 있다. 내보낸 사람은 같은 번호로 돌아오지 못한다. */
+    suspend fun removeFromRoom(room: Long, member: Long) = change(room) { Kick(it(member)) }
+
+    /** 부방장으로 올리거나 참여자로 내린다. 방장만 할 수 있다. */
+    suspend fun setVice(room: Long, member: Long, on: Boolean) = change(room) { if (on) Promote(it(member)) else Demote(it(member)) }
+
+    /** 둘 수 있는 부방장 수를 바꾼다. 지금 부방장 수보다 적게는 못 한다. */
+    suspend fun setViceLimit(room: Long, limit: Int) = change(room) { Limit(limit) }
+
+    /** @throws NotAllowed 써도 받아들여지지 않을 기록이면 */
+    private suspend fun change(room: Long, act: ((Long) -> Id) -> Act) = lock.withLock {
+        val row = store.room(room) ?: error("no such room")
+        val made = act { member -> store.roomMember(member)?.takeIf { it.room == room }?.number ?: error("no such member") }
+        if (!rooms.write(row, made)) throw NotAllowed()
+        probe.at(Step.ROOM_RECORD_SAVED)
+        events.onRoomChanged(room)
+        if (link != null) transmitting { flushRoom(room) }
+    }
+
+    /**
+     * 방에서 나간다. 나갔다는 기록을 지금 연결된 사람들에게 보내고, 이 폰과 보관함에서 방을 지운다.
+     * 방장은 나갈 수 없다. 방을 닫고 넘겨야 한다. 도중에 끊기면 다시 부른다.
+     */
+    suspend fun leaveRoom(room: Long) {
+        val left = online {
+            val row = store.room(room) ?: return@online true
+            val view = rooms.view(room)
+            if (view != null) {
+                if (rooms.number(row) in view.audience) {
+                    if (view.state.owner == rooms.number(row)) return@online false
+                    if (!view.state.frozen && rooms.write(row, Leave)) probe.at(Step.ROOM_RECORD_SAVED)
+                }
+                // 나가기 기록을 쓰고 보내기 전에 꺼졌을 수 있다. 이미 나간 것으로 보여도 보낼 것은 보내고 지운다.
+                flushRoom(room)
+            }
+            removeRoom(room)
+            true
+        }
+        if (!left) throw NotAllowed()
+    }
+
+    /** 폰과 보관함에서 방을 지운다. 보관함부터 지우므로, 도중에 끊기면 다음 접속 때 이어서 지운다. */
+    private suspend fun removeRoom(room: Long) {
+        openRooms -= room
+        groupVault().delete(room)
+        db.tx { store.removeRoom(room) }
+        rooms.forget(room)
+        probe.at(Step.ROOM_REMOVED)
+        events.onRoomChanged(room)
+    }
+
+    /** 명단이 바뀐 것을 방의 글 사이에 적는다. 보관함에 쓰고 나서 표시했다고 적으므로, 그 사이에 끊기면 같은 번호로 다시 써도 한 번만 남는다. */
+    private suspend fun announce(row: RoomRow) {
+        for (mark in rooms.marks(row)) {
+            if (!store.isVaulted(row.id, mark.id)) {
+                groupVault().appendToRoom(row.id, mark.member.id, mark.id, clock(), (MARK + if (mark.joined) "+" else "-").toByteArray(), read = true, connection = row.id)
+            }
+            db.tx {
+                store.markReceived(row.id, mark.id, clock())
+                store.setShown(mark.member.id, mark.joined)
+            }
+            probe.at(Step.ROOM_MARKED)
         }
     }
 
@@ -1059,36 +1160,49 @@ class Engine(
      */
     suspend fun sendToRoom(room: Long, text: String): Id = online {
         val data = text.toByteArray()
-        require(data.size in 1..MAX_TEXT && !text.startsWith(GAP)) { "message length" }
+        require(data.size in 1..MAX_TEXT && !text.startsWith(GAP) && !text.startsWith(MARK)) { "message length" }
         check(room in openRooms) { "room is not open" }
         val row = store.room(room) ?: error("no such room")
         for (m in store.roomMembers(room)) store.connection(m.id)?.let { drain(it.id) }
-        val state = rooms.view(room)?.state
-        check(state != null && rooms.number(row) in state.members) { "not in the room" }
+        if (!rooms.canTalk(row)) return@online null
         val id = randomId(Envelope.ID_SIZE)
         groupVault().appendToRoom(room, 0, id, clock(), data, read = true, waiting = rooms.recipients(room).map { it.id })
         probe.at(Step.SEND_STORED)
         transmitting { flushRoom(room) }
         Vault.roomKey(0, id)
-    }
+    } ?: throw NotAllowed()
 
     /** 이 방의 사람마다 아직 못 보낸 기록과 글을 보낸다. 한 사람에게 못 보내도 다음 사람으로 넘어간다. */
     private suspend fun flushRoom(room: Long) {
         val row = store.room(room) ?: return
         val now = clock()
-        val state = rooms.view(room)?.state
-        val all = store.waiting(room)
-        // 7일 동안 못 보냈거나 그사이 방에서 나간 사람의 몫은 더 보내지 않는다.
-        val people = store.roomMembers(room)
-        val current = people.filter { state != null && it.number in state.members }.map { it.id }.toSet()
-        val dropped = all.filter { now - it.time > RESEND_MS || it.member !in current }
-        if (dropped.isNotEmpty()) {
-            db.tx { dropped.forEach { store.delivered(it.id, it.member) } }
-            dropped.map { it.id }.distinct().forEach { settled(room, it) }
+        val view = rooms.view(room)
+        announce(row)
+        // 방에서 사라진 사람에게는 그 사실이 든 기록까지만 보내고 연결을 지운다. 그 사람 몫으로 기다리던 글도 버린다.
+        for (m in rooms.gone(row)) {
+            val c = store.connection(m.id)
+            if (c?.mailbox != null && !flushSync(c, m, row) && now - m.learned < RESEND_MS) continue
+            if (c != null || store.waiting(room).any { it.member == m.id }) {
+                db.tx { store.removeConnection(m.id) }
+                probe.at(Step.ROOM_CONNECTION_REMOVED)
+            }
         }
-        for (m in people) {
+        val current = rooms.recipients(room)
+        // 7일 동안 보내지 못한 글은 그만 보내고, 누구에게 못 갔는지 적어 둔다.
+        val late = store.waiting(room).filter { now - it.time > RESEND_MS }
+        if (late.isNotEmpty()) {
+            db.tx {
+                for (w in late) {
+                    store.delivered(w.id, w.member)
+                    store.addFailed(room, Vault.roomKey(0, w.id), w.member, now)
+                }
+            }
+            late.map { it.id }.distinct().forEach { events.onRoomStatus(room, Vault.roomKey(0, it), Status.UNCONFIRMED) }
+        }
+        for (m in current) {
             val c = store.connection(m.id)?.takeIf { it.mailbox != null } ?: continue
-            if (!flushSync(c, m, row) || m.id !in current) continue
+            // 깨진 방에서는 기록만 전하고 글은 보내지 않는다.
+            if (!flushSync(c, m, row) || view?.state?.frozen == true) continue
             for (w in store.waiting(room).filter { it.member == m.id }) {
                 val text = groupVault().findInRoom(w)
                 if (text != null) {
@@ -1108,7 +1222,8 @@ class Engine(
     }
 
     private fun settled(room: Long, id: Id) {
-        if (store.waiting(room).none { it.id == id }) events.onRoomStatus(room, Vault.roomKey(0, id), Status.SENT)
+        val key = Vault.roomKey(0, id)
+        if (store.waiting(room).none { it.id == id } && key !in store.failed(room)) events.onRoomStatus(room, key, Status.SENT)
     }
 
     /** 상대가 모르는 기록, 명함, 소개를 보낸다. 지금은 보낼 수 없으면 false. */
@@ -1190,8 +1305,8 @@ class Engine(
         if (!store.isReceived(p.id, env.id)) {
             if (full(p)) return hold(p, mail)
             // 방의 기록을 받기 전에는 보낸 사람이 참여자인지 가릴 수 없다.
-            val state = rooms.view(room.id)?.state
-            if (state == null) {
+            val view = rooms.view(room.id)
+            if (view == null) {
                 keep(p.myMailbox, mail.id)
                 parked += p.myMailbox to mail.id
                 return
@@ -1202,8 +1317,8 @@ class Engine(
             val t = rooms.parseText(plain)
             if (t.room != room.number) return reject(p, mail)
             val time = minOf(t.time, clock())
-            // 참여자가 아닌 사람의 글은 버린다. 고친 앱이 내보내진 뒤에도 보내는 경우다.
-            val shown = member.number in state.members
+            // 참여자가 아니거나 막힌 사람의 글은 버린다. 고친 앱이 내보내지거나 막힌 뒤에도 보내는 경우다.
+            val shown = view.mayTalk(member.number)
             if (shown && !store.isVaulted(p.id, env.id)) {
                 val text = if (t.seq > p.roomGot + 1) GAP.toByteArray() + t.text else t.text
                 groupVault().appendToRoom(room.id, member.id, env.id, time, text, read = room.id in openRooms, connection = p.id)
@@ -1214,6 +1329,8 @@ class Engine(
                 store.markReceived(p.id, env.id, clock())
                 store.setRoomGot(p.id, t.seq)
                 rooms.heard(p, room, t)
+                // 깨진 줄 모르고 글을 보내온 상대에게는 갈라진 기록을 다시 보낸다.
+                if (view.state.frozen) store.forgetKnown(p.id)
                 if (shown) {
                     store.addIntake(p.id, Record.HEADER + t.text.size, clock())
                     store.addRoomIntake(room.id, Record.HEADER + t.text.size, clock())
@@ -1264,6 +1381,12 @@ class Engine(
 
         /** 보관함에 쓸 때, 바로 앞에 받지 못한 글이 있었던 글 앞에 붙인다. */
         private const val GAP = "\u0000"
+
+        /** 보관함에 쓸 때, 글이 아니라 들어옴과 나감의 표시인 것 앞에 붙인다. */
+        private const val MARK = "\u0001"
+
+        /** 방을 한 번이라도 썼다. 방을 다 지운 뒤에도 그룹 보관함의 끊긴 지우기를 이어서 하려고 적어 둔다. */
+        private const val GROUP_USED = "group-used"
         internal const val DAY_MS = 86_400_000L
 
         /** 한 상대에게서 하루에 받아 보관함에 쓰는 바이트. 보관함의 약 8분의 1이다. */

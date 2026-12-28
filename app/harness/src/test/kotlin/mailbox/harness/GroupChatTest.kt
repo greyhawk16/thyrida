@@ -2,6 +2,7 @@ package mailbox.harness
 
 import kotlinx.coroutines.runBlocking
 import mailbox.core.Room
+import mailbox.core.RoomRole
 import mailbox.core.Status
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -50,22 +51,25 @@ class GroupChatTest {
         engine.sendToRoom(room, text)
     }
 
+    /** 방의 글. 들어옴과 나감의 표시는 뺀다. 그것은 GroupManageTest가 본다. */
+    private suspend fun Phone.texts(room: Long) = fullRoom(room).filter { it.event == null }
+
     /** 이 폰의 방에 보이는 글을 "보낸 사람 이름: 글"로. 내 글은 이름이 "나"다. */
     private suspend fun Phone.lines(room: Long): List<String> {
         val names = room(room).members.associate { it.id to it.name }
-        return fullRoom(room).map { "${if (it.sender == 0L) "나" else names.getValue(it.sender)}: ${it.text}" }
+        return texts(room).map { "${if (it.sender == 0L) "나" else names.getValue(it.sender)}: ${it.text}" }
     }
 
     @Test
     @DisplayName("초대받은 사람이 들어오면 서로 모르던 참여자끼리도 연결되고, 글은 모두에게 한 번씩 간다")
     fun joinAndTalk() = started {
         val ra = a.engine.createRoom("모임", "A")
-        assertTrue(a.room(ra).let { it.joined && it.owner && it.canInvite && it.members.isEmpty() })
+        assertTrue(a.room(ra).let { it.joined && it.role == RoomRole.OWNER && it.canInvite && it.members.isEmpty() })
         val rb = admit(a, ra, b)
         assertEquals(1, b.roomInvites)
         assertTrue(b.engine.roomInvites().isEmpty())
         assertEquals(listOf("A" to true), b.room(rb).members.map { it.name to it.connected })
-        assertTrue(b.room(rb).let { it.joined && !it.owner && !it.canInvite })
+        assertTrue(b.room(rb).let { it.joined && it.role == RoomRole.MEMBER && !it.canInvite })
         val rc = admit(a, ra, c)
         val rd = admit(a, ra, d)
         // b, c, d는 서로 연락처가 아니다. 들어온 사람이 만든 초대를 a가 나눠 줘서 연결됐다.
@@ -73,21 +77,21 @@ class GroupChatTest {
             val room = p.room(r)
             assertEquals((listOf("A", "B", "C", "D") - p.name.uppercase()).toSet(), room.members.map { it.name }.toSet(), p.name)
             assertTrue(room.members.all { it.connected }, "${p.name}: ${room.members.filter { !it.connected }.map { it.name }}")
-            assertEquals(listOf("A"), (room.members.filter { it.owner }.map { it.name } + listOfNotNull("A".takeIf { room.owner })))
+            assertEquals(listOf("A"), (room.members.filter { it.role == RoomRole.OWNER }.map { it.name } + listOfNotNull("A".takeIf { room.role == RoomRole.OWNER })))
         }
         // 방의 연결은 연락처 목록이나 초대 목록에 나오지 않는다.
         assertEquals(listOf("a"), b.engine.contacts().map { it.name })
         assertTrue(phones.all { it.engine.pendingInvites().isEmpty() })
 
         b.say(rb, "b가 씀")
-        assertEquals(Status.SENT, b.fullRoom(rb).single().status)
+        assertEquals(Status.SENT, b.texts(rb).single().status)
         d.say(rd, "d가 씀")
         settle(2)
         assertEquals(listOf("B: b가 씀", "D: d가 씀"), a.lines(ra))
         assertEquals(listOf("나: b가 씀", "D: d가 씀"), b.lines(rb))
         assertEquals(listOf("B: b가 씀", "D: d가 씀"), c.lines(rc))
         assertEquals(listOf("B: b가 씀", "나: d가 씀"), d.lines(rd))
-        assertTrue(phones.all { p -> p.engine.rooms().single().let { r -> p.fullRoom(r.id).none { it.missingBefore } } })
+        assertTrue(phones.all { p -> p.engine.rooms().single().let { r -> p.texts(r.id).none { it.missingBefore } } })
         // 한 번 더 받아 와도 늘지 않는다.
         phones.forEach { it.restart(); it.connect() }
         settle(2)
@@ -106,7 +110,7 @@ class GroupChatTest {
         val rc = admit(a, ra, c)
         c.engine.disconnect()
         b.say(rb, "c가 없을 때")
-        assertEquals(Status.SENT, b.fullRoom(rb).single { it.sender == 0L }.status)
+        assertEquals(Status.SENT, b.texts(rb).single { it.sender == 0L }.status)
         a.engine.sync()
         assertEquals(listOf("나: 둘만 있을 때", "B: c가 없을 때"), a.lines(ra))
         c.connect()
@@ -128,13 +132,13 @@ class GroupChatTest {
         repeat(4) { listOf(a, c, d).forEach { it.engine.sync() } }
         assertEquals(listOf("A" to true, "B" to false), c.room(rc).members.map { it.name to it.connected }.sortedBy { it.first })
         c.say(rc, "b는 아직")
-        assertEquals(Status.SENDING, c.fullRoom(rc).single().status)
+        assertEquals(Status.SENDING, c.texts(rc).single().status)
         a.engine.sync()
         assertEquals(listOf("C: b는 아직"), a.lines(ra))
         b.connect()
         settle()
         assertEquals(listOf("C: b는 아직"), b.lines(rb))
-        assertEquals(Status.SENT, c.fullRoom(rc).single().status)
+        assertEquals(Status.SENT, c.texts(rc).single().status)
         assertEquals(Status.SENT, c.roomStatuses.values.single())
     }
 
@@ -150,7 +154,7 @@ class GroupChatTest {
         // 한 사람의 몫은 64KB다. 약 11KB짜리를 12개 보내면 절반쯤에서 멈춘다.
         repeat(12) { b.say(busyB, "$it$big") }
         a.engine.sync()
-        val got = a.fullRoom(busy).size
+        val got = a.texts(busy).size
         assertTrue(got in 5..7, "받은 수 $got")
         assertTrue(a.room(busy).held)
         assertFalse(a.room(quiet).held)
@@ -160,26 +164,26 @@ class GroupChatTest {
         b.open("a")
         b.engine.send(b.id("a"), "일대일")
         a.engine.sync()
-        assertEquals("c의 글", a.fullRoom(busy).last().text)
-        assertEquals(listOf("조용한 방의 글"), a.fullRoom(quiet).map { it.text })
+        assertEquals("c의 글", a.texts(busy).last().text)
+        assertEquals(listOf("조용한 방의 글"), a.texts(quiet).map { it.text })
         assertEquals(listOf("일대일"), a.fullHistory("b").map { it.text })
-        assertEquals(got + 1, a.fullRoom(busy).size)
+        assertEquals(got + 1, a.texts(busy).size)
         // 멈춘 동안에는 그 사람에게 보내지 않는다. 받지 못한 글의 키를 잃지 않기 위해서다.
         a.say(busy, "a의 답")
         b.engine.sync()
         c.engine.sync()
-        assertEquals(1, c.fullRoom(busyC).count { it.text == "a의 답" })
-        assertTrue(b.fullRoom(busyB).none { it.text == "a의 답" })
-        assertEquals(Status.SENDING, a.fullRoom(busy).single { it.sender == 0L }.status)
+        assertEquals(1, c.texts(busyC).count { it.text == "a의 답" })
+        assertTrue(b.texts(busyB).none { it.text == "a의 답" })
+        assertEquals(Status.SENDING, a.texts(busy).single { it.sender == 0L }.status)
 
         world.now += TimeUnit.DAYS.toMillis(1)
         settle(2)
         assertFalse(a.room(busy).held)
-        val fromB = a.fullRoom(busy).filter { it.text.endsWith(big) }
+        val fromB = a.texts(busy).filter { it.text.endsWith(big) }
         assertEquals((0 until 12).map { "$it" }, fromB.map { it.text.removeSuffix(big) })
         assertTrue(fromB.none { it.missingBefore })
-        assertEquals(1, b.fullRoom(busyB).count { it.text == "a의 답" })
-        assertEquals(Status.SENT, a.fullRoom(busy).single { it.sender == 0L }.status)
+        assertEquals(1, b.texts(busyB).count { it.text == "a의 답" })
+        assertEquals(Status.SENT, a.texts(busy).single { it.sender == 0L }.status)
     }
 
     @Test
@@ -196,18 +200,18 @@ class GroupChatTest {
         }
         a.engine.sync()
         assertTrue(a.room(busy).held)
-        val first = a.fullRoom(busy).size
+        val first = a.texts(busy).size
         assertTrue(first < 90 && first * 11_000 >= 180_000, "받은 수 $first")
         b.say(quietB, "여기는 된다")
         a.engine.sync()
-        assertEquals(listOf("여기는 된다"), a.fullRoom(quiet).map { it.text })
+        assertEquals(listOf("여기는 된다"), a.texts(quiet).map { it.text })
         var days = 0
-        while (a.fullRoom(busy).size < 90 && days++ < 6) {
+        while (a.texts(busy).size < 90 && days++ < 6) {
             world.now += TimeUnit.DAYS.toMillis(1)
             settle(1)
         }
-        assertEquals(90, a.fullRoom(busy).size)
-        assertTrue(a.fullRoom(busy).none { it.missingBefore })
+        assertEquals(90, a.texts(busy).size)
+        assertTrue(a.texts(busy).none { it.missingBefore })
     }
 
     @Test
@@ -294,8 +298,8 @@ class GroupChatTest {
         a.say(ra, "넷")
         a.say(ra, "다섯")
         settle(2)
-        assertEquals(listOf("하나" to false, "넷" to true, "다섯" to false), b.fullRoom(rb).map { it.text to it.missingBefore })
-        assertEquals(listOf("하나", "둘", "셋", "넷", "다섯").map { it to false }, c.fullRoom(rc).map { it.text to it.missingBefore })
+        assertEquals(listOf("하나" to false, "넷" to true, "다섯" to false), b.texts(rb).map { it.text to it.missingBefore })
+        assertEquals(listOf("하나", "둘", "셋", "넷", "다섯").map { it to false }, c.texts(rc).map { it.text to it.missingBefore })
         assertEquals(listOf(false, true, false), b.roomMessages.map { it.missingBefore })
     }
 
@@ -335,7 +339,7 @@ class GroupChatTest {
         b.connect()
         b.say(oneB, "방을 속인 글")
         a.engine.sync()
-        assertTrue(a.fullRoom(one).isEmpty() && a.fullRoom(two).isEmpty())
+        assertTrue(a.texts(one).isEmpty() && a.texts(two).isEmpty())
         // 글과 함께 온 기록도 방이 달라서 버린다.
         assertTrue(a.undecryptable >= 1)
     }
