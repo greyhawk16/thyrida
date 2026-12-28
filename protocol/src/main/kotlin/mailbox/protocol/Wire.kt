@@ -17,6 +17,9 @@ object Limits {
 
     const val SLOT_SIZE = 4096
     const val SLOT_COUNT = 512
+
+    /** 그룹용 보관함의 칸 수. 8 MB이고 1:1용과 따로 둔다. 그룹이 아무리 바빠도 1:1 대화를 밀어내지 못한다. */
+    const val GROUP_SLOT_COUNT = 2048
     const val SLOTS_PER_WRITE = 8
     const val SLOTS_PER_READ = 32
 
@@ -130,6 +133,9 @@ sealed interface Request {
 
     /** 보관함 표식이 [expected]일 때만 모두 쓰고 표식을 [next]로 바꾼다. */
     class VaultWrite(val expected: Id, val next: Id, val slots: List<SlotData>) : Request
+
+    /** 그룹용 보관함에 하는 같은 요청. [inner]는 [VaultHead], [VaultRead], [VaultWrite] 가운데 하나다. */
+    class GroupVault(val inner: Request) : Request
 }
 
 sealed interface Response {
@@ -187,8 +193,9 @@ fun joinPayload(challenge: ByteArray, deviceKey: ByteArray, verifier: ByteArray)
 
 /** 요청, 응답, 알림을 WebSocket 바이너리 프레임으로 바꾼다. 번호 0은 알림이다. */
 object Wire {
-    fun encode(seq: Int, r: Request): ByteArray {
-        val w = ByteWriter().i32(seq)
+    fun encode(seq: Int, r: Request): ByteArray = ByteWriter().i32(seq).also { encode(it, r) }.done()
+
+    private fun encode(w: ByteWriter, r: Request) {
         when (r) {
             is Request.Auth -> w.u8(1).raw(r.member.bytes).blob(r.signature)
             is Request.Listen -> { w.u8(2).u8(if (r.alert) 1 else 0); w.ids(r.mailboxes) }
@@ -210,43 +217,53 @@ object Wire {
             is Request.PhotoWipe -> { w.u8(20).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultRead -> { w.u8(7).u16(r.slots.size); r.slots.forEach { w.u16(it) } }
             is Request.VaultWrite -> { w.u8(8).raw(r.expected.bytes).raw(r.next.bytes); w.slots(r.slots) }
+            is Request.GroupVault -> {
+                require(r.inner is Request.VaultHead || r.inner is Request.VaultRead || r.inner is Request.VaultWrite)
+                encode(w.u8(21), r.inner)
+            }
         }
-        return w.done()
     }
 
     fun decodeRequest(frame: ByteArray): Pair<Int, Request> {
         val r = ByteReader(frame)
         val seq = r.i32()
-        val req = when (r.u8()) {
-            1 -> Request.Auth(Id(r.raw(Limits.MEMBER_ID)), r.blob())
-            2 -> { val alert = r.u8() == 1; Request.Listen(r.ids(Limits.MAILBOX_ID), alert) }
-            3 -> {
-                val mailbox = Id(r.raw(Limits.MAILBOX_ID))
-                val ttlDays = r.u8()
-                val notice = r.u8() == 1
-                Request.Put(mailbox, ttlDays, r.blob(), notice)
-            }
-            4 -> Request.Fetch(Id(r.raw(Limits.MAILBOX_ID)), r.ids(Limits.MAIL_ID))
-            5 -> Request.Delete(Id(r.raw(Limits.MAILBOX_ID)), Id(r.raw(Limits.MAIL_ID)))
-            6 -> Request.VaultHead
-            7 -> Request.VaultRead(List(r.u16()) { r.u16() })
-            8 -> Request.VaultWrite(Id(r.raw(Limits.TAG)), Id(r.raw(Limits.TAG)), r.slots())
-            9 -> Request.Join(r.blob(), r.blob(), r.blob(), r.blob())
-            10 -> Request.Unlock(Id(r.raw(Limits.ATTEMPT_ID)), r.blob())
-            11 -> Request.Watch(Id(r.raw(Limits.MEMBER_ID)), r.blob())
-            12 -> Request.Meet(r.blob())
-            13 -> Request.ChangePassword(r.blob(), r.blob(), r.blob())
-            14 -> Request.ParcelOpen(Id(r.raw(Limits.MAILBOX_ID)), r.u16())
-            15 -> Request.ParcelWrite(Id(r.raw(Limits.MAILBOX_ID)), r.u16(), r.blob())
-            16 -> Request.ParcelRead(Id(r.raw(Limits.MAILBOX_ID)), r.u16())
-            17 -> Request.ParcelDelete(Id(r.raw(Limits.MAILBOX_ID)))
-            18 -> Request.PhotoKeep(Id(r.raw(Limits.MAILBOX_ID)), r.blob(), List(r.u16()) { r.u16() })
-            19 -> Request.PhotoRead(r.u16())
-            20 -> Request.PhotoWipe(List(r.u16()) { r.u16() })
-            else -> throw MalformedException("unknown request")
-        }
+        val req = request(r)
         r.end()
         return seq to req
+    }
+
+    private fun request(r: ByteReader): Request = when (r.u8()) {
+        1 -> Request.Auth(Id(r.raw(Limits.MEMBER_ID)), r.blob())
+        2 -> { val alert = r.u8() == 1; Request.Listen(r.ids(Limits.MAILBOX_ID), alert) }
+        3 -> {
+            val mailbox = Id(r.raw(Limits.MAILBOX_ID))
+            val ttlDays = r.u8()
+            val notice = r.u8() == 1
+            Request.Put(mailbox, ttlDays, r.blob(), notice)
+        }
+        4 -> Request.Fetch(Id(r.raw(Limits.MAILBOX_ID)), r.ids(Limits.MAIL_ID))
+        5 -> Request.Delete(Id(r.raw(Limits.MAILBOX_ID)), Id(r.raw(Limits.MAIL_ID)))
+        6 -> Request.VaultHead
+        7 -> Request.VaultRead(List(r.u16()) { r.u16() })
+        8 -> Request.VaultWrite(Id(r.raw(Limits.TAG)), Id(r.raw(Limits.TAG)), r.slots())
+        9 -> Request.Join(r.blob(), r.blob(), r.blob(), r.blob())
+        10 -> Request.Unlock(Id(r.raw(Limits.ATTEMPT_ID)), r.blob())
+        11 -> Request.Watch(Id(r.raw(Limits.MEMBER_ID)), r.blob())
+        12 -> Request.Meet(r.blob())
+        13 -> Request.ChangePassword(r.blob(), r.blob(), r.blob())
+        14 -> Request.ParcelOpen(Id(r.raw(Limits.MAILBOX_ID)), r.u16())
+        15 -> Request.ParcelWrite(Id(r.raw(Limits.MAILBOX_ID)), r.u16(), r.blob())
+        16 -> Request.ParcelRead(Id(r.raw(Limits.MAILBOX_ID)), r.u16())
+        17 -> Request.ParcelDelete(Id(r.raw(Limits.MAILBOX_ID)))
+        18 -> Request.PhotoKeep(Id(r.raw(Limits.MAILBOX_ID)), r.blob(), List(r.u16()) { r.u16() })
+        19 -> Request.PhotoRead(r.u16())
+        20 -> Request.PhotoWipe(List(r.u16()) { r.u16() })
+        21 -> {
+            val inner = request(r)
+            if (inner !is Request.VaultHead && inner !is Request.VaultRead && inner !is Request.VaultWrite) throw MalformedException("not a vault request")
+            Request.GroupVault(inner)
+        }
+        else -> throw MalformedException("unknown request")
     }
 
     fun encode(seq: Int, r: Response): ByteArray {

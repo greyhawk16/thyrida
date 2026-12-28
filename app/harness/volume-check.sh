@@ -1,6 +1,6 @@
 #!/bin/bash
 # 새 ext4 볼륨에서 서버를 쓴 뒤, 볼륨 전체(빈 공간과 저널 포함)에서 남으면 안 되는 값을 찾는다.
-# 1) 비밀번호를 바꾸기 전의 서버 조각, 10번 틀려 파기한 가입자의 서버 조각과 보관함, 가입자 번호
+# 1) 비밀번호를 바꾸기 전의 서버 조각, 10번 틀려 파기한 가입자의 서버 조각과 두 보관함(1:1용, 그룹용), 가입자 번호
 # 2) 앱에서 지운 대화와 사진, 전달했거나 기한이 지난 사진과 파일, 전달한 봉투와 우편함 번호, 대화 원문, 신원 키, 접속 IP
 # Linux의 root 권한이 필요하다. 사용법: sudo app/harness/volume-check.sh
 set -euo pipefail
@@ -14,7 +14,7 @@ mkdir "$work/mnt"
 
 new_disk() {
     truncate -s 0 "$work/disk.img"
-    truncate -s 112M "$work/disk.img"
+    truncate -s 144M "$work/disk.img"
     mkfs.ext4 -q "$work/disk.img"
     : > "$work/secrets"
 }
@@ -52,8 +52,8 @@ trial destroy
 after=$(found)
 echo "파기 뒤에 볼륨에서 찾은 것: $after"
 
-[[ $before == replaced=0/3\ share=3/3* ]] || { echo "검색이 제대로 되지 않는다"; exit 1; }
-[[ $after =~ ^replaced=0/3\ share=0/3\ member=0/3\ vault=0/300$ ]] || { echo "실패: 파기한 값이 남았다"; exit 1; }
+[[ $before == replaced=0/3\ share=3/3* && $before =~ group=[1-9][0-9]*/450 ]] || { echo "검색이 제대로 되지 않는다"; exit 1; }
+[[ $after =~ ^replaced=0/3\ share=0/3\ member=0/3\ vault=0/300\ group=0/450$ ]] || { echo "실패: 파기한 값이 남았다"; exit 1; }
 
 new_disk
 talk talk

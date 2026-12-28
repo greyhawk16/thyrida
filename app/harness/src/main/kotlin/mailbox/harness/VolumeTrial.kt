@@ -14,7 +14,7 @@ import kotlin.io.path.appendText
 
 /**
  * `volume-check.sh`가 부른다. 서버를 써 보고, 볼륨에 남으면 안 되는 값을 목록에 적는다.
- * `use`는 가입하고 보관함을 여러 번 덮어쓰고, `destroy`는 10번 틀려 파기한다.
+ * `use`는 가입하고 두 보관함을 여러 번 덮어쓰고, `destroy`는 10번 틀려 파기한다.
  */
 fun main(args: Array<String>) {
     val (step, dir, list) = args
@@ -42,6 +42,13 @@ private fun use(core: Core, secrets: Path) {
             check(vault.write(vault.tag, Id(bytes(Limits.TAG)), slots))
             // 덮어써서 지워졌어야 할 예전 칸도 모두 찾는다.
             slots.forEach { secrets.appendText("vault ${it.data.copyOfRange(100, 132).hex()}\n") }
+        }
+        // 그룹용 보관함도 같다. 끝 칸까지 쓴다.
+        val group = core.members.groupVault(member)
+        repeat(50) { i ->
+            val slots = listOf(0, 1 + i % 5, Limits.GROUP_SLOT_COUNT - 1 - i % 3).map { SlotData(it, bytes(Limits.SLOT_SIZE)) }
+            check(group.write(group.tag, Id(bytes(Limits.TAG)), slots))
+            slots.forEach { secrets.appendText("group ${it.data.copyOfRange(100, 132).hex()}\n") }
         }
     }
 }

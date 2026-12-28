@@ -13,7 +13,7 @@ enum class VaultStep { JOURNAL_WRITTEN, SLOT_WRITTEN, APPLIED, JOURNAL_WIPED }
 /**
  * 가입자 한 명의 보관함. 자기 자리에서 크기가 고정된 두 부분을 늘 제자리에서 덮어쓴다.
  *
- * - 보관함: 머리말(표식) 4 KB + 4 KB 칸 512개
+ * - 보관함: 머리말(표식) 4 KB + 4 KB 칸 [slotCount]개. 1:1용은 512개, 그룹용은 2,048개다.
  * - 사본: 쓰는 도중 끊길 때를 대비한다. 쓰기가 끝나면 무작위 값으로 덮는다.
  *
  * SQLite를 쓰지 않는 이유는 지운 내용이 볼륨의 빈 공간에 남기 때문이다.
@@ -22,6 +22,7 @@ class VaultFile internal constructor(
     private val vault: Region,
     private val journal: Region,
     private val hook: (VaultStep) -> Unit = {},
+    private val slotCount: Int = Limits.SLOT_COUNT,
 ) : AutoCloseable {
     private var closed = false
 
@@ -29,6 +30,7 @@ class VaultFile internal constructor(
         private set
 
     init {
+        require(vault.size == size(slotCount) && journal.size == JOURNAL_SIZE)
         recover()
         tag = Id(vault.readAt(0, Limits.TAG))
     }
@@ -82,15 +84,17 @@ class VaultFile internal constructor(
         closed = true
     }
 
+    private fun offset(slot: Int): Long {
+        require(slot in 0 until slotCount)
+        return (slot + 1L) * Limits.SLOT_SIZE
+    }
+
     companion object {
         const val VAULT_SIZE = Limits.SLOT_SIZE * (1 + Limits.SLOT_COUNT)
         const val JOURNAL_SIZE = Limits.SLOT_SIZE * (1 + Limits.SLOTS_PER_WRITE)
         private const val HASH = 32
 
-        private fun offset(slot: Int): Long {
-            require(slot in 0 until Limits.SLOT_COUNT)
-            return (slot + 1L) * Limits.SLOT_SIZE
-        }
+        fun size(slotCount: Int) = Limits.SLOT_SIZE * (1 + slotCount)
 
         /** SHA-256 + 표식 + 칸 번호 + 칸 내용. 남는 자리는 무작위 값이라 크기가 늘 같다. */
         internal fun encodeJournal(next: Id, slots: List<SlotData>): ByteArray {
