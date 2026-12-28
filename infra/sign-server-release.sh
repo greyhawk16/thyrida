@@ -1,13 +1,13 @@
 #!/bin/bash
 # 서버 릴리스에 서명한다. 프로젝트 주인의 컴퓨터에서만 돌린다. 비밀 열쇠는 이 컴퓨터를 떠나지 않는다.
 #
-#   sign-release [--base <커밋>] <이 버전을 올릴 수 있는 가장 낮은 버전> <same|changed> "<한 줄 설명>"
+#   sign-server-release.sh [--base <커밋>] <이 버전을 올릴 수 있는 가장 낮은 버전> <same|changed> "<한 줄 설명>"
 #
 # infra/INSTALL에 적힌 버전과 해시에 서명해 infra/RELEASE를 만든다. 서버의 msgctl update는 이 서명이 맞는 것만 받는다.
 #
 # 지켜야 하는 것 둘:
 # 1. 저장소에 지금 들어 있는 이 파일을 돌리지 않는다. 지난 서명 릴리스의 것을 꺼내 돌린다.
-#        git show <지난 RELEASE의 commit>:infra/sign-release >/tmp/sign-release && bash /tmp/sign-release ...
+#        git show <지난 RELEASE의 commit>:infra/sign-server-release.sh >/tmp/sign-server-release.sh && bash /tmp/sign-server-release.sh ...
 #    GitHub 계정을 빼앗은 사람이 이 파일을 고쳐 두면 확인을 건너뛰거나 열쇠를 훔칠 수 있다.
 #    새 파일은 아래에서 보여 주는 diff로 읽고 승인한 뒤 다음 릴리스부터 쓴다. 저장소를 받아 온 뒤 다른 스크립트를 돌리기 전에 서명한다.
 # 2. 보여 주는 diff를 읽는다. 읽지 않고 yes를 치면 서명은 아무것도 막지 못한다. 커밋 제목과 작성자 이름은 꾸밀 수 있다.

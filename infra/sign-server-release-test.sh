@@ -1,5 +1,5 @@
 #!/bin/bash
-# infra/sign-release와 infra/check-release를 시험한다. 임시 저장소와 시험용 열쇠, 가짜 gh를 쓴다.
+# infra/sign-server-release와 infra/check-release를 시험한다. 임시 저장소와 시험용 열쇠, 가짜 gh를 쓴다.
 # GitHub의 빌드 증명 자체는 여기서 확인하지 못한다. gh에 넘기는 조건이 맞는지만 본다.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,7 +25,7 @@ reset() {
     R=$T/repo$round
     mkdir -p "$R/infra" "$R/.github/workflows" "$R/server"
     git -C "$R" init -q -b main
-    cp "$here/sign-release" "$here/check-release" "$here/STORAGE-CHECK" "$R/infra/"
+    cp "$here/sign-server-release.sh" "$here/check-release.sh" "$here/STORAGE-CHECK" "$R/infra/"
     sed "s|^RELEASE_KEY=.*|RELEASE_KEY=\${RELEASE_KEY:-$(cut -d' ' -f1,2 "$T/keys/good.pub")}|" "$here/msgctl" >"$R/infra/msgctl"
     printf 'variable "image" {\n  default = "ghcr.io/test/image"\n}\n' >"$R/infra/main.tf"
     echo 0.1.11 >"$R/infra/VERSION"
@@ -49,9 +49,9 @@ sign() {
     local answer=$1
     shift
     CODE=0
-    OUT=$(cd "$R" && printf '%s\n' "$answer" | PATH=$T/bin:$PATH KEY=${USE_KEY:-$T/keys/good} bash infra/sign-release "$@" 2>&1) || CODE=$?
+    OUT=$(cd "$R" && printf '%s\n' "$answer" | PATH=$T/bin:$PATH KEY=${USE_KEY:-$T/keys/good} bash infra/sign-server-release.sh "$@" 2>&1) || CODE=$?
 }
-verify() { CODE=0; OUT=$("$R/infra/check-release" 2>&1) || CODE=$?; }
+verify() { CODE=0; OUT=$("$R/infra/check-release.sh" 2>&1) || CODE=$?; }
 
 failed=0
 count=0
@@ -125,7 +125,7 @@ check "설명에 줄바꿈" unsigned "plain ASCII on one line"
 sign yes --base "$BASE" 0.1.11 same "한글"
 check "설명에 ASCII가 아닌 글자" unsigned "plain ASCII on one line"
 
-# --- check-release ---
+# --- check-release.sh ---
 reset; USE_KEY=$T/keys/other sign yes --base "$BASE" 0.1.11 same "Other key."
 verify
 check "검사: 다른 열쇠의 서명" eval '[[ $CODE != 0 ]] && says "does not match the key"'
