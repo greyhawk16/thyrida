@@ -86,9 +86,13 @@ fun PeoplePage(view: View, session: Session, onLock: () -> Unit) = PageFrame(
     } else {
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
             items(view.roomOffers, { "o${it.id}" }) { o ->
-                ListRow(o.room, tr("{0}님이 보낸 방 초대", view.person(o.contact)?.contact?.name ?: tr("알 수 없는 상대")), null, 1) { session.go(Page.RoomOffer(o.id)) }
+                val from = if (o.fromRoom == null) view.person(o.contact)?.contact?.name else view.room(o.fromRoom!!)?.members?.find { it.id == o.fromMember }?.name
+                ListRow(o.room, tr("{0}님이 보낸 방 초대", from ?: tr("알 수 없는 상대")), null, 1) { session.go(Page.RoomOffer(o.id)) }
             }
-            items(view.rooms, { "r${it.id}" }) { RoomRow(it) { session.go(Page.RoomChat(it.id)) } }
+            // 닫혀서 새 방으로 이어진 방은 따로 보이지 않는다. 새 방에서 "이전 방"으로 본다. 거기에 늦게 온 글은 새 방의 수에 더한다.
+            items(view.rooms.filter { it.next == null }, { "r${it.id}" }) { r ->
+                RoomRow(r, generateSequence(r) { it.previous?.let(view::room) }.sumOf { it.unread }) { session.go(Page.RoomChat(r.id)) }
+            }
             items(view.people, { "p${it.contact.id}" }) { PersonRow(it) { session.go(Page.Chat(it.contact.id)) } }
             items(view.invites, { "i${it.id}" }) { InviteRow(it) { session.go(Page.ShowInvite(it.id)) } }
         }
@@ -125,15 +129,19 @@ private fun PersonRow(p: Person, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RoomRow(r: Room, onClick: () -> Unit) {
+private fun RoomRow(r: Room, unread: Int, onClick: () -> Unit) {
+    val ended = r.broken || r.closed || r.dissolved
     val notes = listOfNotNull(
         tr("방 · {0}명", r.members.size + if (r.joined) 1 else 0),
+        tr("방장이 되었어요").takeIf { r.becameOwner },
         tr("더 쓸 수 없는 방").takeIf { r.broken },
-        tr("나온 방").takeIf { !r.joined && !r.broken },
-        tr("채팅 막힘").takeIf { r.joined && !r.broken && !r.canTalk },
+        tr("닫힌 방").takeIf { r.closed },
+        tr("없어진 방").takeIf { r.dissolved },
+        tr("나온 방").takeIf { !r.joined && !ended },
+        tr("채팅 막힘").takeIf { r.joined && !ended && !r.canTalk },
         tr("연결하는 중인 사람 있음").takeIf { r.joined && r.members.any { !it.connected } },
     )
-    ListRow(r.name, notes.joinToString(" · "), r.lastTime.takeIf { it > 0 }?.let(::shortTime), r.unread, onClick)
+    ListRow(r.name, notes.joinToString(" · "), r.lastTime.takeIf { it > 0 }?.let(::shortTime), unread, onClick)
 }
 
 @Composable

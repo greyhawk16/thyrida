@@ -17,6 +17,9 @@ object Pen {
     fun genesis(key: ECPrivateKey, me: Id, card: Id, limit: Int, cap: Int): ByteArray =
         RecordFormat.write(key, null, Line.OWNER, me, 0, null, emptyList(), Genesis(limit, cap, listOf(Entry(me, card))))
 
+    /** 닫히는 방을 이을 방의 첫 기록. 쓴 사람이 새 방의 방장이다. 형식에 맞지 않으면 [mailbox.protocol.MalformedException]. */
+    fun successor(key: ECPrivateKey, me: Id, first: Genesis): ByteArray = RecordFormat.write(key, null, Line.OWNER, me, 0, null, emptyList(), first)
+
     /** [records]는 지금 가진 기록 전부, [state]는 그것으로 계산한 방의 상태다. */
     fun write(key: ECPrivateKey, me: Id, records: Collection<Record>, state: RoomState, act: Act): ByteArray {
         val room = state.chain.first().hash

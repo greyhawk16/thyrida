@@ -71,6 +71,8 @@ internal class RoomMember(
 /** 연락처가 보낸 방 초대. 수락하거나 거절할 때까지 둔다. [member]와 [memberName]은 초대한 사람이 그 방에서 쓰는 번호와 이름이다. */
 internal class RoomOffer(
     val id: Long, val contact: Long, val number: Id, val name: String, val count: Int, val created: Long, val member: Id, val memberName: String,
+    /** 함께 있는 방의 참여자가 그 방을 대신할 새 방에 초대한 것이면, 예전 방의 방장도 초대했는지. 연락처의 초대면 없다. */
+    val renew: Boolean? = null,
 )
 
 /** 1:1 연결로 보낼 방의 알림(초대, 수락, 기록 전달). 상대가 받았다고 답하면 지운다. */
@@ -102,6 +104,7 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
             for (name in listOf("room_sent", "room_got")) addColumn("contact", name, "INTEGER NOT NULL DEFAULT 0")
             addColumn("invite", "room", "INTEGER")
             addColumn("invite", "room_member", "INTEGER")
+            addColumn("room_offer", "renew", "INTEGER")
             if (meta("identity") == null) {
                 setMeta("identity", IdentityKeyPair.generate().serialize())
                 setMeta("registration", (1 + random.nextInt(16380)).toString().toByteArray())
@@ -290,6 +293,9 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
             RoomRow(it.long(0), Id(it.blob(1)), it.text(2), it.blob(3), it.text(4), if (it.isNull(5)) null else it.long(5))
         }
 
+    /** 닫힌 [room]을 이은 방. 이 폰에서 옮겨 갔을 때만 있다. */
+    fun successor(room: Long): RoomRow? = selectRooms("WHERE previous = ?", room).firstOrNull()
+
     fun addRoom(number: Id, name: String, key: ByteArray, myName: String, previous: Long? = null): RoomRow {
         val id = (db.query("SELECT max(id) FROM room") { if (it.isNull(0)) null else it.long(0) }.single() ?: (FIRST_ROOM - 1)) + 1
         db.run("INSERT INTO room(id, number, name, my_key, my_name, previous) VALUES(?, ?, ?, ?, ?, ?)", id, number.bytes, name, key, myName, previous)
@@ -300,14 +306,53 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     fun removeRoom(id: Long) {
         for (m in roomMembers(id)) removeConnection(m.id)
         for (row in invites().filter { it.room == id }) removeInvite(row.id)
-        for (table in listOf("room_member", "room_record", "room_waiting", "room_intro", "room_asked", "room_spare", "room_failed")) {
+        for (table in listOf("room_member", "room_record", "room_waiting", "room_intro", "room_asked", "room_spare", "room_failed", "room_next", "room_carry")) {
             db.run("DELETE FROM $table WHERE room = ?", id)
         }
         db.run("DELETE FROM room WHERE id = ?", id)
+        // 이 방을 이은 방은 남는다. 이전 방이 없는 방이 된다.
+        db.run("UPDATE room SET previous = NULL WHERE previous = ?", id)
         db.run("DELETE FROM received WHERE contact = ?", id)
         db.run("DELETE FROM vaulted WHERE contact = ?", id)
-        for (key in listOf("room-intake-$id", "room-shown-$id")) setMeta(key, null)
+        for (key in ROOM_META) setMeta("$key-$id", null)
     }
+
+    /**
+     * 닫힌 방의 참여자 [from]과 맺은 연결을, 이어지는 방 [room]의 같은 사람 [to]에게 옮겨 단다.
+     * 맺는 중인 초대와 전해 줄 소개도 함께 옮긴다. 아직 못 보낸 예전 방의 글은 예전 방에 남고, 옮긴 연결로 나간다.
+     */
+    fun moveConnection(from: Long, to: Long, room: Long) {
+        db.run("UPDATE contact SET room_member = ? WHERE room_member = ?", to, from)
+        db.run("UPDATE invite SET room = ?, room_member = ? WHERE room_member = ?", room, to, from)
+        db.run("UPDATE room_intro SET room = ?, to_member = ? WHERE to_member = ?", room, to, from)
+        db.run("UPDATE room_intro SET room = ?, about = ? WHERE about = ?", room, to, from)
+        db.run("UPDATE room_intro SET room = ?, target = ? WHERE target = ?", room, to, from)
+        db.run("UPDATE room_spare SET room = ?, member = ? WHERE member = ?", room, to, from)
+    }
+
+    /** 옮겨 온 소개 가운데 새 방에 오지 않은 사람이 걸린 것을 지운다. */
+    fun dropStrayIntros(room: Long) = db.run(
+        """DELETE FROM room_intro WHERE room = ? AND (to_member NOT IN (SELECT id FROM room_member WHERE room = ?)
+             OR target NOT IN (SELECT id FROM room_member WHERE room = ?)
+             OR (about != 0 AND about NOT IN (SELECT id FROM room_member WHERE room = ?)))""",
+        room, room, room, room,
+    )
+
+    /** 들어올 때 만들어 두고 아직 아무도 쓰지 않은 초대를 이어지는 방으로 옮긴다. */
+    fun moveSpareInvites(from: Long, to: Long) = db.run("UPDATE invite SET room = ? WHERE room = ? AND room_member IS NULL", to, from)
+
+    /** 닫힌 방을 이을 방의 첫 기록. 닫기 기록이 가리키는 것이 오면 그것으로 옮겨 간다. 넣은 순서로 준다. */
+    fun nextRooms(room: Long): List<Id> = db.query("SELECT hash FROM room_next WHERE room = ? ORDER BY rowid", room) { Id(it.blob(0)) }
+    fun nextRoom(room: Long, hash: Id): ByteArray? =
+        db.query("SELECT wire FROM room_next WHERE room = ? AND hash = ?", room, hash.bytes) { it.blob(0) }.firstOrNull()
+    fun addNextRoom(room: Long, hash: Id, wire: ByteArray) = db.run("INSERT OR IGNORE INTO room_next VALUES(?, ?, ?)", room, hash.bytes, wire)
+    fun removeNextRoom(room: Long, hash: Id) = db.run("DELETE FROM room_next WHERE room = ? AND hash = ?", room, hash.bytes)
+
+    /** 이 방이 이은 방들에서 쓰인 나가기 기록. 이전 방을 지워도 남아야 명단이 다른 사람들과 같다. */
+    fun carried(room: Long): List<Pair<Id, ByteArray>> =
+        db.query("SELECT hash, wire FROM room_carry WHERE room = ? ORDER BY hash", room) { Id(it.blob(0)) to it.blob(1) }
+    fun carriedCount(room: Long): Int = db.query("SELECT count(*) FROM room_carry WHERE room = ?", room) { it.int(0) }.single()
+    fun addCarried(room: Long, hash: Id, wire: ByteArray) = db.run("INSERT OR IGNORE INTO room_carry VALUES(?, ?, ?)", room, hash.bytes, wire)
 
     fun roomByNumber(number: Id): RoomRow? = selectRooms("WHERE number = ?", number.bytes).firstOrNull()
     fun roomMember(id: Long): RoomMember? = selectMembers("WHERE id = ?", id).firstOrNull()
@@ -344,13 +389,13 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
     // 방 초대
 
-    fun roomOffers(): List<RoomOffer> = db.query("SELECT id, contact, number, name, count, created, member, member_name FROM room_offer ORDER BY id") {
-        RoomOffer(it.long(0), it.long(1), Id(it.blob(2)), it.text(3), it.int(4), it.long(5), Id(it.blob(6)), it.text(7))
+    fun roomOffers(): List<RoomOffer> = db.query("SELECT id, contact, number, name, count, created, member, member_name, renew FROM room_offer ORDER BY id") {
+        RoomOffer(it.long(0), it.long(1), Id(it.blob(2)), it.text(3), it.int(4), it.long(5), Id(it.blob(6)), it.text(7), if (it.isNull(8)) null else it.long(8) != 0L)
     }
 
-    fun addRoomOffer(contact: Long, number: Id, name: String, count: Int, now: Long, member: Id, memberName: String) = db.run(
-        "INSERT OR REPLACE INTO room_offer(contact, number, name, count, created, member, member_name) VALUES(?, ?, ?, ?, ?, ?, ?)",
-        contact, number.bytes, name, count.toLong(), now, member.bytes, memberName,
+    fun addRoomOffer(contact: Long, number: Id, name: String, count: Int, now: Long, member: Id, memberName: String, renew: Boolean? = null) = db.run(
+        "INSERT OR REPLACE INTO room_offer(contact, number, name, count, created, member, member_name, renew) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+        contact, number.bytes, name, count.toLong(), now, member.bytes, memberName, renew?.let { if (it) 1L else 0L },
     )
 
     fun removeRoomOffer(id: Long) = db.run("DELETE FROM room_offer WHERE id = ?", id)
@@ -458,6 +503,16 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
         /** 방의 번호는 여기부터 매긴다. 연락처 번호는 1부터 올라가므로 만나지 않는다. */
         const val FIRST_ROOM = 1L shl 30
+
+        /** 방마다 meta에 적는 것. 뒤에 방의 번호를 붙인다. */
+        const val ROOM_SHOWN = "room-shown"
+        const val ROOM_CLOSED = "room-closed"
+        const val ROOM_LEAVING = "room-leaving"
+        const val ROOM_HANDOVER = "room-handover"
+        const val ROOM_PROMOTED = "room-promoted"
+        const val ROOM_READD = "room-readd"
+        const val ROOM_RENEW = "room-renew"
+        private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW)
         fun day(ms: Long) = TimeUnit.MILLISECONDS.toDays(ms)
 
         private val SCHEMA = listOf(
@@ -486,6 +541,8 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
                  learned INTEGER NOT NULL DEFAULT 0, shown INTEGER NOT NULL DEFAULT 0, UNIQUE(room, number))""",
             "CREATE TABLE IF NOT EXISTS room_failed(room INTEGER NOT NULL, key BLOB, member INTEGER, time INTEGER NOT NULL, PRIMARY KEY(key, member))",
             "CREATE TABLE IF NOT EXISTS room_record(room INTEGER, hash BLOB, wire BLOB NOT NULL, PRIMARY KEY(room, hash))",
+            "CREATE TABLE IF NOT EXISTS room_next(room INTEGER, hash BLOB, wire BLOB NOT NULL, PRIMARY KEY(room, hash))",
+            "CREATE TABLE IF NOT EXISTS room_carry(room INTEGER, hash BLOB, wire BLOB NOT NULL, PRIMARY KEY(room, hash))",
             "CREATE TABLE IF NOT EXISTS room_known(connection INTEGER, hash BLOB, PRIMARY KEY(connection, hash)) WITHOUT ROWID",
             """CREATE TABLE IF NOT EXISTS room_offer(
                  id INTEGER PRIMARY KEY AUTOINCREMENT, contact INTEGER NOT NULL, number BLOB NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL,

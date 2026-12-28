@@ -1309,4 +1309,99 @@ class ScreenTest {
         compose.onNodeWithContentDescription("뒤로").performClick()
         see("님이 나갔어요")
     }
+
+    /** 친구가 만든 방 "산악회"에 "나무"로 들어간다. 돌려주는 것은 친구 폰에서의 방이다. */
+    private fun joinFriendsRoom(): Long {
+        joinAndOpen()
+        meetFriend()
+        val room = runBlocking {
+            friend.createRoom("산악회", "지우개").also { friend.inviteToRoom(it, friend.contacts().single().id) }
+        }
+        tap("산악회")
+        field("방에서 쓸 내 이름").performTextInput("나무")
+        tap("들어가기")
+        compose.waitUntil(10_000) { friendRoom().members.singleOrNull()?.connected == true }
+        return room
+    }
+
+    @Test
+    fun roomIsHandedToMe() {
+        val room = joinFriendsRoom()
+        runBlocking {
+            friend.openRoom(room)
+            friend.sendToRoom(room, "예전 방의 글")
+        }
+        see("예전 방의 글")
+        runBlocking { friend.handOverRoom(room, friendRoom().members.single().id, false) }
+        // 묻지 않고 일어난 일이라 눈에 띄게 알린다.
+        see("방장이 되었어요")
+        tap("확인")
+        gone("방장이 되었어요")
+        // 보고 있던 방이 닫히면 새 방으로 데려간다. 지난 글은 이전 방에 있다.
+        gone("예전 방의 글")
+        compose.waitUntil(10_000) { runBlocking { friend.rooms().any { it.previous != null } } }
+        field("메시지").performTextInput("새 방의 글")
+        compose.onNodeWithContentDescription("보내기").performClick()
+        val moved = runBlocking { friend.rooms().single { it.previous != null }.id }
+        compose.waitUntil(10_000) { runBlocking { friend.openRoom(moved); friend.roomHistory(moved).any { it.text == "새 방의 글" } } }
+        tap("방 정보")
+        see("방장 넘기기")
+        tap("이전 방 보기")
+        see("예전 방의 글")
+        see("방장이 바뀌어 새 방으로 이어졌어요")
+        picture("24-room-previous")
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        // 목록에는 새 방 하나만 보인다.
+        see("방 · 2명")
+        gone("닫힌 방")
+    }
+
+    @Test
+    fun ownerHandsOverAndLeaves() {
+        joinAndOpen()
+        meetFriend()
+        compose.onNodeWithContentDescription("상대 추가").performClick()
+        tap("방 만들기")
+        field("방 이름").performTextInput("가족")
+        field("방에서 쓸 내 이름").performTextInput("나무")
+        tap("만들기")
+        tap("방 정보")
+        tap("사람 초대하기")
+        tap("초대하기")
+        compose.waitUntil(10_000) { runBlocking { friend.roomInvites().isNotEmpty() } }
+        runBlocking { friend.acceptRoomInvite(friend.roomInvites().single().id, "가족", "지우개") }
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        see("지우개 (지우)")
+        gone("연결하는 중")
+        tap("방에서 나가기")
+        see("방장을 넘기고 나가기")
+        see("넘기지 않고 방 없애기")
+        // 같은 이름이 뒤의 명단에도 있다. 고르는 창의 것을 누른다.
+        compose.onAllNodesWithText("지우개 (지우)").onLast().performClick()
+        // 친구의 앱이 답하면 방이 닫히고 친구가 새 방의 방장이 된다. 내 폰에서는 방이 사라진다.
+        compose.waitUntil(10_000) { runBlocking { friend.rooms().any { it.role == mailbox.core.RoomRole.OWNER && it.members.isEmpty() } } }
+        gone("가족")
+    }
+
+    @Test
+    fun newRoomForThoseLeft() {
+        joinFriendsRoom()
+        tap("방 정보")
+        see("방장이 사라졌거나")
+        tap("새 방 만들고 모두 초대하기")
+        see("새 방을 만들까요?")
+        tap("만들기")
+        compose.waitUntil(10_000) { runBlocking { friend.roomInvites().isNotEmpty() } }
+        val invite = runBlocking { friend.roomInvites().single() }
+        assertTrue(invite.fromRoom != null && invite.withOwner)
+        runBlocking { friend.acceptRoomInvite(invite.id, "산악회", "지우개") }
+        // 내가 새 방의 방장이고, 예전 방도 그대로 있다.
+        tap("방 정보")
+        see("나무 (나)")
+        see("지우개 (지우)")
+        gone("연결하는 중")
+        picture("25-room-renewed")
+    }
 }

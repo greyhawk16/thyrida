@@ -2,7 +2,10 @@ package mailbox.core
 
 import mailbox.core.group.Act
 import mailbox.core.group.Add
+import mailbox.core.group.Close
 import mailbox.core.group.Demote
+import mailbox.core.group.Dissolve
+import mailbox.core.group.Entry
 import mailbox.core.group.Genesis
 import mailbox.core.group.Kick
 import mailbox.core.group.Leave
@@ -82,8 +85,11 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         /** 따로 막혔거나, 전체가 막혀 있는데 역할이 없다. */
         fun muted(member: Id): Boolean = role(member) == RoomRole.MEMBER && (state.all || member in state.muted)
 
-        /** 이 사람의 글을 받아들일지. 깨진 방에서도 받기는 한다. 보낸 사람은 깨진 줄 모르고 보냈을 수 있다. */
-        fun mayTalk(member: Id): Boolean = member in audience && !muted(member) && !state.dead && state.closed == null
+        /**
+         * 이 사람의 글을 받아들일지. 깨진 방과 닫힌 방에서도 받기는 한다. 보낸 사람은 그런 줄 모르고 보냈을 수 있다.
+         * 닫힌 방에 쓰지 못하게 하는 것은 쓰는 쪽의 [Rooms.canTalk]이다.
+         */
+        fun mayTalk(member: Id): Boolean = member in audience && !muted(member) && !state.dead
 
         /** 이 사람을 명단에 넣은 기록에 적힌 명함의 해시. */
         fun card(member: Id): Id? = when (val act = state.members[member]?.act) {
@@ -94,7 +100,11 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     }
 
     /** 한 방의 기록을 읽어 둔 것. 서명 확인이 비싸서, 새로 들어온 기록만 읽는다. */
-    private class Loaded(var last: Long = 0, val records: HashMap<Id, Deed> = HashMap(), var resolved: Int = -1, var view: View? = null)
+    private class Loaded(
+        var last: Long = 0, val records: HashMap<Id, Deed> = HashMap(), var resolved: Int = -1, var view: View? = null,
+        /** 이 방이 이은 방들에서 넘어온 나가기 기록. */
+        var carried: List<Deed>? = null,
+    )
 
     private val loaded = HashMap<Long, Loaded>()
 
@@ -115,13 +125,21 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     private val numbers = HashMap<Long, Id>()
 
     /** 기록을 처음부터 다시 달라고 할 연결. 내가 모르는 기록을 안다고 한 상대다. */
-    private val behind = HashSet<Long>()
+    private val behind = HashSet<Pair<Long, Long>>()
+
+    /** 닫힌 방에서 이어지는 방으로 옮겨 간 횟수. [Engine]이 옮겼는지 알아보는 데 쓴다. */
+    var moves = 0
+        private set
 
     fun view(room: Long): View? {
         val l = load(room)
+        if (l.carried?.size != store.carriedCount(room)) {
+            l.carried = store.carried(room).map { RecordFormat.open(it.second) }
+            l.resolved = -1
+        }
         if (l.resolved != l.records.size) {
             val records = HashMap(l.records)
-            l.view = Rules.resolve(records.values)?.let { View(records, it) }
+            l.view = Rules.resolve(records.values, l.carried!!)?.let { View(records, it) }
             l.resolved = records.size
         }
         return l.view
@@ -138,17 +156,18 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
     // 만들기와 초대
 
-    fun create(name: String, myName: String): RoomRow {
+    fun create(name: String, myName: String): RoomRow = db.tx { make(name, myName) }
+
+    /** 반드시 [Db.tx] 안에서 부른다. */
+    private fun make(name: String, myName: String): RoomRow {
         checkName(name)
         checkName(myName)
         val key = ECKeyPair.generate()
         val me = Id(key.publicKey.serialize())
         val wire = Pen.genesis(key.privateKey, me, Pen.card(store.identity.publicKey.serialize(), myName), VICES, Rules.MAX_CAP)
-        return db.tx {
-            val row = store.addRoom(RecordFormat.open(wire).hash, name, key.privateKey.serialize(), myName)
-            store.addRoomRecord(row.id, row.number, wire)
-            row
-        }
+        val row = store.addRoom(RecordFormat.open(wire).hash, name, key.privateKey.serialize(), myName)
+        store.addRoomRecord(row.id, row.number, wire)
+        return row
     }
 
     /** 들일 수 있는 사람인지. 방장과 부방장만 들인다. */
@@ -168,19 +187,28 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
      * 다른 앱도 같은 규칙으로 계산하므로, 앱을 고쳐 억지로 써서 보내도 버려진다.
      */
     fun write(room: RoomRow, act: Act): Boolean {
-        val view = view(room.id) ?: return false
+        val (hash, wire) = draft(room, act) ?: return false
+        db.tx { store.addRoomRecord(room.id, hash, wire) }
+        return true
+    }
+
+    /** 쓸 기록을 만들기만 한다. 저장은 부른 쪽이 한다. 받아들여지지 않을 것이면 null. */
+    private fun draft(room: RoomRow, act: Act): Pair<Id, ByteArray>? {
+        val view = view(room.id) ?: return null
         val me = number(room)
-        if (!open(view) || me !in view.state.members) return false
+        if (me !in view.state.members) return null
+        // 나가기는 닫힌 방에서도 쓴다. 이어지는 방으로 옮기지 못한 채 나가는 사람을 그 방의 명단에서 빼야 한다.
+        if (if (act is Leave) view.state.frozen || view.state.dead else !open(view)) return null
         // 방장 줄의 마지막 순번은 방을 닫거나 없애는 데만 쓴다. 그러지 않으면 한도가 찬 방을 이을 수 없다.
-        if (me == view.state.owner && view.state.chain.size >= Rules.MAX_OWNER) return false
+        if (me == view.state.owner && view.state.chain.size >= Rules.MAX_OWNER && act !is Close && act != Dissolve) return null
         val wire = try {
             Pen.write(ECPrivateKey(room.key), me, view.records.values, view.state, act)
         } catch (_: MalformedException) {
             // 이 줄에는 쓸 수 없는 종류다.
-            return false
+            return null
         }
         val record = RecordFormat.open(wire)
-        val after = Rules.resolve(view.records.values + record) ?: return false
+        val after = Rules.resolve(view.records.values + record, load(room.id).carried.orEmpty()) ?: return null
         val counted = if (record.line == Line.OWNER) after.chain.any { it.hash == record.hash } else record.line == Line.LEAVE || record.hash in after.accepted
         val before = view.state
         val done = counted && when (act) {
@@ -192,11 +220,11 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             is Limit -> before.limit != act.limit && after.limit == act.limit
             Leave -> me !in after.members
             Pin -> true
+            is Close -> after.closed == act.next
+            Dissolve -> after.dead
             else -> false
         }
-        if (!done) return false
-        db.tx { store.addRoomRecord(room.id, record.hash, wire) }
-        return true
+        return if (done) record.hash to wire else null
     }
 
     /**
@@ -224,10 +252,10 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     fun marks(room: RoomRow): List<Mark> {
         val view = view(room.id) ?: return emptyList()
         val changed = store.roomMembers(room.id).filter { it.identity != null && (it.number in view.audience) != it.shown }
-        if (store.meta("room-shown-${room.id}") == null) {
+        if (store.meta("${LocalStore.ROOM_SHOWN}-${room.id}") == null) {
             db.tx {
                 changed.forEach { store.setShown(it.id, true) }
-                store.setMeta("room-shown-${room.id}", ByteArray(1))
+                store.setMeta("${LocalStore.ROOM_SHOWN}-${room.id}", ByteArray(1))
             }
             return emptyList()
         }
@@ -246,17 +274,41 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
      * 초대에는 상대가 1회용 초대를 몇 개 만들어야 하는지 적는다. 지금 있는 사람 수에, 내가 먼저 초대해 두고 아직 답이 없는 사람 수를 더한다.
      * 그래야 여러 명을 한꺼번에 초대해도 그들끼리 연결할 초대가 모자라지 않는다.
      */
-    fun invite(room: RoomRow, contact: Long): Boolean {
+    fun invite(room: RoomRow, contact: Long): Boolean = db.tx { ask(room, contact, null) }
+
+    /** [renew]가 있으면 함께 있는 방의 연결로 보내는, 그 방을 대신할 방의 초대다. 반드시 [Db.tx] 안에서 부른다. */
+    private fun ask(room: RoomRow, contact: Long, renew: Boolean?): Boolean {
         val state = view(room.id)!!.state
         val asked = store.asked(room.id)
         if (contact in asked || inside(room, contact)) return false
-        val plain = ByteWriter().u8(NOTE_INVITE).raw(room.number.bytes).u16(minOf(state.members.size + asked.size, MAX_MEMBERS))
-            .raw(number(room).bytes).text(room.myName).text(room.name).done()
-        db.tx {
-            store.addAsked(room.id, contact, clock())
-            store.addNote(contact, Kind.ROOM_NOTE.code, plain)
-        }
+        val plain = ByteWriter().u8(if (renew == null) NOTE_INVITE else NOTE_RENEW).raw(room.number.bytes).u16(minOf(state.members.size + asked.size, MAX_MEMBERS))
+            .raw(number(room).bytes).text(room.myName).text(room.name)
+        if (renew != null) plain.u8(if (renew) 1 else 0)
+        store.addAsked(room.id, contact, clock())
+        store.addNote(contact, Kind.ROOM_NOTE.code, plain.done())
         return true
+    }
+
+    /**
+     * 방장이 사라졌거나 방이 깨졌을 때: 새 방을 만들고, 이 방에 남은 사람 가운데 연결된 사람을 모두 초대한다.
+     * 초대는 이 방의 연결로 간다. 남은 사람이 내 연락처에 없어도 되게 하려는 것이다. 받은 사람이 수락해야 들어오고, 연결은 새로 맺는다.
+     * 이미 만들어 둔 방이 있으면 그 방에, 아직 초대하지 않은 사람만 초대한다.
+     */
+    fun renew(room: RoomRow): RoomRow {
+        val view = view(room.id) ?: error("room is not joined yet")
+        val me = number(room)
+        check(me in view.audience) { "not in this room" }
+        val people = recipients(room.id)
+        val owner = view.state.owner == me || people.any { it.number == view.state.owner && link(it)?.mailbox != null }
+        return db.tx {
+            val made = store.meta("${LocalStore.ROOM_RENEW}-${room.id}")?.let { store.room(ByteReader(it).i64()) }?.takeIf { canInvite(it) }
+                ?: make(room.name, room.myName).also { store.setMeta("${LocalStore.ROOM_RENEW}-${room.id}", ByteWriter().i64(it.id).done()) }
+            for (m in people) {
+                val c = link(m)?.takeIf { it.mailbox != null } ?: continue
+                ask(made, c.id, owner)
+            }
+            made
+        }
     }
 
     /** 이 연락처가 이미 이 방에 있는지. 같은 사람이 번호 둘로 들어오지 못하게 한다. */
@@ -300,9 +352,15 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
     /** 연락처에게서 온 방 초대나 그 답. 형식에 맞지 않으면 [MalformedException]. */
     sealed interface Note {
-        class Invite(val room: Id, val count: Int, val member: Id, val memberName: String, val name: String) : Note
+        class Invite(val room: Id, val count: Int, val member: Id, val memberName: String, val name: String, val renew: Boolean? = null) : Note
         class Accept(val room: Id, val member: Id, val name: String, val secrets: List<ByteArray>) : Note
         class Decline(val room: Id) : Note
+
+        /** 방장이 다음 방장에게: 이 내용으로 이어지는 방의 첫 기록을 만들어 달라. */
+        class Handover(val room: Id, val first: Genesis) : Note
+
+        /** 다음 방장의 답: 서명한 첫 기록. */
+        class Successor(val room: Id, val record: Deed, val wire: ByteArray) : Note
     }
 
     fun parseNote(plain: ByteArray): Note {
@@ -311,6 +369,19 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             NOTE_INVITE -> Note.Invite(Id(r.raw(RecordFormat.HASH)), r.u16(), Id(r.raw(RecordFormat.MEMBER)), r.text(), r.text())
             NOTE_ACCEPT -> Note.Accept(Id(r.raw(RecordFormat.HASH)), Id(r.raw(RecordFormat.MEMBER)), r.text(), List(r.u16()) { r.raw(32) })
             NOTE_DECLINE -> Note.Decline(Id(r.raw(RecordFormat.HASH)))
+            NOTE_RENEW -> Note.Invite(Id(r.raw(RecordFormat.HASH)), r.u16(), Id(r.raw(RecordFormat.MEMBER)), r.text(), r.text(), r.flag())
+            NOTE_HANDOVER -> {
+                val room = Id(r.raw(RecordFormat.HASH))
+                val limit = r.u8()
+                val cap = r.u8()
+                val roster = List(r.u16().also { if (it > MAX_MEMBERS) throw MalformedException("roster") }) { Entry(Id(r.raw(RecordFormat.MEMBER)), Id(r.raw(RecordFormat.HASH))) }
+                Note.Handover(room, Genesis(limit, cap, roster, r.members(), r.members(), r.flag(), room))
+            }
+            NOTE_SUCCESSOR -> {
+                val room = Id(r.raw(RecordFormat.HASH))
+                val wire = r.blob()
+                Note.Successor(room, RecordFormat.open(wire), wire)
+            }
             else -> throw MalformedException("unknown room note")
         }
         r.end()
@@ -327,13 +398,23 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         is Note.Invite -> {
             // 이미 들어가 있거나 들어가는 중인 방이면 무시한다. 한 사람이 초대를 끝없이 쌓지도 못한다.
             val waiting = store.roomOffers().filter { it.contact == p.id }
-            if (store.roomByNumber(note.room) != null || (waiting.size >= MAX_OFFERS && waiting.none { it.number == note.room })) {
+            // 방의 연결로는 그 방을 대신할 방의 초대만, 연락처의 연결로는 보통의 초대만 받는다.
+            if (store.roomByNumber(note.room) != null || (note.renew == null) != (p.roomMember == null)) {
+                Applied()
+            } else if (note.renew != null) {
+                // 한 사람이 한 방에서 걸어 둘 수 있는 것은 하나다. 새것이 오면 바꾼다.
+                waiting.forEach { store.removeRoomOffer(it.id) }
+                store.addRoomOffer(p.id, note.room, note.name, note.count, clock(), note.member, note.memberName, note.renew)
+                Applied(offer = true)
+            } else if (waiting.size >= MAX_OFFERS && waiting.none { it.number == note.room }) {
                 Applied()
             } else {
                 store.addRoomOffer(p.id, note.room, note.name, note.count, clock(), note.member, note.memberName)
                 Applied(offer = true)
             }
         }
+        is Note.Handover -> Applied(room = sign(p, note))
+        is Note.Successor -> Applied(room = close(p, note))
         is Note.Accept -> Applied(room = admit(p, note))
         is Note.Decline -> {
             store.roomByNumber(note.room)?.let { store.removeAsked(it.id, p.id) }
@@ -384,9 +465,10 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     // 기록 주고받기
 
     /** 방의 연결로 보내는 것의 앞머리: 방 번호, 다시 달라는 표시, 내가 아는 마지막 기록들. */
-    private fun header(room: RoomRow, again: Boolean): ByteWriter {
-        val heads = view(room.id)?.heads.orEmpty().take(MAX_HEADS)
-        val w = ByteWriter().raw(room.number.bytes).u8(if (again) 1 else 0).u16(heads.size)
+    private fun header(room: RoomRow, again: Boolean): ByteWriter = header(room.number, view(room.id)?.heads.orEmpty().take(MAX_HEADS), again)
+
+    private fun header(number: Id, heads: List<Id>, again: Boolean): ByteWriter {
+        val w = ByteWriter().raw(number.bytes).u8(if (again) 1 else 0).u16(heads.size)
         heads.forEach { w.raw(it.bytes) }
         return w
     }
@@ -412,6 +494,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val records = ArrayList<Deed>()
         val cards = LinkedHashMap<Id, Pair<ByteArray, String>>()
         val pending = inOrder(view, known)
+        val wires = ArrayList<Pair<Id, ByteArray>>()
         for (r in pending) {
             val wire = store.roomRecord(room.id, r.hash)!!
             val named = when (val act = r.act) {
@@ -427,15 +510,29 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             if (records.isNotEmpty() && size + cost > SYNC_ROOM) break
             size += cost
             records += r
+            wires += r.hash to wire
             cards += extra
         }
+        // 이 방이 이은 방에서 넘어온 나가기 기록. 이전 방에 없던 사람은 이것을 받아야 같은 명단을 계산한다.
+        var more = pending.size > records.size
+        if (!more && view != null) {
+            for ((hash, wire) in store.carried(room.id).filter { it.first !in known }) {
+                if (wires.isNotEmpty() && size + wire.size + 4 > SYNC_ROOM) {
+                    more = true
+                    break
+                }
+                size += wire.size + 4
+                wires += hash to wire
+            }
+        }
         // 소개는 그 사람의 명함이 먼저 가 있어야 쓸 수 있다. 기록을 다 보낸 뒤에 넣는다.
-        val more = pending.size > records.size
-        val intros = if (more) emptyList() else store.intros(member.id).take(MAX_INTROS)
-        val again = c.id in behind && !store.askedAgain(c.id, clock())
-        if (records.isEmpty() && intros.isEmpty() && !again) return null
-        val w = header(room, again).u16(records.size)
-        records.forEach { w.blob(store.roomRecord(room.id, it.hash)!!) }
+        // 방을 옮기면서 한쪽만 따라온 소개는 쓸 수 없다.
+        val intros = if (more) emptyList() else store.intros(member.id)
+            .filter { i -> (i.about == 0L || people.any { it.id == i.about }) && people.any { it.id == i.target } }.take(MAX_INTROS)
+        val again = ((c.id to room.id) in behind || stuck(room, view)) && !store.askedAgain(c.id, clock())
+        if (wires.isEmpty() && intros.isEmpty() && !again) return next(c, room, view, known)
+        val w = header(room, again).u16(wires.size)
+        wires.forEach { w.blob(it.second) }
         w.u16(cards.size)
         for ((n, card) in cards) w.raw(n.bytes).blob(card.first).text(card.second)
         w.u16(intros.size)
@@ -443,7 +540,23 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             val about = if (i.about == 0L) me else people.first { it.id == i.about }.number
             w.raw(about.bytes).raw(people.first { it.id == i.target }.number.bytes).raw(i.secret)
         }
-        return SyncOut(w.done(), c.id, records.map { it.hash }, intros, again)
+        return SyncOut(w.done(), c.id, wires.map { it.first }, intros, again)
+    }
+
+    /** 닫기는 받았는데 이어지는 방의 첫 기록이 없다. 가진 사람에게 다시 달라고 한다. */
+    private fun stuck(room: RoomRow, view: View?): Boolean {
+        val next = view?.state?.closed ?: return false
+        return store.roomByNumber(next) == null && store.nextRoom(room.id, next) == null
+    }
+
+    /**
+     * 닫힌 방을 잇는 방의 첫 기록을 보낸다. 닫기 기록 바로 뒤에 간다. 새 방에 들어가지 않는 예전 방장도 이것은 보낸다.
+     * 받는 쪽은 자기가 그 명단에 있으면 옮겨 가고, 없으면 방이 닫혔다고만 보인다.
+     */
+    private fun next(c: Peer, room: RoomRow, view: View?, known: Set<Id>): SyncOut? {
+        val next = view?.state?.closed?.takeIf { it !in known } ?: return null
+        val wire = store.nextRoom(room.id, next) ?: return null
+        return SyncOut(header(next, listOf(next), false).u16(1).blob(wire).u16(0).u16(0).done(), c.id, listOf(next), emptyList(), false)
     }
 
     /** 상대가 모르는 기록을, 가리키는 기록이 먼저 오게 늘어놓는다. 그래야 중간까지만 받아도 쓸 수 있다. */
@@ -481,21 +594,90 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         return SyncIn(h.room, h.again, h.heads, records, cards, intros)
     }
 
-    /** 받은 기록, 명함, 소개를 적용한다. 반드시 [Db.tx] 안에서 부른다. 방의 상태나 명단, 연결할 것이 바뀌었으면 true. */
-    fun apply(p: Peer, member: RoomMember, room: RoomRow, sync: SyncIn): Boolean {
+    /**
+     * 방의 연결로 온 기록, 명함, 소개를 적용한다. 반드시 [Db.tx] 안에서 부른다. 방의 상태나 명단, 연결할 것이 바뀌었으면 true.
+     *
+     * 연결의 방이나 그 방이 이은 방의 것이면 그 방에 적용한다. 닫힌 방의 기록은 옮겨 단 연결로 계속 오간다.
+     * 그러지 않으면 아직 옮기지 못한 사람이 닫기를 받지 못하고, 닫기가 둘이었다는 것도 알 수 없다.
+     * 모르는 방의 것이면 내 방을 잇는 방의 첫 기록인지 본다.
+     */
+    fun receive(p: Peer, sync: SyncIn): Boolean {
+        val member = p.roomMember?.let(store::roomMember) ?: return false
+        place(member) { it.number == sync.room }?.let { return apply(p, it.member, it.room, sync) }
+        val room = store.room(member.room) ?: return false
         var changed = false
-        val before = store.roomRecordCount(room.id)
+        for ((record, wire) in sync.records) {
+            // 이 폰에서는 지운 이전 방의 나가기 기록일 수 있다.
+            if (carry(p, room, record, wire)) changed = true
+            val first = record.act as? Genesis ?: continue
+            if (record.hash == sync.room && first.previous == room.number) keepNext(room, record.hash, wire, mine = false)
+        }
+        val made = advance(room) ?: return changed
+        val now = store.peer(p.id)?.roomMember?.let(store::roomMember)
+        if (now != null && now.room == made.id) apply(p, now, made, sync)
+        return true
+    }
+
+    private fun apply(p: Peer, member: RoomMember, room: RoomRow, sync: SyncIn): Boolean {
+        val changed = absorb(p, member, room, sync)
+        return advance(room) != null || changed
+    }
+
+    /** 이어지는 방의 첫 기록일 수 있는 것을 둔다. 닫기 기록이 가리키는 것만 쓰이므로, 그 전에는 몇 개까지만 둔다. */
+    private fun keepNext(room: RoomRow, hash: Id, wire: ByteArray, mine: Boolean) {
+        val closed = view(room.id)?.state?.closed
+        val have = store.nextRooms(room.id)
+        if (hash in have || (closed != null && closed != hash)) return
+        if (closed == null) {
+            if (!mine && have.size >= MAX_NEXT) return
+            if (have.size >= 2 * MAX_NEXT) store.removeNextRoom(room.id, have.first())
+        }
+        store.addNextRoom(room.id, hash, wire)
+    }
+
+    /**
+     * 이 방이 이은 방에서 쓴 나가기 기록이면 받아 둔다. 본인 서명이라 누가 전해도 유효하다. 한 사람 것을 끝없이 쌓지는 않는다.
+     * 닫힌 방을 이은 방이 아니거나, 그 방의 첫 명단에 없는 사람의 것이면 받지 않는다.
+     */
+    private fun carry(p: Peer, room: RoomRow, record: Deed, wire: ByteArray): Boolean {
+        if (record.act !is Leave || record.line != Line.LEAVE || record.roomNumber == room.number) return false
+        val first = (load(room.id).records[room.number]?.act as? Genesis)?.takeIf { it.previous != null } ?: return false
+        if (first.roster.none { it.member == record.writer }) return false
+        store.markKnown(p.id, record.hash)
+        val have = store.carried(room.id)
+        if (have.any { it.first == record.hash } || have.count { RecordFormat.open(it.second).writer == record.writer } >= 2) return false
+        store.addCarried(room.id, record.hash, wire)
+        return true
+    }
+
+    private fun absorb(p: Peer, member: RoomMember, room: RoomRow, sync: SyncIn): Boolean {
+        var changed = false
+        val before = store.roomRecordCount(room.id) + store.carriedCount(room.id)
         val intake = Intake(room, load(room.id).records)
         for ((record, wire) in sync.records) {
-            if (record.roomNumber != room.number) continue
-            if (intake.take(record)) store.addRoomRecord(room.id, record.hash, wire)
+            if (record.roomNumber != room.number) {
+                carry(p, room, record, wire)
+                continue
+            }
+            if (intake.take(record)) {
+                store.addRoomRecord(room.id, record.hash, wire)
+                // 닫힌 방에서 뒤늦게 온 나가기는 이어지는 방들의 명단에서도 그 사람을 뺀다.
+                if (record.act is Leave) {
+                    var next = store.successor(room.id)
+                    while (next != null) {
+                        store.addCarried(next.id, record.hash, wire)
+                        changed = true
+                        next = store.successor(next.id)
+                    }
+                }
+            }
             // 한도 때문에 받지 않은 것도 상대는 보냈다고 적는다. 빠진 것은 하루 한 번의 다시 받기로 채운다.
             store.markKnown(p.id, record.hash)
         }
-        if (store.roomRecordCount(room.id) != before) changed = true
+        if (store.roomRecordCount(room.id) + store.carriedCount(room.id) != before) changed = true
         if (sync.again) store.forgetKnown(p.id)
         val view = view(room.id) ?: return changed
-        heard(p, view, sync.heads)
+        heard(p, room.id, view, sync.heads)
         val me = number(room)
         for (card in sync.cards) {
             if (card.member == me || view.card(card.member) != Pen.card(card.identity, card.name)) continue
@@ -511,6 +693,8 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             }
             changed = true
         }
+        // 닫히거나 없어진 방에서는 새로 연결하지 않는다.
+        if (view.state.closed != null || view.state.dead) return changed
         val people = store.roomMembers(room.id)
         for (i in sync.intros) {
             val about = people.find { it.number == i.about } ?: continue
@@ -602,10 +786,10 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     }
 
     /** 상대가 아는 기록을 들었다. 내가 아는 것은 그도 안다고 적고, 내가 모르는 것이 있으면 다시 달라고 할 준비를 한다. */
-    private fun heard(p: Peer, view: View, heads: List<Id>) {
+    private fun heard(p: Peer, room: Long, view: View, heads: List<Id>) {
         val known = store.knownRecords(p.id)
         (view.closure(heads) - known).forEach { store.markKnown(p.id, it) }
-        if (heads.any { it !in view.records }) behind += p.id else behind -= p.id
+        if (heads.any { it !in view.records }) behind += p.id to room else behind -= p.id to room
     }
 
     // 글
@@ -631,8 +815,213 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
     /** 반드시 [Db.tx] 안에서 부른다. */
     fun heard(p: Peer, room: RoomRow, text: TextIn) {
-        view(room.id)?.let { heard(p, it, text.heads) }
+        view(room.id)?.let { heard(p, room.id, it, text.heads) }
     }
+
+    // 닫기와 이어지는 방
+
+    /** 방의 연결로 온 것이 어느 방의 것인지. 연결의 방이거나 그 방이 이은 방이다. [member]는 그 방에서 같은 사람이다. */
+    class Place(val room: RoomRow, val member: RoomMember)
+
+    fun place(member: RoomMember, match: (RoomRow) -> Boolean): Place? {
+        var room = store.room(member.room) ?: return null
+        var m = member
+        while (true) {
+            if (match(room)) return Place(room, m)
+            room = room.previous?.let(store::room) ?: return null
+            m = store.roomMembers(room.id).find { it.number == member.number } ?: return null
+        }
+    }
+
+    /** 이 참여자와의 연결. 방이 닫혀 이어졌으면 이어지는 방으로 옮겨 단 연결이다. */
+    fun link(member: RoomMember): Peer? {
+        var m = member
+        while (true) {
+            store.connection(m.id)?.let { return it }
+            val next = store.successor(m.room) ?: return null
+            m = store.roomMembers(next.id).find { it.number == member.number } ?: return null
+        }
+    }
+
+    /** 이 방과 이 방이 이은 방들. 가까운 것부터다. */
+    fun lineage(room: Long): List<RoomRow> {
+        val out = ArrayList<RoomRow>()
+        var r = store.room(room)
+        while (r != null) {
+            out += r
+            r = r.previous?.let(store::room)
+        }
+        return out
+    }
+
+    /** 방장이 넘기기를 청해 두고 답을 기다리는 중인 것. [member]는 다음 방장, [leaving]이면 방장이 새 방에 들어가지 않는다. */
+    class Handover(val member: Long, val leaving: Boolean, val time: Long)
+
+    fun handover(room: Long): Handover? = store.meta("${LocalStore.ROOM_HANDOVER}-$room")?.let(::ByteReader)?.let { Handover(it.i64(), it.u8() == 1, it.i64()) }
+
+    /**
+     * 방장을 [to]에게 넘기자고 청한다. 방은 [to]의 앱이 답할 때까지 그대로다. 답이 오면 방을 닫고 [to]가 방장인 방으로 잇는다.
+     * 방장이 아니거나, [to]와 아직 연결되지 않았으면 false. 다른 사람에게 청해 둔 것이 있으면 이것으로 바꾼다.
+     */
+    fun handOver(room: RoomRow, to: RoomMember, leaving: Boolean): Boolean {
+        val c = store.connection(to.id)?.takeIf { it.mailbox != null } ?: return false
+        val first = successorOf(room, to.number, leaving) ?: return false
+        db.tx {
+            store.setMeta("${LocalStore.ROOM_HANDOVER}-${room.id}", ByteWriter().i64(to.id).u8(if (leaving) 1 else 0).i64(clock()).done())
+            store.addNote(c.id, Kind.ROOM_NOTE.code, handoverNote(room, first))
+        }
+        return true
+    }
+
+    fun cancelHandOver(room: Long) = db.tx { store.setMeta("${LocalStore.ROOM_HANDOVER}-$room", null) }
+
+    /** 방장이 방을 없앤다. 남은 사람들에게 알린 뒤 이 폰에서 지운다([leaving]). */
+    fun dissolve(room: RoomRow): Boolean {
+        if (view(room.id)?.state?.owner != number(room)) return false
+        val (hash, wire) = draft(room, Dissolve) ?: return false
+        db.tx {
+            store.addRoomRecord(room.id, hash, wire)
+            store.setMeta("${LocalStore.ROOM_HANDOVER}-${room.id}", null)
+            store.setMeta("${LocalStore.ROOM_LEAVING}-${room.id}", ByteArray(1))
+        }
+        return true
+    }
+
+    /** 방장이 방을 닫거나 없애고 나가는 중이다. 남은 사람들에게 알린 뒤 지운다. 방 목록에는 보이지 않는다. */
+    fun leaving(room: Long): Boolean = store.meta("${LocalStore.ROOM_LEAVING}-$room") != null
+
+    private fun handoverNote(room: RoomRow, first: Genesis): ByteArray {
+        val w = ByteWriter().u8(NOTE_HANDOVER).raw(room.number.bytes).u8(first.limit).u8(first.cap).u16(first.roster.size)
+        for (e in first.roster) w.raw(e.member.bytes).raw(e.card.bytes)
+        return w.members(first.vices).members(first.muted).u8(if (first.all) 1 else 0).done()
+    }
+
+    /**
+     * 지금 이 방을 [next]가 방장인 방으로 이으면 그 방의 첫 기록에 들어갈 내용. 방장만 계산한다.
+     * 명단은 지금의 순서에서 새 방장을 맨 앞에 두고, 정원을 넘으면 역할이 없는 사람을 뒤에서부터 뺀다.
+     */
+    private fun successorOf(room: RoomRow, next: Id, leaving: Boolean): Genesis? {
+        val view = view(room.id) ?: return null
+        val state = view.state
+        val me = number(room)
+        if (!open(view) || state.owner != me || next == me || next !in state.members) return null
+        val vices = state.vices.filter { it != next }
+        val named = vices.toSet() + next
+        var order = listOf(next) + state.order.filter { it != next && !(leaving && it == me) }
+        while (order.size > state.cap) order = order - (order.lastOrNull { it !in named } ?: break)
+        val roster = order.map { Entry(it, view.card(it) ?: return null) }
+        val muted = state.muted.filter { it in order && it !in named }.sortedWith { a, b -> compareBytes(a.bytes, b.bytes) }
+        return Genesis(state.limit, state.cap, roster, vices, muted, state.all, room.number)
+    }
+
+    private fun same(a: Genesis, b: Genesis): Boolean =
+        a.limit == b.limit && a.cap == b.cap && a.roster.map { it.member to it.card } == b.roster.map { it.member to it.card } &&
+            a.vices == b.vices && a.muted.toSet() == b.muted.toSet() && a.muted.size == b.muted.size && a.all == b.all && a.previous == b.previous
+
+    /**
+     * 다음 방장이 될 내 앱: 방장이 보낸 내용으로 이어지는 방의 첫 기록에 서명해 돌려준다. 사용자에게 묻지 않는다.
+     * 방장은 내용을 마음대로 정할 수 있지만, 그 방에서 방장이 할 수 없는 일을 새로 하게 되지는 않는다.
+     * 방은 방장이 닫기를 쓸 때까지 그대로다.
+     */
+    private fun sign(p: Peer, note: Note.Handover): Long? {
+        val member = p.roomMember?.let(store::roomMember) ?: return null
+        val room = store.room(member.room)?.takeIf { it.number == note.room } ?: return null
+        val view = view(room.id) ?: return null
+        val me = number(room)
+        val mine = note.first.roster.firstOrNull()?.takeIf { it.member == me } ?: return null
+        if (!open(view) || view.state.owner != member.number || mine.card != Pen.card(store.identity.publicKey.serialize(), room.myName)) return null
+        val wire = try {
+            Pen.successor(ECPrivateKey(room.key), me, note.first)
+        } catch (_: MalformedException) {
+            return null
+        }
+        keepNext(room, RecordFormat.open(wire).hash, wire, mine = true)
+        store.addNote(p.id, Kind.ROOM_NOTE.code, ByteWriter().u8(NOTE_SUCCESSOR).raw(room.number.bytes).blob(wire).done())
+        return null
+    }
+
+    /**
+     * 방장의 앱: 다음 방장이 서명한 첫 기록을 받았다. 지금 계산한 상태와 같을 때만 닫기를 쓴다.
+     * 그사이 명단이나 권한이 바뀌었으면 바뀐 내용으로 다시 청한다. 닫기와 옮기기는 같은 DB 작업이다.
+     */
+    private fun close(p: Peer, note: Note.Successor): Long? {
+        val member = p.roomMember?.let(store::roomMember) ?: return null
+        val room = store.room(member.room)?.takeIf { it.number == note.room } ?: return null
+        val pending = handover(room.id)?.takeIf { it.member == member.id } ?: return null
+        val first = note.record.act as? Genesis ?: return null
+        if (note.record.writer != member.number) return null
+        val expected = successorOf(room, member.number, pending.leaving)
+        if (expected == null) {
+            store.setMeta("${LocalStore.ROOM_HANDOVER}-${room.id}", null)
+            return room.id
+        }
+        if (!same(expected, first)) {
+            store.addNote(p.id, Kind.ROOM_NOTE.code, handoverNote(room, expected))
+            return null
+        }
+        val (hash, wire) = draft(room, Close(note.record.hash)) ?: return null
+        store.addRoomRecord(room.id, hash, wire)
+        keepNext(room, note.record.hash, note.wire, mine = true)
+        store.setMeta("${LocalStore.ROOM_HANDOVER}-${room.id}", null)
+        if (pending.leaving) store.setMeta("${LocalStore.ROOM_LEAVING}-${room.id}", ByteArray(1))
+        advance(room)
+        return room.id
+    }
+
+    /** 오래 쉬었다 돌아온 뒤 하루 동안은 옮기지 않는다. 그동안 닫기가 둘이었는지 드러날 시간을 준다. */
+    private fun deferred(): Boolean = store.meta(RETURNED)?.let { clock() - ByteReader(it).i64() < Engine.DAY_MS } ?: false
+
+    /**
+     * 닫힌 방에서 이어지는 방으로 옮긴다. 닫기 기록이 가리키는 첫 기록이 있고 내가 그 명단에 있을 때만이다. 옮겼으면 새 방.
+     * 반드시 [Db.tx] 안에서 부른다. 새 방을 만들고 연결을 옮겨 다는 것이 한 번에 남거나 하나도 남지 않는다.
+     *
+     * 사람들은 예전 방의 번호(서명 키)를 그대로 쓰고, 예전 방과 그 글은 읽기 전용으로 남는다.
+     * 명단에 없으면 옮기지 않는다. 그 방은 닫혔다고만 보인다.
+     */
+    fun advance(room: RoomRow): RoomRow? {
+        val view = view(room.id) ?: return null
+        val next = view.state.closed ?: return null
+        if (store.roomByNumber(next) != null || leaving(room.id) || deferred()) return null
+        val wire = store.nextRoom(room.id, next) ?: return null
+        val record = RecordFormat.open(wire)
+        val first = record.act as? Genesis ?: return null
+        val me = number(room)
+        if (record.hash != next || first.previous != room.number || first.roster.none { it.member == me }) return null
+        val made = store.addRoom(next, room.name, room.key, room.myName, room.id)
+        store.addRoomRecord(made.id, next, wire)
+        for ((hash, leave) in store.carried(room.id)) store.addCarried(made.id, hash, leave)
+        for (r in view.records.values) if (r.act is Leave) store.addCarried(made.id, r.hash, store.roomRecord(room.id, r.hash)!!)
+        val old = store.roomMembers(room.id).associateBy { it.number }
+        for (e in first.roster) {
+            val m = old[e.member]?.takeIf { it.identity != null && Pen.card(it.identity, it.name) == e.card } ?: continue
+            val id = store.addRoomMember(made.id, m.number, m.identity, m.name, m.learned)
+            // 옮겨 온 사람은 이미 있던 사람이다. "들어옴"은 표시하지 않고, 여기서 빠지면 "나감"을 표시한다.
+            store.setShown(id, true)
+            store.moveConnection(m.id, id, made.id)
+        }
+        store.moveSpareInvites(room.id, made.id)
+        store.dropStrayIntros(made.id)
+        store.setMeta("${LocalStore.ROOM_SHOWN}-${made.id}", ByteArray(1))
+        if (record.writer == me) store.setMeta("${LocalStore.ROOM_PROMOTED}-${made.id}", ByteArray(1))
+        loaded.remove(made.id)
+        numbers.remove(made.id)
+        // 방장이 못 보고 닫아서 새 방에 빠진 내 기록을 새 방에 다시 쓴다. 들임은 다시 쓰지 않는다. 그 사람은 다시 초대해야 한다.
+        val seen = view.closure(listOf(view.state.chain.last().hash))
+        val names = ArrayList<String>()
+        for (r in view.records.values.filter { it.line == Line.VICE && it.writer == me && it.hash in view.state.accepted && it.hash !in seen }.sortedBy { it.seq }) {
+            when (val act = r.act) {
+                is Add -> if (first.roster.none { it.member == act.target } && act.target in view.audience) old[act.target]?.name?.let(names::add)
+                is Kick, is Mute, is MuteAll -> draft(made, act)?.let { (hash, again) -> store.addRoomRecord(made.id, hash, again) }
+                else -> {}
+            }
+        }
+        if (names.isNotEmpty()) store.setMeta("${LocalStore.ROOM_READD}-${made.id}", names.joinToString("\n").toByteArray())
+        moves++
+        return made
+    }
+
+    /** 닫기를 받아 두고 아직 옮기지 못한 방을 옮긴다. 옮겨서 생긴 방들. */
+    fun advanceAll(): List<RoomRow> = db.tx { store.rooms().mapNotNull { advance(it) } }
 
     /** 지금 이 방의 글과 기록을 받을 사람들. 명함을 아는 참여자다. */
     fun recipients(room: Long): List<RoomMember> {
@@ -658,7 +1047,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         for (room in store.rooms()) {
             val state = view(room.id)?.state ?: continue
             val me = number(room)
-            if (me !in view(room.id)!!.audience || state.frozen) continue
+            if (me !in view(room.id)!!.audience || state.frozen || state.closed != null || state.dead) continue
             val rows = store.invites().filter { it.room == room.id && it.state != InviteState.DONE }
             val people = recipients(room.id)
             val relays = people.filter { store.connection(it.id)?.mailbox != null }
@@ -711,6 +1100,13 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         }
     }
 
+    private fun ByteWriter.members(v: List<Id>) = apply {
+        u16(v.size)
+        for (m in v) raw(m.bytes)
+    }
+
+    private fun ByteReader.members(): List<Id> = List(u16().also { if (it > MAX_MEMBERS) throw MalformedException("members") }) { Id(raw(RecordFormat.MEMBER)) }
+
     private fun ByteReader.flag(): Boolean = when (u8()) {
         0 -> false
         1 -> true
@@ -732,6 +1128,18 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         private const val NOTE_INVITE = 1
         private const val NOTE_ACCEPT = 2
         private const val NOTE_DECLINE = 3
+        private const val NOTE_RENEW = 4
+        private const val NOTE_HANDOVER = 5
+        private const val NOTE_SUCCESSOR = 6
+
+        /** 닫기를 받기 전에 받아 두는, 이어지는 방의 첫 기록일 수 있는 것의 수. */
+        private const val MAX_NEXT = 4
+
+        /** 방의 글 봉투 앞에 붙이는 방 번호의 앞부분. 받는 쪽이 풀기 전에 어느 방의 글인지 본다. */
+        const val TAG = 8
+
+        /** 오래 쉬었다 돌아온 때를 적는 meta. */
+        const val RETURNED = "returned"
 
         /** 명단이 가장 클 때: 정원, 방장, 정원 밖의 부방장. */
         private const val MAX_MEMBERS = 2 * Rules.MAX_CAP + 1

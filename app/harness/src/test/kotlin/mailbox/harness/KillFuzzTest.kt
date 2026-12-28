@@ -270,9 +270,10 @@ private class Scenario(seed: Int) : AutoCloseable {
     }
 
     private suspend fun sendToRoom(p: Phone) {
-        val room = p.engine.rooms().firstOrNull { it.joined } ?: return
+        // 닫혀서 이어진 방에는 쓰지 못한다. 이어진 새 방에 쓴다.
+        val room = p.engine.rooms().firstOrNull { it.joined && it.next == null } ?: return
         p.engine.openRoom(room.id)
-        val to = p.engine.rooms().first().members.map { m -> phones.single { it.name == m.name.lowercase() } }
+        val to = room.members.map { m -> phones.single { it.name == m.name.lowercase() } }
         val text = "${p.name}*#${seq++}|" + "z".repeat(if (rnd.nextInt(10) == 0) rnd.nextInt(500, 3_000) else rnd.nextInt(1, 80))
         val s = RoomSent(p, to)
         roomSent[text] = s
@@ -293,13 +294,17 @@ private class Scenario(seed: Int) : AutoCloseable {
 
     private suspend fun verifyRoom() {
         val history = phones.associateWith { p ->
-            val room = p.engine.rooms().singleOrNull() ?: error("${p.name}: 방 ${p.engine.rooms().size}개")
+            // 방을 넘긴 뒤에는 닫힌 방과 이어진 방이 있다. 글은 두 방을 이어서 본다.
+            val rooms = p.engine.rooms().sortedBy { it.id }
+            val room = rooms.singleOrNull { it.next == null } ?: error("${p.name}: 방 ${rooms.size}개")
+            check(rooms.size == if (closed) 2 else 1) { "${p.name}: 방 ${rooms.size}개" }
+            check(rooms.all { it === room || it.closed && it.next == room.id }) { "${p.name}: 닫힌 방이 새 방으로 이어지지 않음" }
             check(room.joined) { "${p.name}: 방에 들어가지 못함" }
             check(room.members.map { it.name }.sorted() == (phones - p).map { it.name.uppercase() }) { "${p.name}: 명단 ${room.members.map { it.name }}" }
             check(room.members.all { it.connected }) { "${p.name}: 연결 안 된 참여자 ${room.members.filter { !it.connected }.map { it.name }}" }
             check(p.engine.roomInvites().isEmpty()) { "${p.name}: 답하지 않은 방 초대" }
-            val names = room.members.associate { it.id to it.name.lowercase() }
-            val all = p.fullRoom(room.id)
+            val names = rooms.flatMap { it.members }.associate { it.id to it.name.lowercase() }
+            val all = rooms.flatMap { p.fullRoom(it.id) }
             // 들어옴의 표시는 사람마다 한 번만 남는다. 표시하다가 죽어도 그렇다.
             val joined = all.filter { it.event == RoomEvent.JOINED }.map { it.sender }
             check(joined.size == joined.toSet().size && all.none { it.event == RoomEvent.LEFT }) { "${p.name}: 들어옴과 나감의 표시가 맞지 않음" }
@@ -328,57 +333,85 @@ private class Scenario(seed: Int) : AutoCloseable {
         }
     }
 
+    /** 방이 닫혀 새 방으로 이어졌다. */
+    private var closed = false
+
+    private suspend fun act(p: Phone, body: suspend () -> Unit) {
+        // 기록을 쓴 뒤에 죽었으면 다시 할 때는 이미 된 일이라 거절된다.
+        do {
+            val done = online(p) {
+                try {
+                    body()
+                } catch (_: NotAllowed) {
+                }
+            }
+        } while (!done)
+    }
+
+    private suspend fun until(what: String, done: suspend () -> Boolean) {
+        repeat(200) {
+            var ok = false
+            // 묻는 것만으로는 죽지 않는다. 그래도 접속이 끊겨 있을 수 있어 attempt로 감싼다.
+            attempt(phones[0]) { ok = done() }
+            if (ok) return
+            for (p in phones) online(p) { p.engine.sync() }
+            // 서버가 다시 켜지면 다른 폰의 연결은 죽은 것인데, 보낼 것이 없는 폰은 그것을 알 길이 없다. 진짜 앱은 소켓이 끊겨서 안다.
+            if (it % 10 == 9) phones.forEach { p -> p.engine.disconnect() }
+        }
+        val state = ArrayList<String>()
+        for (p in phones) state += "${p.name}: " + p.engine.rooms().map { r -> "${r.joined} ${r.role} ${r.closed} ${r.members.map { it.name + if (it.connected) "" else "(끊김)" }}" }
+        error("방: $what 이(가) 끝나지 않음. $state")
+    }
+
+    /** 지금 쓰는 방. 닫혀서 이어진 방이 있으면 이어진 쪽이다. */
+    private suspend fun Phone.room() = engine.rooms().single { it.next == null }
+    private suspend fun Phone.who(name: String) = room().members.single { it.name == name }.id
+
     /**
-     * 방을 관리하는 일을 고장 속에서 한다: 방장이 b를 부방장으로 올리고, b가 c를 막고 내보낸 뒤 나간다.
+     * 방장 a가 고장 속에서 방을 b에게 넘긴다. 도중에 죽어도 모두 새 방으로 옮겨 가야 하고, 옮기는 동안 쓴 글을 잃거나 두 번 받으면 안 된다.
+     * 연결은 물려 쓴다. 새로 맺는 것이 없다.
+     */
+    private suspend fun closeRoom() {
+        val (a, b, _) = phones
+        faulty = true
+        act(a) { a.engine.rooms().singleOrNull()?.let { r -> a.engine.handOverRoom(r.id, r.members.single { it.name == "B" }.id, false) } }
+        repeat(rnd.nextInt(2, 8)) { phones.random(rnd).let { p -> attempt(p) { sendToRoom(p) } } }
+        until("넘기기") { phones.all { p -> p.engine.rooms().any { it.previous != null } } }
+        repeat(rnd.nextInt(2, 8)) { phones.random(rnd).let { p -> attempt(p) { sendToRoom(p) } } }
+        faulty = false
+        closed = true
+        phones.forEach { it.restart(); it.connect() }
+        repeat(6) { phones.forEach { p -> p.engine.sync(); p.engine.rooms().forEach { p.engine.openRoom(it.id) } } }
+        check(b.room().role == RoomRole.OWNER && a.room().role == RoomRole.MEMBER) { "넘긴 뒤의 역할이 다름" }
+        verifyRoom()
+    }
+
+    /**
+     * 방을 관리하는 일을 고장 속에서 한다: 방장(넘겨받은 b)이 a를 부방장으로 올리고, a가 c를 막고 내보낸 뒤 나간다.
      * 도중에 죽어도 끝까지 가야 하고, 나감의 표시는 한 번씩만 남아야 한다.
      */
     private suspend fun manageRoom() {
-        val (a, b, c) = phones
-        val room = a.engine.rooms().single().id
-        val texts = a.fullRoom(room).filter { it.event == null }.map { it.text }
-        suspend fun act(p: Phone, body: suspend () -> Unit) {
-            // 기록을 쓴 뒤에 죽었으면 다시 할 때는 이미 된 일이라 거절된다.
-            do {
-                val done = online(p) {
-                    try {
-                        body()
-                    } catch (_: NotAllowed) {
-                    }
-                }
-            } while (!done)
-        }
-        suspend fun until(what: String, done: suspend () -> Boolean) {
-            repeat(200) {
-                var ok = false
-                // 묻는 것만으로는 죽지 않는다. 그래도 접속이 끊겨 있을 수 있어 attempt로 감싼다.
-                attempt(phones[0]) { ok = done() }
-                if (ok) return
-                for (p in phones) online(p) { p.engine.sync() }
-                // 서버가 다시 켜지면 다른 폰의 연결은 죽은 것인데, 보낼 것이 없는 폰은 그것을 알 길이 없다. 진짜 앱은 소켓이 끊겨서 안다.
-                if (it % 10 == 9) phones.forEach { p -> p.engine.disconnect() }
-            }
-            val state = ArrayList<String>()
-            for (p in phones) state += "${p.name}: " + p.engine.rooms().map { r -> "${r.joined} ${r.role} ${r.members.map { it.name + if (it.connected) "" else "(끊김)" }}" }
-            error("방 관리: $what 이(가) 끝나지 않음. $state")
-        }
-        suspend fun Phone.who(name: String) = engine.rooms().single().members.single { it.name == name }.id
+        val (v, o, c) = phones
+        val room = o.room().id
+        val texts = o.fullRoom(room).filter { it.event == null }.map { it.text }
         faulty = true
-        act(a) { a.engine.setVice(room, a.who("B"), true) }
-        until("부방장") { b.engine.rooms().single().role == RoomRole.VICE }
-        act(b) { b.engine.muteInRoom(b.engine.rooms().single().id, b.who("C"), true) }
-        act(b) { b.engine.rooms().single().let { r -> r.members.find { it.name == "C" }?.let { b.engine.removeFromRoom(r.id, it.id) } } }
-        until("내보내기") { a.engine.rooms().single().members.none { it.name == "C" } }
-        while (b.engine.rooms().isNotEmpty()) online(b) { b.engine.rooms().firstOrNull()?.let { b.engine.leaveRoom(it.id) } }
-        until("나가기") { a.engine.rooms().single().members.isEmpty() && !c.engine.rooms().single().joined }
+        act(o) { o.engine.setVice(room, o.who("A"), true) }
+        until("부방장") { v.room().role == RoomRole.VICE }
+        act(v) { v.engine.muteInRoom(v.room().id, v.who("C"), true) }
+        act(v) { v.room().let { r -> r.members.find { it.name == "C" }?.let { v.engine.removeFromRoom(r.id, it.id) } } }
+        until("내보내기") { o.room().members.none { it.name == "C" } }
+        // 새 방에서 나가면 이어진 이전 방도 함께 지워진다.
+        while (v.engine.rooms().isNotEmpty()) online(v) { v.engine.rooms().firstOrNull { it.next == null }?.let { v.engine.leaveRoom(it.id) } }
+        until("나가기") { o.room().members.isEmpty() && !c.room().joined }
         faulty = false
         phones.forEach { it.restart(); it.connect() }
         repeat(4) { phones.forEach { it.engine.sync() } }
-        check(b.engine.rooms().isEmpty()) { "나간 방이 돌아옴" }
-        check(!c.engine.rooms().single().joined) { "내보낸 사람이 방에 있음" }
-        val after = a.fullRoom(room)
+        check(v.engine.rooms().isEmpty()) { "나간 방이 돌아옴" }
+        check(!c.room().joined) { "내보낸 사람이 방에 있음" }
+        val after = o.fullRoom(room)
         check(after.filter { it.event == null }.map { it.text } == texts) { "방 관리 뒤에 방의 글이 달라짐" }
         check(after.count { it.event == RoomEvent.LEFT } == 2) { "나감 표시 ${after.count { it.event == RoomEvent.LEFT }}개" }
-        check(after.count { it.event == RoomEvent.JOINED } <= 2) { "들어옴 표시 ${after.count { it.event == RoomEvent.JOINED }}개" }
+        check(after.none { it.event == RoomEvent.JOINED }) { "옮겨 온 방에 들어옴 표시 ${after.count { it.event == RoomEvent.JOINED }}개" }
         for (p in phones) check(p.undecryptable == 0) { "${p.name}: 방 관리 뒤에 풀지 못한 메시지" }
     }
 
@@ -454,6 +487,7 @@ private class Scenario(seed: Int) : AutoCloseable {
         verify()
         verifyPhotos()
         verifyRoom()
+        closeRoom()
         manageRoom()
         removeOne()
         tally.room = roomSent.size
