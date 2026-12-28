@@ -259,14 +259,85 @@ class CoreTest {
         val data = randomBytes(Limits.SLOT_SIZE)
         assertEquals(Response.Ok, a.ask(Request.VaultWrite(tag, Id(randomBytes(Limits.TAG)), listOf(SlotData(9, data)))))
         assertTrue(onDisk(data.copyOf(64)).isNotEmpty())
+        val groupTag = (a.ask(Request.GroupVault(Request.VaultHead)) as Response.Vault).tag
+        val groupData = randomBytes(Limits.SLOT_SIZE)
+        assertEquals(Response.Ok, a.ask(Request.GroupVault(Request.VaultWrite(groupTag, Id(randomBytes(Limits.TAG)), listOf(SlotData(2047, groupData))))))
+        assertEquals(listOf("groups.bin"), onDisk(groupData.copyOf(64)).map { it.fileName.toString() })
         val vault = core.members.vault(a.member)
+        val groupVault = core.members.groupVault(a.member)
         core.remove(a.member)
         assertTrue(a.kicked)
         assertEquals(Response.Refused, a.ask(Request.VaultHead))
+        assertEquals(Response.Refused, a.ask(Request.GroupVault(Request.VaultHead)))
         assertTrue(core.members.list().isEmpty())
         assertEquals(emptyList<Path>(), onDisk(data.copyOf(64)))
+        assertEquals(emptyList<Path>(), onDisk(groupData.copyOf(64)))
         // 지우기 직전에 꺼내 둔 보관함으로도 비운 자리에 쓸 수 없다.
         assertThrows<IllegalStateException> { vault.write(vault.tag, tag, listOf(SlotData(9, data))) }
+        assertThrows<IllegalStateException> { groupVault.write(groupVault.tag, tag, listOf(SlotData(9, data))) }
+    }
+
+    @Test
+    @DisplayName("그룹용 보관함은 1:1용과 표식도 칸도 따로다")
+    fun groupVaultIsSeparate() {
+        val a = Client().apply { auth() }
+        val b = Client().apply { auth() }
+        fun tag(c: Client, group: Boolean) = (c.ask(if (group) Request.GroupVault(Request.VaultHead) else Request.VaultHead) as Response.Vault).tag
+        fun read(c: Client, group: Boolean, slot: Int) =
+            (c.ask(Request.VaultRead(listOf(slot)).let { if (group) Request.GroupVault(it) else it }) as Response.Vault).slots.single().data
+        val direct = tag(a, false)
+        val group = tag(a, true)
+        val others = listOf(tag(b, false), tag(b, true))
+        val mine = read(a, false, 5)
+        val next = Id(randomBytes(Limits.TAG))
+        val data = List(3) { randomBytes(Limits.SLOT_SIZE) }
+        // 같은 칸 번호에 써도 다른 보관함은 그대로다
+        assertEquals(Response.Ok, a.ask(Request.GroupVault(Request.VaultWrite(group, next, listOf(SlotData(5, data[0]), SlotData(2047, data[1]))))))
+        assertEquals(direct, tag(a, false))
+        assertEquals(next, tag(a, true))
+        assertArrayEquals(mine, read(a, false, 5))
+        assertArrayEquals(data[0], read(a, true, 5))
+        assertArrayEquals(data[1], read(a, true, 2047))
+        assertEquals(others, listOf(tag(b, false), tag(b, true)))
+        // 한쪽의 표식으로 다른 쪽에 쓰지 못한다
+        assertTrue(a.ask(Request.VaultWrite(next, Id(randomBytes(Limits.TAG)), listOf(SlotData(5, data[2])))) is Response.VaultConflict)
+        assertTrue(a.ask(Request.GroupVault(Request.VaultWrite(direct, Id(randomBytes(Limits.TAG)), listOf(SlotData(5, data[2]))))) is Response.VaultConflict)
+        // 칸 수는 보관함마다 다르다
+        assertEquals(Response.Refused, a.ask(Request.VaultRead(listOf(512))))
+        assertEquals(Response.Refused, a.ask(Request.GroupVault(Request.VaultRead(listOf(2048)))))
+        assertEquals(Response.Refused, a.ask(Request.GroupVault(Request.VaultWrite(next, direct, listOf(SlotData(2048, data[2]))))))
+        assertEquals(Response.Refused, a.ask(Request.GroupVault(Request.Listen(emptyList()))))
+        // 잠긴 연결은 그룹용 보관함도 쓰지 못한다
+        assertEquals(Response.Refused, a.again().apply { device() }.ask(Request.GroupVault(Request.VaultHead)))
+        // 서버를 다시 켜도 둘 다 그대로다
+        core.close()
+        start()
+        val again = a.again().apply { device() }
+        assertTrue(again.unlock(a.verifier) is Response.Unlocked)
+        assertEquals(direct, tag(again, false))
+        assertEquals(next, tag(again, true))
+        assertArrayEquals(data[1], read(again, true, 2047))
+    }
+
+    @Test
+    @DisplayName("그룹용 보관함이 없던 서버를 새 버전으로 열면 만들어지고, 있던 보관함은 그대로다")
+    fun addsGroupVaultsToOldServer() {
+        val a = Client().apply { auth() }
+        val tag = (a.ask(Request.VaultHead) as Response.Vault).tag
+        val next = Id(randomBytes(Limits.TAG))
+        val data = randomBytes(Limits.SLOT_SIZE)
+        assertEquals(Response.Ok, a.ask(Request.VaultWrite(tag, next, listOf(SlotData(9, data)))))
+        core.close()
+        Files.delete(dir.resolve("groups.bin"))
+        start()
+        assertEquals(8 * GroupVaults.SEAT, Files.size(dir.resolve("groups.bin")))
+        val again = a.again().apply { device() }
+        assertTrue(again.unlock(a.verifier) is Response.Unlocked)
+        val vault = again.ask(Request.VaultRead(listOf(9))) as Response.Vault
+        assertEquals(next, vault.tag)
+        assertArrayEquals(data, vault.slots.single().data)
+        val group = (again.ask(Request.GroupVault(Request.VaultHead)) as Response.Vault).tag
+        assertEquals(Response.Ok, again.ask(Request.GroupVault(Request.VaultWrite(group, tag, listOf(SlotData(0, data))))))
     }
 
     @Test
@@ -581,11 +652,26 @@ class CoreTest {
         FileChannel.open(file, StandardOpenOption.READ).use { it.readAt(seat * Seats.SEAT, LockFile.SIZE) }
 
     /** 서버 폴더에서 [data]가 들어 있는 파일. */
+    /** 그룹용 보관함 파일은 자리를 다 만들면 800 MB라 나눠 읽는다. */
+    private fun contains(file: Path, needle: String): Boolean {
+        val buf = ByteArray(8 shl 20)
+        var tail = ""
+        Files.newInputStream(file).use { input ->
+            while (true) {
+                val n = input.readNBytes(buf, 0, buf.size)
+                if (n == 0) return false
+                val text = tail + String(buf, 0, n, Charsets.ISO_8859_1)
+                if (needle in text) return true
+                tail = text.takeLast(needle.length - 1)
+            }
+        }
+    }
+
     private fun onDisk(data: ByteArray): List<Path> {
         val needle = data.toString(Charsets.ISO_8859_1)
         return Files.walk(dir).use { s -> s.toList() }.filter {
             // 사진 자리는 크고, 이 시험들에서는 쓰지 않는다.
-            Files.isRegularFile(it) && it.fileName.toString() != "photos.bin" && needle in Files.readAllBytes(it).toString(Charsets.ISO_8859_1)
+            Files.isRegularFile(it) && it.fileName.toString() != "photos.bin" && contains(it, needle)
         }
     }
 
@@ -596,7 +682,7 @@ class CoreTest {
         val before = files()
         repeat(3) { Client().auth() }
         assertEquals(before, files())
-        assertEquals(listOf("mail.db", "mail.db-journal", "members.db", "members.db-journal", "parcels.bin", "parcels.db", "parcels.db-journal", "photos.bin", "seats.bin"), before)
+        assertEquals(listOf("groups.bin", "mail.db", "mail.db-journal", "members.db", "members.db-journal", "parcels.bin", "parcels.db", "parcels.db-journal", "photos.bin", "seats.bin"), before)
     }
 
     @Test
