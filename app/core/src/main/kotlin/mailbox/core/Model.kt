@@ -146,7 +146,62 @@ interface EngineEvents {
 
     /** 비밀번호를 바꾸다 끊겼는데, 다시 연결해 보니 바뀌었거나 그대로다. */
     fun onPasswordSettled(changed: Boolean) {}
+
+    /** 방의 참여자 [member]가 보낸 것을 풀 수 없거나 형식에 맞지 않아 버렸다. */
+    fun onRoomUndecryptable(room: Long, member: Long) {}
+
+    /** 방의 명단, 권한, 연결 상태가 바뀌었다. */
+    fun onRoomChanged(room: Long) {}
+    fun onRoomMessage(message: RoomText) {}
+
+    /** 내가 쓴 글이 받을 사람 모두의 우편함에 들어갔다. */
+    fun onRoomStatus(room: Long, message: Id, status: Status) {}
+
+    /** 연락처가 나를 방에 초대했다. [Engine.roomInvites]로 본다. */
+    fun onRoomInvite() {}
 }
+
+/** 여러 사람이 함께 쓰는 방. */
+class Room(
+    val id: Long,
+    val name: String,
+    /** 내가 이 방에서 쓰는 이름. */
+    val myName: String,
+    /** 방의 기록을 받았다. 그 전에는 명단을 모르고 글을 쓸 수 없다. */
+    val joined: Boolean,
+    val owner: Boolean,
+    /** 다른 사람을 들일 수 있다. */
+    val canInvite: Boolean,
+    /** 나를 뺀 참여자. */
+    val members: List<RoomPerson>,
+    val lastTime: Long,
+    val unread: Int,
+    /** 오늘 받을 수 있는 양을 넘겨 나머지를 우편함에 두었다. 다음 날 접속하면 받는다. */
+    val held: Boolean,
+)
+
+class RoomPerson(
+    val id: Long,
+    val name: String,
+    /** 아직 이 사람과 연결하는 중이면 false. 내 글은 연결될 때까지 7일 동안 기다린다. */
+    val connected: Boolean,
+    val owner: Boolean,
+)
+
+/** 연락처 [contact]가 보낸 방 초대. [members]는 그때 방에 있던 사람 수다. */
+class RoomInvite(val id: Long, val contact: Long, val room: String, val members: Int)
+
+/** 방에 쓴 글. [sender]는 [RoomPerson.id]이고 내 글이면 0이다. */
+class RoomText(
+    val id: Id,
+    val room: Long,
+    val sender: Long,
+    val status: Status,
+    val time: Long,
+    val text: String,
+    /** 이 글 바로 앞에 이 사람이 쓴 글 가운데 받지 못한 것이 있다. */
+    val missingBefore: Boolean,
+)
 
 enum class PasswordChange {
     CHANGED,

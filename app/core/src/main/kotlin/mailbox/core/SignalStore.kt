@@ -45,6 +45,9 @@ internal class SignalWork(private val db: Db, private val store: LocalStore, pri
     fun cipher() = SessionCipher(this, LOCAL, address)
     fun builder() = SessionBuilder(this, address, LOCAL)
 
+    /** 방금 푼 첫 인사에 든 상대의 신원 키. 이미 알던 상대면 null. */
+    val newIdentity: IdentityKey? get() = peerIdentity
+
     /** 반드시 [Db.tx] 안에서 부른다. */
     fun save() {
         session?.let { db.run("INSERT OR REPLACE INTO session(contact, record) VALUES(?, ?)", contact, it.serialize()) }

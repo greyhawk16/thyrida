@@ -6,7 +6,9 @@ import mailbox.protocol.Id
 import mailbox.protocol.MalformedException
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.InvalidKeyException
+import mailbox.core.group.compareBytes
 import org.signal.libsignal.protocol.ecc.ECKeyPair
+import org.signal.libsignal.protocol.ecc.ECPrivateKey
 import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.kdf.HKDF
 import org.signal.libsignal.protocol.kem.KEMKeyPair
@@ -31,6 +33,20 @@ internal class Invites(
 ) {
     /** 연결에 쓸 키를 만들어 저장하고, 서버에 올릴 것을 줄 세운다. */
     fun offer(name: String, secret: ByteArray, phrase: Phrase?): Invite {
+        val invite = db.tx { host(name, secret, phrase, null, null) }
+        probe.at(Step.INVITE_SAVED)
+        return invite
+    }
+
+    /**
+     * 방의 참여자가 나와 연결할 때 쓸 초대를 만든다. [member]가 있으면 그 사람만 쓸 수 있고, 없으면 그 방의 누구나 하나씩 쓴다.
+     * 반드시 [Db.tx] 안에서 부른다.
+     */
+    fun host(secret: ByteArray, room: Long, member: Long?) {
+        host("", secret, null, room, member)
+    }
+
+    private fun host(name: String, secret: ByteArray, phrase: Phrase?, room: Long?, member: Long?): Invite {
         val channel = InviteChannel(secret)
         val number = 1 + random.nextInt(0xffffff - 1)
         val identity = store.identity
@@ -52,15 +68,12 @@ internal class Invites(
             .blob(kemPair.publicKey.serialize()).blob(kyber.signature)
             .done()
         val fingerprint = fingerprint(identity.publicKey)
-        db.tx {
-            db.run(
-                "INSERT INTO invite(id, state, secret, created, fingerprint, name, prekey, signed, kyber, phrase) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                number.toLong(), InviteState.OFFERED.name, secret, now, fingerprint, name,
-                pre.serialize(), signed.serialize(), kyber.serialize(), phrase?.bits,
-            )
-            store.queue(number.toLong(), channel.toGuest, channel.seal(Kind.OFFER, channel.toGuest, offer))
-        }
-        probe.at(Step.INVITE_SAVED)
+        db.run(
+            "INSERT INTO invite(id, state, secret, created, fingerprint, name, prekey, signed, kyber, phrase, room, room_member) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            number.toLong(), InviteState.OFFERED.name, secret, now, fingerprint, name,
+            pre.serialize(), signed.serialize(), kyber.serialize(), phrase?.bits, room, member,
+        )
+        store.queue(number.toLong(), channel.toGuest, channel.seal(Kind.OFFER, channel.toGuest, offer))
         return Invite(secret, fingerprint)
     }
 
@@ -80,19 +93,21 @@ internal class Invites(
     fun accept(invite: Invite, name: String): InviteCheck {
         val found = inspect(invite)
         if (found == InviteCheck.New || found is InviteCheck.Known) {
-            db.tx {
-                db.run(
-                    "INSERT INTO invite(id, state, secret, created, fingerprint, name) VALUES(?, ?, ?, ?, ?, ?)",
-                    (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint ?: ByteArray(0), name,
-                )
-            }
+            db.tx { guest(invite, name, null, null) }
             probe.at(Step.INVITE_SAVED)
         }
         return found
     }
 
+    /** 방의 참여자 [member]가 만든 초대로 그와 연결하기 시작한다. 지문은 그의 명함에 있는 신원 키의 것이다. 반드시 [Db.tx] 안에서 부른다. */
+    fun guest(invite: Invite, name: String, room: Long?, member: Long?) = db.run(
+        "INSERT INTO invite(id, state, secret, created, fingerprint, name, room, room_member) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+        (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint ?: ByteArray(0), name, room, member,
+    )
+
+    /** 방에서 쓰는 초대는 사용자가 만든 것이 아니므로 보여 주지 않는다. */
     fun pending(): List<PendingInvite> =
-        store.invites().filter { it.state == InviteState.OFFERED || it.state == InviteState.WAITING }.map {
+        store.invites().filter { it.room == null && (it.state == InviteState.OFFERED || it.state == InviteState.WAITING) }.map {
             val mine = it.state == InviteState.OFFERED
             PendingInvite(
                 it.id, it.name, it.created,
@@ -158,7 +173,7 @@ internal class Invites(
                 return Next.Keep
             }
             env.kind == Kind.WELCOME && row.state == InviteState.GREETED -> acceptWelcome(row, env)
-            env.kind == Kind.HELLO && row.state == InviteState.OFFERED -> acceptHello(row, env)
+            env.kind == Kind.HELLO && row.state == InviteState.OFFERED -> return acceptHello(row, env)
             env.kind == Kind.HELLO && row.state == InviteState.JOINED -> return repeatedHello(row, env)
         }
         return Next.Delete
@@ -171,7 +186,12 @@ internal class Invites(
             val bundle = decodeOffer(payload)
             if (row.fingerprint != null && !fingerprint(bundle.identityKey).contentEquals(row.fingerprint)) return
             db.tx {
-                val p = store.addPeer(row.name)
+                // 그사이 다른 초대로 이 참여자와 연결했으면 이 초대는 쓰지 않는다.
+                if (row.roomMember != null && store.connection(row.roomMember) != null) {
+                    store.removeInvite(row.id)
+                    return@tx null
+                }
+                val p = store.addPeer(row.name, row.roomMember)
                 val work = SignalWork(db, store, p.id)
                 work.builder().process(bundle)
                 val hello = encrypt(work, address(p))
@@ -179,7 +199,7 @@ internal class Invites(
                 store.queue(row.id, channel.toHost, channel.seal(Kind.HELLO, channel.toHost, hello))
                 store.setInvite(row.id, InviteState.GREETED, p.id)
                 hello
-            }
+            } ?: return
         } catch (_: MalformedException) {
             return
         } catch (_: InvalidKeyException) {
@@ -200,9 +220,13 @@ internal class Invites(
         )
     }
 
-    /** 초대한 사람: 손님의 첫 인사를 받아 연락처를 만들고 내 우편함을 알려 준다. */
-    private fun acceptHello(row: InviteRow, env: Envelope) {
+    /**
+     * 초대한 사람: 손님의 첫 인사를 받아 연락처를 만들고 내 우편함을 알려 준다.
+     * 방의 초대면 손님의 신원 키가 그 방 참여자의 명함과 같아야 한다. 초대만 손에 넣은 사람은 들어오지 못한다.
+     */
+    private fun acceptHello(row: InviteRow, env: Envelope): Next {
         val channel = InviteChannel(row.secret)
+        var next: Next = Next.Delete
         val done = db.tx {
             val p = store.addPeer(row.name)
             val work = SignalWork(db, store, p.id)
@@ -211,16 +235,45 @@ internal class Invites(
                 store.removePeer(p.id)
                 return@tx null
             }
+            if (row.room != null) {
+                val member = roomGuest(row, work.newIdentity)
+                if (member == null || member.id == 0L) {
+                    // 명함을 아직 받지 못한 참여자일 수 있다. 그때는 두었다가 다시 본다.
+                    if (member != null) next = Next.Keep
+                    store.removePeer(p.id)
+                    return@tx null
+                }
+                store.setRoomMemberOf(p.id, member.id)
+            }
             val welcome = encrypt(work, address(p))
             work.save()
             store.setPeerAddress(p.id, theirs.first, theirs.second)
             store.queue(row.id, channel.toGuest, channel.seal(Kind.WELCOME, channel.toGuest, welcome))
             store.joinInvite(row.id, p.id, sha256(env.payload))
             p.id to welcome
-        } ?: return
+        } ?: return next
         probe.sending(done.second)
         probe.at(Step.HELLO_ACCEPTED)
-        events.onContactChanged(done.first)
+        if (row.room == null) events.onContactChanged(done.first) else events.onRoomChanged(row.room)
+        return Next.Delete
+    }
+
+    /**
+     * 방의 초대에 인사한 사람이 누구인지. 그 방의 참여자가 아니거나 이미 연결했으면 null, 아직 명함을 모르면 번호가 0인 사람.
+     * 둘이 서로의 초대로 동시에 연결하던 중이면 번호가 큰 쪽이 만든 초대만 살린다.
+     */
+    private fun roomGuest(row: InviteRow, identity: IdentityKey?): RoomMember? {
+        val key = identity?.serialize() ?: return null
+        val room = store.room(row.room!!) ?: return null
+        val member = store.roomMembers(room.id).find { it.identity?.contentEquals(key) == true }
+            ?: return RoomMember(0, room.id, Id(ByteArray(0)), null, "")
+        if (row.roomMember != null && row.roomMember != member.id) return null
+        val existing = store.connection(member.id) ?: return member
+        val mine = ECPrivateKey(room.key).getPublicKey().serialize()
+        if (existing.mailbox != null || compareBytes(mine, member.number.bytes) < 0) return null
+        for (other in store.invites().filter { it.contact == existing.id }) store.removeInvite(other.id)
+        store.removePeer(existing.id)
+        return member
     }
 
     private fun acceptWelcome(row: InviteRow, env: Envelope) {
@@ -233,7 +286,7 @@ internal class Invites(
             store.finishInvite(row.id, sha256(row.secret))
         }
         probe.at(Step.WELCOME_ACCEPTED)
-        events.onContactChanged(contact)
+        if (row.room == null) events.onContactChanged(contact) else events.onRoomChanged(row.room)
     }
 
     /**
@@ -241,7 +294,8 @@ internal class Invites(
      * 초대를 가졌다는 뜻이고 누가 진짜인지 알 수 없으므로, 확인하지 않은 연결은 취소한다.
      */
     private fun repeatedHello(row: InviteRow, env: Envelope): Next {
-        if (sha256(env.payload).contentEquals(row.helloHash)) return Next.Delete
+        // 방의 초대는 인사한 사람의 신원 키를 명함과 맞춰 보았다. 초대를 전해 준 사람이 다시 써도 연결을 취소하지 않는다.
+        if (sha256(env.payload).contentEquals(row.helloHash) || row.room != null) return Next.Delete
         val contact = row.contact!!
         return if (store.peer(contact)?.verified != false) Next.Delete else Next.Conflict(contact, row.id)
     }
@@ -259,7 +313,10 @@ internal class Invites(
         for (row in store.invites()) {
             val age = now - row.created
             when (row.state) {
-                InviteState.OFFERED, InviteState.WAITING, InviteState.DONE -> if (age > INVITE_MS) db.tx { store.removeInvite(row.id) }
+                // 방의 참여자는 오래 접속하지 않을 수 있으므로 7일을 준다.
+                InviteState.OFFERED, InviteState.WAITING ->
+                    if (age > if (row.room == null) INVITE_MS else Engine.RESEND_MS) db.tx { store.removeInvite(row.id) }
+                InviteState.DONE -> if (age > INVITE_MS) db.tx { store.removeInvite(row.id) }
                 InviteState.JOINED ->
                     if (age > INVITE_MS && store.outgoing().isEmpty()) db.tx { store.removeInvite(row.id) }
                 // 인사는 보냈는데 답이 없다. 초대한 사람이 받지 못했으므로 연락처도 지운다.
@@ -268,7 +325,7 @@ internal class Invites(
                         store.removePeer(row.contact!!)
                         store.removeInvite(row.id)
                     }
-                    events.onContactChanged(row.contact!!)
+                    if (row.room == null) events.onContactChanged(row.contact!!) else events.onRoomChanged(row.room)
                 }
             }
         }

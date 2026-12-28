@@ -123,6 +123,15 @@ internal enum class Kind(val code: Int) {
     WELCOME(7),
     ATTACHMENT(8),
     BURN_ATTACHMENT(9),
+
+    /** 방에 쓴 글. 방 안에서 참여자와 맺은 연결로만 다닌다. */
+    ROOM_TEXT(10),
+
+    /** 방의 권한 기록, 명함, 참여자끼리 연결할 초대. 방 안의 연결로만 다닌다. */
+    ROOM_SYNC(11),
+
+    /** 방 초대와 그 답. 연락처와의 1:1 연결로 다닌다. */
+    ROOM_NOTE(12),
 }
 
 /**

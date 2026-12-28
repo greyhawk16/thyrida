@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
- * 폰 세 대가 무작위로 대화하는 동안 앱, 서버, 연결을 아무 단계에서나 끊는다.
+ * 폰 세 대가 1:1로, 그리고 셋이 함께 있는 방에서 무작위로 대화하는 동안 앱, 서버, 연결을 아무 단계에서나 끊는다.
  * 끝나면 고장을 멈추고 모두 접속시킨 뒤 1a의 통과 기준을 확인한다.
  *
  * `./gradlew :app:harness:test --tests '*KillFuzz*' -Dfuzz.runs=5000 -Dfuzz.seed=1`
@@ -68,6 +68,7 @@ class Tally {
     var normal = 0
     var burn = 0
     var burnReshown = 0
+    var room = 0
     var ciphertexts = 0
 
     operator fun plusAssign(o: Tally) {
@@ -77,12 +78,13 @@ class Tally {
         normal += o.normal
         burn += o.burn
         burnReshown += o.burnReshown
+        room += o.room
         ciphertexts += o.ciphertexts
     }
 
     override fun toString() =
         "앱 강제 종료 ${kills.values.sum()}, 서버 강제 종료 $serverKills, 연결 끊김 $drops, " +
-            "일반 메시지 $normal, burn $burn(다시 보인 것 $burnReshown), 검사한 암호문 $ciphertexts\n단계별 종료: $kills"
+            "일반 메시지 $normal, burn $burn(다시 보인 것 $burnReshown), 방의 글 $room, 검사한 암호문 $ciphertexts\n단계별 종료: $kills"
 }
 
 /** 시드 하나로 정해지는 한 판. */
@@ -117,6 +119,13 @@ private class Scenario(seed: Int) : AutoCloseable {
 
     private val photos = LinkedHashMap<String, SentPhoto>()
 
+    /** 방에 쓴 글. [to]는 쓸 때 보낸 사람이 알던 참여자다. 그 뒤에 들어온 사람은 받지 않아도 된다. */
+    private class RoomSent(val from: Phone, val to: List<Phone>) {
+        var accepted = false
+    }
+
+    private val roomSent = LinkedHashMap<String, RoomSent>()
+
     /** 각자 지운 대화에 있던 말. 다시 나타나면 안 된다. */
     private val gone = phones.associateWith { HashSet<String>() }
 
@@ -126,7 +135,9 @@ private class Scenario(seed: Int) : AutoCloseable {
     init {
         for (p in phones) {
             p.onStep = { step ->
-                if (faulty && rnd.nextInt(70) == 0) {
+                // 방을 만들고 들어오는 단계는 한 판에 몇 번만 지나가므로 더 자주 죽인다.
+                val rare = step.name.startsWith("ROOM_") && step != Step.ROOM_TEXT_MARKED
+                if (faulty && rnd.nextInt(if (rare) 12 else 70) == 0) {
                     tally.kills.merge(step, 1, Int::plus)
                     throw Killed(step)
                 }
@@ -184,9 +195,15 @@ private class Scenario(seed: Int) : AutoCloseable {
         val peer = (phones - p).random(rnd)
         world.now += rnd.nextLong(60_000)
         when (rnd.nextInt(100)) {
-            in 0 until 35 -> online(p) { send(p, peer) }
-            in 35 until 45 -> online(p) { sendPhoto(p, peer) }
-            in 45 until 75 -> online(p) { p.engine.sync() }
+            in 0 until 25 -> online(p) { send(p, peer) }
+            in 25 until 33 -> online(p) { sendPhoto(p, peer) }
+            in 33 until 50 -> online(p) { sendToRoom(p) }
+            in 50 until 58 -> attempt(p) { roomStep(p) }
+            // 방에 들어오는 일도 고장이 나는 동안 끝나도록 자주 진행시킨다.
+            in 58 until 75 -> online(p) {
+                roomStep(p)
+                p.engine.sync()
+            }
             in 75 until 80 -> online(p) { p.contact(peer.name)?.let { p.engine.openConversation(it.id) } }
             in 80 until 84 -> p.contact(peer.name)?.let { p.engine.closeConversation(it.id) }
             in 84 until 89 -> online(p) {
@@ -226,6 +243,75 @@ private class Scenario(seed: Int) : AutoCloseable {
         s.accepted = true
         s.id = id
         s.burn = p.engine.burnMessages(c.id).any { it.id == id }
+    }
+
+    /** 방장은 방을 만들고 연결된 연락처를 들인다. 나머지는 초대가 와 있으면 받아들인다. 접속하지 않아도 된다. */
+    private suspend fun roomStep(p: Phone) {
+        val room = p.engine.rooms().firstOrNull()
+        if (p === phones[0]) {
+            if (room == null) {
+                p.engine.createRoom("방", "A")
+                return
+            }
+            val inside = room.members.map { it.name.lowercase() }
+            p.engine.contacts().filter { it.connected && it.name !in inside }.forEach { p.engine.inviteToRoom(room.id, it.id) }
+        }
+        p.engine.roomInvites().firstOrNull()?.let { p.engine.acceptRoomInvite(it.id, "방", p.name.uppercase()) }
+    }
+
+    private suspend fun sendToRoom(p: Phone) {
+        val room = p.engine.rooms().firstOrNull { it.joined } ?: return
+        p.engine.openRoom(room.id)
+        val to = p.engine.rooms().first().members.map { m -> phones.single { it.name == m.name.lowercase() } }
+        val text = "${p.name}*#${seq++}|" + "z".repeat(if (rnd.nextInt(10) == 0) rnd.nextInt(500, 3_000) else rnd.nextInt(1, 80))
+        val s = RoomSent(p, to)
+        roomSent[text] = s
+        p.engine.sendToRoom(room.id, text)
+        s.accepted = true
+    }
+
+    /** 셋이 모두 방에 들어와 서로 연결될 때까지 돌린다. 고장은 멈춘 뒤다. */
+    private suspend fun settleRoom() {
+        repeat(12) {
+            for (p in phones) {
+                roomStep(p)
+                p.engine.sync()
+                p.engine.rooms().forEach { p.engine.openRoom(it.id) }
+            }
+        }
+    }
+
+    private suspend fun verifyRoom() {
+        val history = phones.associateWith { p ->
+            val room = p.engine.rooms().singleOrNull() ?: error("${p.name}: 방 ${p.engine.rooms().size}개")
+            check(room.joined) { "${p.name}: 방에 들어가지 못함" }
+            check(room.members.map { it.name }.sorted() == (phones - p).map { it.name.uppercase() }) { "${p.name}: 명단 ${room.members.map { it.name }}" }
+            check(room.members.all { it.connected }) { "${p.name}: 연결 안 된 참여자 ${room.members.filter { !it.connected }.map { it.name }}" }
+            check(p.engine.roomInvites().isEmpty()) { "${p.name}: 답하지 않은 방 초대" }
+            val names = room.members.associate { it.id to it.name.lowercase() }
+            p.fullRoom(room.id).map { (if (it.sender == 0L) p.name else names.getValue(it.sender)) to it }
+        }
+        for (p in phones) {
+            val all = history.getValue(p)
+            val twice = all.groupBy { it.second.text }.filterValues { it.size > 1 }.keys
+            check(twice.isEmpty()) { "${p.name}: 방에서 중복 ${twice.map(::label)}" }
+            check(all.none { it.second.missingBefore }) { "${p.name}: 방에서 받지 못한 글이 있다고 나옴" }
+            for ((name, t) in all) check(label(t.text).startsWith("$name*")) { "${p.name}: ${label(t.text)}를 $name 이 썼다고 나옴" }
+            for (q in phones - p) {
+                val order = all.filter { it.first == q.name }.map { number(it.second.text) }
+                check(order == order.sorted()) { "방 ${q.name}->${p.name} 순서 뒤바뀜 $order" }
+            }
+            // 방의 글은 1:1 대화에 나오지 않는다.
+            for (q in phones - p) check(p.fullHistory(q.name).none { it.text in roomSent }) { "${p.name}: 방의 글이 1:1에 나옴" }
+        }
+        for ((text, s) in roomSent) {
+            val mine = history.getValue(s.from).find { it.second.text == text }
+            // 보내는 도중에 끊긴 것은 보관함에 있을 때만 가야 한다.
+            if (!s.accepted && mine == null) continue
+            check(mine != null) { "${label(text)}: 쓴 사람의 방에 없음" }
+            check(mine.second.status == Status.SENT) { "${label(text)}: 쓴 쪽 상태 ${mine.second.status}" }
+            for (q in s.to) check(history.getValue(q).any { it.second.text == text }) { "${label(text)}: ${q.name}에게 유실" }
+        }
     }
 
     private suspend fun sendPhoto(p: Phone, peer: Phone) {
@@ -296,9 +382,12 @@ private class Scenario(seed: Int) : AutoCloseable {
         }
         repeat(rnd.nextInt(60, 260)) { step() }
         settle()
+        settleRoom()
         verify()
         verifyPhotos()
+        verifyRoom()
         removeOne()
+        tally.room = roomSent.size
         tally.normal = sent.values.count { it.burn == false }
         tally.burn = sent.values.count { it.burn == true }
         tally.ciphertexts = world.keys.count

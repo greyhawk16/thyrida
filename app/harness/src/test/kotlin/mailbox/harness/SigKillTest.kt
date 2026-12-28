@@ -111,9 +111,10 @@ class SigKillTest {
                 Engine(JdbcDb(dir.resolve("$n.db")), open.access, events)
             }
             engines.values.forEach { it.connect(LoopbackLink(core, it)) }
-            repeat(3) { engines.values.forEach { it.sync() } }
+            repeat(6) { engines.values.forEach { it.sync() } }
             assertEquals(0, undecryptable)
             var accepted = 0
+            var inRoom = 0
             for (from in names) {
                 val to = names.single { it != from }
                 val engine = engines.getValue(to)
@@ -126,9 +127,26 @@ class SigKillTest {
                 val tried = ledgers.getValue(from).filter { it.startsWith("TRY ") }.map { it.removePrefix("TRY ").toInt() }.toSet()
                 assertEquals(emptyList<Int>(), got - tried, "$from->$to 보내지 않은 것")
                 accepted += ok.size
+
+                // 둘이 함께 있는 방도 같은 기준으로 본다.
+                val room = engine.rooms().single()
+                assertTrue(room.joined && room.members.single().connected, "$to: 방에 들어가지 못함")
+                engine.openRoom(room.id)
+                do { val more = engine.loadOlderInRooms() } while (more)
+                val texts = engine.roomHistory(room.id).filter { it.sender != 0L }
+                assertTrue(texts.none { it.missingBefore }, "$from->$to 방에서 받지 못한 글이 있다고 나옴")
+                val gotInRoom = texts.map { it.text.substringAfter("*#").toInt() }
+                assertEquals(gotInRoom.distinct(), gotInRoom, "$from->$to 방 중복")
+                assertEquals(gotInRoom.sorted(), gotInRoom, "$from->$to 방 순서")
+                val okInRoom = ledgers.getValue(from).filter { it.startsWith("GOK ") }.map { it.removePrefix("GOK ").toInt() }
+                assertEquals(emptyList<Int>(), okInRoom - gotInRoom.toSet(), "$from->$to 방 유실")
+                val triedInRoom = ledgers.getValue(from).filter { it.startsWith("GTRY ") }.map { it.removePrefix("GTRY ").toInt() }.toSet()
+                assertEquals(emptyList<Int>(), gotInRoom - triedInRoom, "$from->$to 방에 쓰지 않은 것")
+                inRoom += okInRoom.size
             }
             assertTrue(accepted > 50, "주고받은 메시지가 너무 적다: $accepted")
-            println("kill -9: 서버 ${kills[0]}, 앱 ${kills[1]} + ${kills[2]}. 메시지 $accepted, 검사한 암호문 ${keys.count}")
+            assertTrue(inRoom > 30, "방에 쓴 글이 너무 적다: $inRoom")
+            println("kill -9: 서버 ${kills[0]}, 앱 ${kills[1]} + ${kills[2]}. 메시지 $accepted, 방의 글 $inRoom, 검사한 암호문 ${keys.count}")
         }
     }
 }

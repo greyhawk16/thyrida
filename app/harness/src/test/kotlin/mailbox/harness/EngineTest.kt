@@ -87,7 +87,11 @@ class EngineTest {
             for (name in listOf("burn_stopped", "photo_week", "photo_rev", "photo_peer", "photo_peer_rev")) db.run("ALTER TABLE contact DROP COLUMN $name")
             db.run("ALTER TABLE invite DROP COLUMN phrase")
             db.run("DROP TABLE photo")
-            for (name in listOf("group_slot", "room", "room_member", "room_record", "room_waiting")) db.run("DROP TABLE $name")
+            for (name in listOf("room_member", "room_sent", "room_got")) db.run("ALTER TABLE contact DROP COLUMN $name")
+            for (name in listOf("room", "room_member")) db.run("ALTER TABLE invite DROP COLUMN $name")
+            for (name in listOf("group_slot", "room", "room_member", "room_record", "room_waiting", "room_known", "room_offer", "room_asked", "room_spare", "room_intro", "note")) {
+                db.run("DROP TABLE $name")
+            }
         }
         a.connect()
         assertEquals(listOf("예전 버전에서 보낸 것"), a.fullHistory("b").map { it.text })
@@ -101,10 +105,35 @@ class EngineTest {
         a.engine.sync()
         assertEquals("새 버전이 받은 것", a.fullHistory("b").last().text)
         assertNotNull(a.engine.photo(a.pictures("b").single(), full = true))
+        val room = a.engine.createRoom("새 방", "가")
+        a.engine.inviteToRoom(room, a.id("b"))
+        b.engine.sync()
+        b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "새 방", "나")
+        repeat(4) {
+            a.engine.sync()
+            b.engine.sync()
+        }
+        assertTrue(a.engine.rooms().single().members.single().connected)
         // 한 번 더 열어도 이미 있는 열을 다시 더하지 않는다.
         a.restart()
         a.connect()
         assertEquals(3, a.fullHistory("b").size)
+    }
+
+    @Test
+    @DisplayName("듣는 우편함이 서버가 들어 주는 수를 넘어도 접속되고, 앞선 연락처와는 그대로 주고받는다")
+    fun moreMailboxesThanServerListensTo() = connected {
+        // 서버는 수를 넘긴 요청을 통째로 거절한다. 그대로 보내면 다시는 접속하지 못한다.
+        a.restart { db ->
+            repeat(Limits.LISTEN_MAX + 20) {
+                db.run("INSERT INTO contact(id, name, my_mailbox, my_key, mailbox, key) VALUES(?, 'x', randomblob(32), randomblob(32), randomblob(32), randomblob(32))", 1_000L + it)
+            }
+        }
+        b.open("a")
+        b.engine.send(b.id("a"), "그래도 받는다")
+        a.connect()
+        assertEquals(listOf("그래도 받는다"), a.fullHistory("b").map { it.text })
+        a.engine.sync()
     }
 
     private val picture = ByteArray(150_000) { (it * 31 / 7).toByte() }

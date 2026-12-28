@@ -33,6 +33,7 @@ import kotlin.io.path.writeText
  * - `TRY n`: n번 메시지를 보내기 시작했다
  * - `OK n`: send가 돌아왔다. 이때부터 잃으면 안 된다
  * - `KEY <나간 암호문>`: 메시지 키 재사용 검사용
+ * - `GTRY n`, `GOK n`: 둘이 함께 있는 방에 쓴 글. 뜻은 위와 같다
  */
 fun main(args: Array<String>) {
     val (dirArg, name, peer) = args
@@ -43,6 +44,7 @@ fun main(args: Array<String>) {
 private fun runBot(dir: Path, name: String, peer: String) {
     val ledgerPath = dir.resolve("$name.ledger")
     val next = if (ledgerPath.exists()) ledgerPath.readLines().count { it.startsWith("TRY ") } else 0
+    val nextInRoom = if (ledgerPath.exists()) ledgerPath.readLines().count { it.startsWith("GTRY ") } else 0
     val ledger = FileOutputStream(ledgerPath.toFile(), true)
     fun note(line: String) = synchronized(ledger) { ledger.write("$line\n".toByteArray()) }
 
@@ -58,6 +60,7 @@ private fun runBot(dir: Path, name: String, peer: String) {
         launch { engine.run { KtorLink.dial(access.url, it) } }
         introduce(engine, dir.resolve("invite"), name, peer)
         var n = next
+        var g = nextInRoom
         while (true) {
             val contact = engine.contacts().find { it.name == peer && it.connected }
             try {
@@ -66,6 +69,13 @@ private fun runBot(dir: Path, name: String, peer: String) {
                     note("TRY $n")
                     engine.send(contact.id, "$name#${n++}")
                     note("OK ${n - 1}")
+                    val room = room(engine, name, peer, contact.id)
+                    if (room != null) {
+                        engine.openRoom(room)
+                        note("GTRY $g")
+                        engine.sendToRoom(room, "$name*#${g++}")
+                        note("GOK ${g - 1}")
+                    }
                 }
             } catch (_: LinkLost) {
                 delay(50)
@@ -75,6 +85,18 @@ private fun runBot(dir: Path, name: String, peer: String) {
             delay(10)
         }
     }
+}
+
+/** 이름이 앞선 쪽이 방을 만들어 상대를 초대한다. 상대가 명단에 있어야 방 번호를 돌려준다. 그때부터 쓴 글은 상대에게 가야 한다. */
+private suspend fun room(engine: Engine, name: String, peer: String, contact: Long): Long? {
+    engine.roomInvites().firstOrNull()?.let { engine.acceptRoomInvite(it.id, "방", name) }
+    val room = engine.rooms().firstOrNull()
+    if (room == null) {
+        if (name < peer) engine.createRoom("방", name)
+        return null
+    }
+    if (name < peer && room.members.isEmpty()) engine.inviteToRoom(room.id, contact)
+    return room.id.takeIf { room.joined && room.members.isNotEmpty() }
 }
 
 /** 서버가 죽어 있으면 살아날 때까지 되풀이한다. 맞는 비밀번호라 횟수는 쌓이지 않는다. */
