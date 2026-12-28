@@ -2,7 +2,7 @@
 
 English | [한국어](README-KO.md)
 
-This creates one server in the AWS Seoul region. Run all commands in a terminal on your own computer.
+This creates one server in the AWS Seoul region. Run all commands in a terminal on your own computer: the built-in terminal on Mac and Linux, PowerShell on Windows 10 and 11. Where the commands differ, both are shown. Where there is only one, it is the same everywhere.
 
 ## Before you start
 
@@ -26,6 +26,24 @@ brew install hashicorp/tap/terraform
 aws --version && session-manager-plugin --version && terraform version
 ```
 
+On Windows, open PowerShell from the Start menu (Terminal on Windows 11) and install them with `winget`. If it asks you to agree to the terms the first time, type `Y`. If a window asks for permission to install, allow it.
+
+```
+winget install -e --id Git.Git
+winget install -e --id Amazon.AWSCLI
+winget install -e --id Amazon.SessionManagerPlugin
+winget install -e --id Hashicorp.Terraform
+```
+
+Then **open a new PowerShell window** and check the versions. The old window cannot find the commands you just installed.
+
+```
+git --version
+aws --version
+session-manager-plugin --version
+terraform version
+```
+
 ## 1. Create a deployment user
 
 Use the root user only for this step. Root must have MFA turned on. Do not create access keys for root.
@@ -47,6 +65,8 @@ This user can delete or connect to only what is tagged `Project=mailbox`, and ca
 
 ## 2. Create the server
 
+Mac, Linux:
+
 ```
 git clone https://github.com/greyhawk16/thyrida
 cd thyrida/infra
@@ -57,7 +77,19 @@ terraform init
 terraform apply
 ```
 
-When `aws login` opens a browser, sign in as `mailbox-deploy`. The `eval` line lends the permissions you signed in with to this terminal for a short time. Check that the output of `aws sts get-caller-identity` ends in `:user/mailbox-deploy`. If it ends in `:root`, stop and sign in again. If you are told along the way that your credentials have expired, run the `eval` line again. If that does not help, start again from `aws login`.
+Windows (PowerShell):
+
+```
+git clone https://github.com/greyhawk16/thyrida
+cd thyrida\infra
+aws login --profile mailbox --region ap-northeast-2
+aws configure export-credentials --profile mailbox --format powershell | Out-String | Invoke-Expression
+aws sts get-caller-identity --query Arn
+terraform init
+terraform apply
+```
+
+When `aws login` opens a browser, sign in as `mailbox-deploy`. The line with `export-credentials` lends the permissions you signed in with to this terminal for a short time. Check that the output of `aws sts get-caller-identity` ends in `:user/mailbox-deploy`. If it ends in `:root`, stop and sign in again. If you are told along the way that your credentials have expired, run the line with `export-credentials` again. If that does not help, start again from `aws login`.
 
 When the list of things to create appears, check that it says `Plan: 14 to add, 0 to change, 0 to destroy` and type `yes`. At the end you get the server's address (`address`) and the command to connect (`connect`). It takes a few more minutes for the server to be ready.
 
@@ -65,14 +97,14 @@ When the list of things to create appears, check that it says `Plan: 14 to add, 
 
 ## 3. Invite people
 
-Connect with the command shown under `connect`, then run:
+Connect with the command shown under `connect`, then run the commands below. From here on you are inside the server, so the commands are the same on Windows.
 
 ```
 msgctl status
 msgctl invite
 ```
 
-You get a QR code and a nine-word phrase. On the phone, open the app and scan the QR code or type in the phrase. They are the same invite, so only one of them can be used, once, within 24 hours. Create a new invite for each person.
+You get a QR code and a nine-word phrase. On the phone, open the app and scan the QR code or type in the phrase. They are the same invite, so only one of them can be used, once, within 24 hours. Create a new invite for each person. If the QR code looks broken, use the phrase.
 
 - Show the QR code in person, or read the phrase out over the phone. Whoever uses it first joins.
 - App 0.25 and later can join only a server that is 0.1.7 or later. If joining is refused, check the server version with `msgctl status` first.
@@ -129,6 +161,8 @@ These should stay off:
 
 This erases every member's chats and cannot be undone. Work in the folder you created the server from, the one that holds `terraform.tfstate`. The fixed IP and the disk are locked against accidental deletion, so unlock them first.
 
+Mac, Linux:
+
 ```
 cd thyrida/infra
 sed -i.bak 's/prevent_destroy = true/prevent_destroy = false/' main.tf
@@ -140,15 +174,39 @@ aws sts get-caller-identity --query Arn
 terraform destroy
 ```
 
-- The `sed` line removes the two locks in `main.tf` and keeps the original as `main.tf.bak`. The next line should print `prevent_destroy = false` twice.
-- The lines from `unset` to `eval` drop old credentials and sign in again. When `aws login` opens the browser, sign in as `mailbox-deploy`. Check that the line after that prints a result ending in `:user/mailbox-deploy`.
-- `terraform destroy` lists what it will delete. Check that it says `0 to add, 0 to change`, then type `yes`. It is finished only when it prints `Destroy complete!`. If you see `ExpiredToken`, start again from the `unset` line.
+Windows (PowerShell):
+
+```
+cd thyrida\infra
+Copy-Item main.tf main.tf.bak
+$file = "$PWD\main.tf"
+[IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace('prevent_destroy = true', 'prevent_destroy = false'))
+Select-String prevent_destroy main.tf
+Remove-Item Env:AWS_ACCESS_KEY_ID, Env:AWS_SECRET_ACCESS_KEY, Env:AWS_SESSION_TOKEN -ErrorAction SilentlyContinue
+aws login --profile mailbox --region ap-northeast-2
+aws configure export-credentials --profile mailbox --format powershell | Out-String | Invoke-Expression
+aws sts get-caller-identity --query Arn
+terraform destroy
+```
+
+- The `sed` line (on Windows, the lines from `Copy-Item` to `WriteAllText`) removes the two locks in `main.tf` and keeps the original as `main.tf.bak`. The next line should print `prevent_destroy = false` twice.
+- The lines from `unset` (on Windows, `Remove-Item`) to the one with `export-credentials` drop old credentials and sign in again. When `aws login` opens the browser, sign in as `mailbox-deploy`. Check that the line after that prints a result ending in `:user/mailbox-deploy`.
+- `terraform destroy` lists what it will delete. Check that it says `0 to add, 0 to change`, then type `yes`. It is finished only when it prints `Destroy complete!`. If you see `ExpiredToken`, start again from the `unset` line (on Windows, `Remove-Item`).
 
 Once everything is deleted, restore `main.tf`. It should print `prevent_destroy = true` twice. If you skip this, the next server you create is not protected against accidental deletion.
+
+Mac, Linux:
 
 ```
 mv main.tf.bak main.tf
 grep prevent_destroy main.tf
+```
+
+Windows (PowerShell):
+
+```
+Move-Item -Force main.tf.bak main.tf
+Select-String prevent_destroy main.tf
 ```
 
 Finally, check two things.

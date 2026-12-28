@@ -2,7 +2,7 @@
 
 [English](README.md) | 한국어
 
-AWS 서울 리전에 서버 한 대를 만든다. 명령은 모두 내 컴퓨터의 터미널에서 실행한다.
+AWS 서울 리전에 서버 한 대를 만든다. 명령은 모두 내 컴퓨터의 터미널에서 실행한다. Mac과 Linux는 기본 터미널을, 윈도우 10과 11은 PowerShell을 쓴다. 명령이 다른 곳에는 둘 다 적었고, 하나만 있으면 어디서나 같다.
 
 ## 시작하기 전에
 
@@ -26,6 +26,24 @@ brew install hashicorp/tap/terraform
 aws --version && session-manager-plugin --version && terraform version
 ```
 
+윈도우에서는 시작 메뉴에서 PowerShell(윈도우 11은 터미널)을 열고 `winget`으로 설치한다. 처음 쓸 때 약관에 동의하는지 물으면 `Y`를 입력하고, 설치를 허용할지 묻는 창이 뜨면 허용한다.
+
+```
+winget install -e --id Git.Git
+winget install -e --id Amazon.AWSCLI
+winget install -e --id Amazon.SessionManagerPlugin
+winget install -e --id Hashicorp.Terraform
+```
+
+설치가 끝나면 **PowerShell 창을 새로 열고** 버전을 본다. 쓰던 창에서는 방금 설치한 명령을 찾지 못한다.
+
+```
+git --version
+aws --version
+session-manager-plugin --version
+terraform version
+```
+
 ## 1. 배포용 계정 만들기
 
 루트 사용자는 이 단계에서만 쓴다. 루트에 MFA가 걸려 있어야 하고, 루트의 액세스 키는 만들지 않는다.
@@ -47,6 +65,8 @@ aws --version && session-manager-plugin --version && terraform version
 
 ## 2. 서버 만들기
 
+Mac, Linux:
+
 ```
 git clone https://github.com/greyhawk16/thyrida
 cd thyrida/infra
@@ -57,7 +77,19 @@ terraform init
 terraform apply
 ```
 
-`aws login`이 브라우저를 열면 `mailbox-deploy`로 로그인한다. `eval` 줄은 로그인한 권한을 이 터미널에만 잠깐 빌려준다. 마지막 줄의 결과가 `:user/mailbox-deploy`로 끝나는지 본다. `:root`면 멈추고 다시 로그인한다. 도중에 권한이 만료됐다고 나오면 `eval` 줄을, 그래도 안 되면 `aws login`부터 다시 한다.
+윈도우(PowerShell):
+
+```
+git clone https://github.com/greyhawk16/thyrida
+cd thyrida\infra
+aws login --profile mailbox --region ap-northeast-2
+aws configure export-credentials --profile mailbox --format powershell | Out-String | Invoke-Expression
+aws sts get-caller-identity --query Arn
+terraform init
+terraform apply
+```
+
+`aws login`이 브라우저를 열면 `mailbox-deploy`로 로그인한다. `export-credentials`가 든 줄은 로그인한 권한을 이 터미널에만 잠깐 빌려준다. `aws sts get-caller-identity`의 결과가 `:user/mailbox-deploy`로 끝나는지 본다. `:root`면 멈추고 다시 로그인한다. 도중에 권한이 만료됐다고 나오면 `export-credentials`가 든 줄을, 그래도 안 되면 `aws login`부터 다시 한다.
 
 만들 것의 목록이 나오면 `Plan: 14 to add, 0 to change, 0 to destroy`인지 확인하고 `yes`를 입력한다. 끝나면 서버 주소(`address`)와 접속 명령(`connect`)이 나온다. 서버가 준비되기까지 몇 분 더 걸린다.
 
@@ -65,14 +97,14 @@ terraform apply
 
 ## 3. 초대하기
 
-`connect`에 나온 명령으로 접속한 뒤:
+`connect`에 나온 명령으로 접속한 뒤 아래를 실행한다. 접속한 다음부터는 서버 안이라 윈도우에서도 명령이 같다.
 
 ```
 msgctl status
 msgctl invite
 ```
 
-QR과 9단어 문구가 나온다. 폰에서 앱을 열고 QR을 비추거나 문구를 입력한다. 둘은 같은 초대라 하나만 쓸 수 있고, 24시간 동안 한 번만 쓸 수 있다. 사람마다 새로 만든다.
+QR과 9단어 문구가 나온다. 폰에서 앱을 열고 QR을 비추거나 문구를 입력한다. 둘은 같은 초대라 하나만 쓸 수 있고, 24시간 동안 한 번만 쓸 수 있다. 사람마다 새로 만든다. QR이 깨져 보이면 문구를 쓴다.
 
 - QR과 문구는 만나서 보여 주거나 전화로 불러 준다. 먼저 쓴 사람이 가입한다.
 - 앱 0.25부터는 서버가 0.1.7 이상이어야 가입할 수 있다. 가입이 거절되면 `msgctl status`로 서버 버전을 먼저 본다.
@@ -129,6 +161,8 @@ sudo dnf upgrade --releasever=latest -y && sudo reboot
 
 모든 가입자의 대화가 사라지고 되돌릴 수 없다. 서버를 만들 때 쓴 폴더, 곧 `terraform.tfstate`가 있는 곳에서 한다. 실수로 지우지 않도록 고정 IP와 디스크를 잠가 두었으므로 먼저 푼다.
 
+Mac, Linux:
+
 ```
 cd thyrida/infra
 sed -i.bak 's/prevent_destroy = true/prevent_destroy = false/' main.tf
@@ -140,15 +174,39 @@ aws sts get-caller-identity --query Arn
 terraform destroy
 ```
 
-- `sed` 줄이 `main.tf`의 잠금 두 곳을 푼다. 원래 파일은 `main.tf.bak`으로 남긴다. 다음 줄에 `prevent_destroy = false`가 두 번 나와야 한다.
-- `unset`부터 `eval`까지는 예전 권한을 지우고 새로 로그인한다. `aws login`이 브라우저를 열면 `mailbox-deploy`로 로그인한다. 그다음 줄의 결과가 `:user/mailbox-deploy`로 끝나는지 본다.
-- `terraform destroy`가 지울 것의 목록을 보여 준다. `0 to add, 0 to change`인지 확인하고 `yes`를 입력한다. `Destroy complete!`가 나와야 끝난 것이다. `ExpiredToken`이 나오면 `unset` 줄부터 다시 한다.
+윈도우(PowerShell):
+
+```
+cd thyrida\infra
+Copy-Item main.tf main.tf.bak
+$file = "$PWD\main.tf"
+[IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace('prevent_destroy = true', 'prevent_destroy = false'))
+Select-String prevent_destroy main.tf
+Remove-Item Env:AWS_ACCESS_KEY_ID, Env:AWS_SECRET_ACCESS_KEY, Env:AWS_SESSION_TOKEN -ErrorAction SilentlyContinue
+aws login --profile mailbox --region ap-northeast-2
+aws configure export-credentials --profile mailbox --format powershell | Out-String | Invoke-Expression
+aws sts get-caller-identity --query Arn
+terraform destroy
+```
+
+- `sed` 줄(윈도우는 `Copy-Item`부터 `WriteAllText`까지)이 `main.tf`의 잠금 두 곳을 푼다. 원래 파일은 `main.tf.bak`으로 남긴다. 다음 줄에 `prevent_destroy = false`가 두 번 나와야 한다.
+- `unset`(윈도우는 `Remove-Item`)부터 `export-credentials`가 든 줄까지는 예전 권한을 지우고 새로 로그인한다. `aws login`이 브라우저를 열면 `mailbox-deploy`로 로그인한다. 그다음 줄의 결과가 `:user/mailbox-deploy`로 끝나는지 본다.
+- `terraform destroy`가 지울 것의 목록을 보여 준다. `0 to add, 0 to change`인지 확인하고 `yes`를 입력한다. `Destroy complete!`가 나와야 끝난 것이다. `ExpiredToken`이 나오면 `unset`(윈도우는 `Remove-Item`) 줄부터 다시 한다.
 
 다 지웠으면 `main.tf`를 원래대로 되돌린다. `prevent_destroy = true`가 두 번 나오면 된다. 되돌리지 않으면 다음에 만든 서버는 실수로 지워도 막아 주지 않는다.
+
+Mac, Linux:
 
 ```
 mv main.tf.bak main.tf
 grep prevent_destroy main.tf
+```
+
+윈도우(PowerShell):
+
+```
+Move-Item -Force main.tf.bak main.tf
+Select-String prevent_destroy main.tf
 ```
 
 끝으로 확인한다.
