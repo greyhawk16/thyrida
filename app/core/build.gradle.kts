@@ -8,4 +8,8 @@ dependencies {
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.ktor.client.websockets)
+    // 시험은 harness의 서버와 JDBC를 빌려 쓴다. 앱에는 들어가지 않는다.
+    testImplementation(project(":app:harness"))
+    testImplementation(libs.junit)
+    testRuntimeOnly(libs.junit.launcher)
 }

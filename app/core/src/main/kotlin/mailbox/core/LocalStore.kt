@@ -46,6 +46,18 @@ internal class InviteRow(
 
 internal class Outgoing(val id: Long, val mailbox: Id, val body: ByteArray)
 
+/**
+ * 방 하나. [id]는 폰 안에서만 쓰는 번호이고 연락처 번호와 겹치지 않는다. 그룹용 보관함의 글에는 이 번호를 적는다.
+ * [number]는 방 번호(첫 기록의 해시), [key]는 이 방에서만 쓰는 내 서명 키, [previous]는 닫혀서 이 방으로 이어진 방이다.
+ */
+internal class RoomRow(val id: Long, val number: Id, val name: String, val key: ByteArray, val myName: String, val previous: Long?)
+
+/** 방의 참여자. [number]는 그 사람이 이 방에서 쓰는 서명 키의 공개 키다. */
+internal class RoomMember(val id: Long, val room: Long, val number: Id, val identity: ByteArray?, val name: String)
+
+/** 보관함에는 썼지만 [member]에게는 아직 보내지 못한 내 글. [slot]은 첫 조각이 있는 칸이다. */
+internal class Waiting(val room: Long, val id: Id, val member: Long, val slot: Int, val time: Long)
+
 /** 폰 DB의 표와 읽고 쓰는 함수. 대화 내용은 어떤 표에도 넣지 않는다. */
 internal class LocalStore(val db: Db, val vaultKey: Secret) {
     val identity: IdentityKeyPair
@@ -221,8 +233,59 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
     fun sent(outgoing: Long) = db.run("DELETE FROM outgoing WHERE id = ?", outgoing)
 
+    // 방
+
+    fun rooms(): List<RoomRow> = selectRooms("")
+    fun room(id: Long): RoomRow? = selectRooms("WHERE id = ?", id).firstOrNull()
+
+    private fun selectRooms(where: String, vararg args: Any?) =
+        db.query("SELECT id, number, name, my_key, my_name, previous FROM room $where ORDER BY id", *args) {
+            RoomRow(it.long(0), Id(it.blob(1)), it.text(2), it.blob(3), it.text(4), if (it.isNull(5)) null else it.long(5))
+        }
+
+    fun addRoom(number: Id, name: String, key: ByteArray, myName: String, previous: Long? = null): RoomRow {
+        val id = (db.query("SELECT max(id) FROM room") { if (it.isNull(0)) null else it.long(0) }.single() ?: (FIRST_ROOM - 1)) + 1
+        db.run("INSERT INTO room(id, number, name, my_key, my_name, previous) VALUES(?, ?, ?, ?, ?, ?)", id, number.bytes, name, key, myName, previous)
+        return room(id)!!
+    }
+
+    /** 방의 참여자, 기록, 아직 못 보낸 글의 목록을 함께 지운다. 보관함의 글은 [Vault.delete]가 지운다. */
+    fun removeRoom(id: Long) {
+        for (table in listOf("room_member", "room_record", "room_waiting")) db.run("DELETE FROM $table WHERE room = ?", id)
+        db.run("DELETE FROM room WHERE id = ?", id)
+    }
+
+    fun roomMembers(room: Long): List<RoomMember> =
+        db.query("SELECT id, room, number, identity, name FROM room_member WHERE room = ? ORDER BY id", room) {
+            RoomMember(it.long(0), it.long(1), Id(it.blob(2)), if (it.isNull(3)) null else it.blob(3), it.text(4))
+        }
+
+    fun addRoomMember(room: Long, number: Id, identity: ByteArray?, name: String): Long =
+        db.insert("INSERT INTO room_member(room, number, identity, name) VALUES(?, ?, ?, ?)", room, number.bytes, identity, name)
+
+    /** 받은 그대로의 기록(서명 포함). 같은 기록은 한 번만 남는다. */
+    fun addRoomRecord(room: Long, hash: Id, wire: ByteArray) = db.run("INSERT OR IGNORE INTO room_record VALUES(?, ?, ?)", room, hash.bytes, wire)
+    fun roomRecords(room: Long): List<ByteArray> = db.query("SELECT wire FROM room_record WHERE room = ? ORDER BY hash", room) { it.blob(0) }
+
+    fun waiting(room: Long? = null): List<Waiting> = db.query(
+        "SELECT room, id, member, slot, time FROM room_waiting ${if (room == null) "" else "WHERE room = ?"} ORDER BY time, id, member",
+        *listOfNotNull(room).toTypedArray(),
+    ) { Waiting(it.long(0), Id(it.blob(1)), it.long(2), it.int(3), it.long(4)) }
+
+    fun addWaiting(w: Waiting) = db.run("INSERT OR IGNORE INTO room_waiting VALUES(?, ?, ?, ?, ?)", w.room, w.id.bytes, w.member, w.slot.toLong(), w.time)
+
+    /** [member]의 우편함에 넣었다. */
+    fun delivered(id: Id, member: Long) = db.run("DELETE FROM room_waiting WHERE id = ? AND member = ?", id.bytes, member)
+
+    /** 보관함에서 덮어써 없어진 칸의 글은 더 보낼 수 없다. */
+    fun dropWaitingAt(slot: Int) = db.run("DELETE FROM room_waiting WHERE slot = ?", slot.toLong())
+    fun dropWaitingIn(room: Long) = db.run("DELETE FROM room_waiting WHERE room = ?", room)
+
     companion object {
         const val RECEIVED_DAYS = 14L
+
+        /** 방의 번호는 여기부터 매긴다. 연락처 번호는 1부터 올라가므로 만나지 않는다. */
+        const val FIRST_ROOM = 1L shl 30
         fun day(ms: Long) = TimeUnit.MILLISECONDS.toDays(ms)
 
         private val SCHEMA = listOf(
@@ -242,6 +305,16 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
                  prekey BLOB, signed BLOB, kyber BLOB)""",
             """CREATE TABLE IF NOT EXISTS outgoing(
                  id INTEGER PRIMARY KEY AUTOINCREMENT, invite INTEGER NOT NULL, mailbox BLOB NOT NULL, body BLOB NOT NULL)""",
+            "CREATE TABLE IF NOT EXISTS group_slot(n INTEGER PRIMARY KEY, tag BLOB NOT NULL)",
+            """CREATE TABLE IF NOT EXISTS room(
+                 id INTEGER PRIMARY KEY, number BLOB NOT NULL UNIQUE, name TEXT NOT NULL, my_key BLOB NOT NULL, my_name TEXT NOT NULL,
+                 previous INTEGER)""",
+            """CREATE TABLE IF NOT EXISTS room_member(
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, room INTEGER NOT NULL, number BLOB NOT NULL, identity BLOB, name TEXT NOT NULL,
+                 UNIQUE(room, number))""",
+            "CREATE TABLE IF NOT EXISTS room_record(room INTEGER, hash BLOB, wire BLOB NOT NULL, PRIMARY KEY(room, hash))",
+            """CREATE TABLE IF NOT EXISTS room_waiting(
+                 room INTEGER NOT NULL, id BLOB, member INTEGER, slot INTEGER NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(id, member))""",
         )
     }
 }

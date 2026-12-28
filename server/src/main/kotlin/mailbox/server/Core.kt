@@ -204,21 +204,23 @@ class Core(
                     members.wipePhotos(me, req.slots)
                     Response.Ok
                 }
-                Request.VaultHead -> Response.Vault(members.vault(me).tag, emptyList())
-                is Request.VaultRead -> {
-                    if (req.slots.size > Limits.SLOTS_PER_READ || req.slots.any { it >= Limits.SLOT_COUNT }) return Response.Refused
-                    val vault = members.vault(me)
-                    Response.Vault(vault.tag, vault.read(req.slots))
-                }
-                is Request.VaultWrite -> {
-                    val n = req.slots.map { it.slot }
-                    if (n.size !in 1..Limits.SLOTS_PER_WRITE || n.distinct().size != n.size || n.any { it >= Limits.SLOT_COUNT }) {
-                        return Response.Refused
-                    }
-                    val vault = members.vault(me)
-                    if (vault.write(req.expected, req.next, req.slots)) Response.Ok else Response.VaultConflict(vault.tag)
-                }
+                Request.VaultHead, is Request.VaultRead, is Request.VaultWrite -> vault(req, Limits.SLOT_COUNT) { members.vault(me) }
+                is Request.GroupVault -> vault(req.inner, Limits.GROUP_SLOT_COUNT) { members.groupVault(me) }
             }
+        }
+
+        private fun vault(req: Request, slotCount: Int, vault: () -> VaultFile): Response = when (req) {
+            Request.VaultHead -> Response.Vault(vault().tag, emptyList())
+            is Request.VaultRead -> {
+                if (req.slots.size > Limits.SLOTS_PER_READ || req.slots.any { it >= slotCount }) Response.Refused
+                else vault().let { Response.Vault(it.tag, it.read(req.slots)) }
+            }
+            is Request.VaultWrite -> {
+                val n = req.slots.map { it.slot }
+                if (n.size !in 1..Limits.SLOTS_PER_WRITE || n.distinct().size != n.size || n.any { it >= slotCount }) Response.Refused
+                else vault().let { if (it.write(req.expected, req.next, req.slots)) Response.Ok else Response.VaultConflict(it.tag) }
+            }
+            else -> Response.Refused
         }
 
         private fun photoSlots(slots: List<Int>) =

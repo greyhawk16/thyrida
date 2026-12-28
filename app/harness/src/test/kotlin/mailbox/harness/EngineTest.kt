@@ -87,6 +87,7 @@ class EngineTest {
             for (name in listOf("burn_stopped", "photo_week", "photo_rev", "photo_peer", "photo_peer_rev")) db.run("ALTER TABLE contact DROP COLUMN $name")
             db.run("ALTER TABLE invite DROP COLUMN phrase")
             db.run("DROP TABLE photo")
+            for (name in listOf("group_slot", "room", "room_member", "room_record", "room_waiting")) db.run("DROP TABLE $name")
         }
         a.connect()
         assertEquals(listOf("예전 버전에서 보낸 것"), a.fullHistory("b").map { it.text })

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -67,6 +68,34 @@ class VaultFileTest {
             // 복구한 뒤에는 사본에도 내용이 없다.
             new.forEach { assertFalse(contains(seats.journal(stopAt), it.data)) }
             old.forEach { assertFalse(contains(seats.vault(stopAt), it.data)) }
+        }
+    }
+
+    @Test
+    @DisplayName("그룹용 보관함도 어느 단계에서 죽든 모두 바뀌거나 하나도 바뀌지 않고, 2,048칸을 쓴다")
+    fun groupVaultCrashIsAllOrNothing() {
+        GroupVaults(dir.resolve("groups.bin"), 8, fill = false).use { groups ->
+            fun open(seat: Int, hook: (VaultStep) -> Unit = {}) = VaultFile(groups.vault(seat), groups.journal(seat), hook, Limits.GROUP_SLOT_COUNT)
+            for (stopAt in 0 until 1 + 3 + 2) {
+                val old = listOf(0, 1024, 2047).map { SlotData(it, randomBytes(Limits.SLOT_SIZE)) }
+                val new = listOf(0, 1024, 2047).map { SlotData(it, randomBytes(Limits.SLOT_SIZE)) }
+                val before = tag()
+                val after = tag()
+                open(stopAt).use { it.write(it.tag, before, old) }
+                var n = 0
+                runCatching { open(stopAt) { if (n++ == stopAt) throw Stop() }.write(before, after, new) }
+                open(stopAt).use { v ->
+                    assertEquals(after, v.tag)
+                    v.read(listOf(0, 1024, 2047)).zip(new).forEach { (a, b) -> assertArrayEquals(b.data, a.data) }
+                    assertThrows(IllegalArgumentException::class.java) { v.read(listOf(2048)) }
+                }
+                new.forEach { assertFalse(contains(groups.journal(stopAt), it.data)) }
+                old.forEach { assertFalse(contains(groups.vault(stopAt), it.data)) }
+                // 옆 자리로 넘치지 않는다
+                assertFalse(contains(groups.journal((stopAt + 1) % 8), new[2].data) || contains(groups.vault((stopAt + 7) % 8), new[0].data))
+            }
+            groups.wipe(3)
+            assertFalse(open(3).use { it.tag } == open(2).use { it.tag })
         }
     }
 

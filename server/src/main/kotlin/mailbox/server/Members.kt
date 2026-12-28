@@ -61,7 +61,9 @@ class Members(
     private val db: Connection = openSqlite(path)
     private val seats = Seats(dir.resolve("seats.bin"), capacity)
     private val album = Album(dir.resolve("photos.bin"), seats.count, fill)
+    private val groups = GroupVaults(dir.resolve("groups.bin"), seats.count, fill)
     private val open = HashMap<Id, VaultFile>()
+    private val openGroups = HashMap<Id, VaultFile>()
     private val waits = Waits()
 
     init {
@@ -80,6 +82,7 @@ class Members(
         for (id in list()) if (lock(id).isDestroyed()) remove(id)
         for (seat in freeSeats()) if (seats.lock(seat).isUsed()) {
             album.wipe(seat)
+            groups.wipe(seat)
             seats.wipe(seat)
         }
     }
@@ -118,7 +121,7 @@ class Members(
         val seat = freeSeats().ifEmpty { return null }.random(random.asKotlinRandom())
         val id = Id(randomBytes(Limits.MEMBER_ID))
         val share = randomBytes(Limits.SHARE)
-        // 빈 자리의 보관함은 이미 무작위 값이라 따로 만들지 않는다.
+        // 빈 자리의 두 보관함은 이미 무작위 값이라 따로 만들지 않는다.
         seats.lock(seat).create(share, sha256(verifier))
         db.transaction {
             db.run("INSERT INTO account VALUES(?, ?, ?)", id.bytes, deviceKey, seat)
@@ -191,6 +194,13 @@ class Members(
         VaultFile(seats.vault(seat), seats.journal(seat), hook)
     }
 
+    /** 그룹용 보관함. 1:1용과 표식과 사본이 따로다. */
+    @Synchronized
+    fun groupVault(member: Id): VaultFile = openGroups.getOrPut(member) {
+        val seat = seat(member)
+        VaultFile(groups.vault(seat), groups.journal(seat), hook, Limits.GROUP_SLOT_COUNT)
+    }
+
     /** 조각이 하나라도 없으면 아무것도 쓰지 않고 false. */
     @Synchronized
     fun keepPhoto(member: Id, slots: List<Int>, key: ByteArray, chunk: (Int) -> ByteArray?): Boolean {
@@ -216,8 +226,10 @@ class Members(
         lock.wipeShare()
         destroyHook(DestroyStep.SHARE_WIPED)
         open.remove(member)?.close()
+        openGroups.remove(member)?.close()
         seats.vault(seat).wipe()
         seats.journal(seat).wipe()
+        groups.wipe(seat)
         album.wipe(seat)
         destroyHook(DestroyStep.VAULT_WIPED)
         db.run("DELETE FROM account WHERE id = ?", member.bytes)
@@ -231,8 +243,10 @@ class Members(
     @Synchronized
     override fun close() {
         open.values.forEach { it.close() }
+        openGroups.values.forEach { it.close() }
         db.close()
         album.close()
+        groups.close()
         seats.close()
     }
 }
