@@ -68,6 +68,9 @@ class Engine(
 
     /** 다시 확인할 우편함. 알림은 다른 스레드에서도 온다. */
     private val dirty: MutableSet<Id> = ConcurrentHashMap.newKeySet()
+
+    /** 처리를 마쳐 우편함에서 지울 것. 우편함과 메시지 번호다. */
+    private val trash = ArrayList<Pair<Id, Id>>()
     private var listening: Set<Id> = emptySet()
 
     /** 잠근 뒤에도 새 메시지가 왔는지 듣고 싶다고 서버에 알릴지. 바꾸면 [sync]를 부른다. */
@@ -110,6 +113,7 @@ class Engine(
             waiting.clear()
             held.clear()
             parked.clear()
+            trash.clear()
             ahead.clear()
             groupReady = false
             vault.open(link)
@@ -210,6 +214,7 @@ class Engine(
             advanceRooms()
             rooms.repair()
             handshake()
+            peek()
             for (p in store.peers()) {
                 if (p.mailbox == null) continue
                 drain(p.id)
@@ -245,13 +250,50 @@ class Engine(
         flushBurns(contact)
     }
 
+    /**
+     * 접속하면 듣는 우편함을 모두 한 번씩 확인한다. 20명 방 하나에 19개라서 하나씩 물으면 방이 많을수록 잠금 풀기가 길어진다.
+     * 여러 개를 이어서 묻고 답을 함께 기다려, 빈 우편함은 여기서 끝낸다. 무엇이든 든 우편함은 [drainMailbox]가 다시 받아 처리한다.
+     */
+    private suspend fun peek() {
+        val asking = dirty.filter { skip[it].isNullOrEmpty() }
+        if (asking.size < PEEK_MIN) return
+        for (part in asking.chunked(PEEK_BATCH)) {
+            // 묻기 전에 빼 두어야 그사이에 온 알림을 잃지 않는다.
+            dirty.removeAll(part.toSet())
+            val answers = try {
+                (link ?: throw LinkLost()).requestAll(part.map { Request.Fetch(it, emptyList()) })
+            } catch (e: LinkLost) {
+                dirty += part
+                throw e
+            }
+            for ((i, res) in answers.withIndex()) {
+                val mails = res as? Response.Mails
+                if (mails == null || mails.more || mails.mails.isNotEmpty()) dirty += part[i]
+            }
+        }
+    }
+
     /** 우편함이 빌 때까지 하나씩 처리한다. */
     private suspend fun drainMailbox(mailbox: Id, handle: suspend (Mail) -> Unit) {
         while (dirty.remove(mailbox)) {
             val res = request(Request.Fetch(mailbox, skip[mailbox]?.toList().orEmpty())) as? Response.Mails ?: throw LinkLost()
             if (res.more) dirty += mailbox
             for (mail in res.mails) handle(mail)
+            emptyTrash()
         }
+    }
+
+    /**
+     * 받아서 저장한 방의 글을 우편함에서 함께 지운다. 지우기 전에 끊기면 다음에 다시 받지만,
+     * 받았다는 표시가 남아 있어 풀지 않고 지우기만 한다.
+     */
+    private suspend fun emptyTrash() {
+        if (trash.isEmpty()) return
+        val all = trash.toList()
+        trash.clear()
+        val answers = (link ?: throw LinkLost()).requestAll(all.map { Request.Delete(it.first, it.second) })
+        if (answers.any { it != Response.Ok }) throw LinkLost()
+        repeat(all.size) { probe.at(Step.MAIL_DELETED) }
     }
 
     private suspend fun delete(mailbox: Id, mail: Id) {
@@ -633,7 +675,10 @@ class Engine(
         probe.sending(payload)
         val body = Envelope(kind, id, if (tag == null) payload else tag + payload).seal(p.mailbox!!, p.key!!)
         // 알림은 사람이 쓴 것에만 울린다.
-        val res = request(Request.Put(p.mailbox, Limits.MAIL_TTL_DAYS, body, notice = kind != Kind.SETTING && kind != Kind.ROOM_SYNC))
+        return accepted(request(Request.Put(p.mailbox, Limits.MAIL_TTL_DAYS, body, notice = kind != Kind.SETTING && kind != Kind.ROOM_SYNC)))
+    }
+
+    private fun accepted(res: Response): Boolean {
         probe.at(Step.SEND_PUT)
         return when (res) {
             Response.Ok -> true
@@ -1309,6 +1354,8 @@ class Engine(
             }
             late.map { it.id }.distinct().forEach { events.onRoomStatus(room, Vault.roomKey(0, it), Status.UNCONFIRMED) }
         }
+        // 글을 보낼 사람과 그 연결.
+        val open = LinkedHashMap<Long, Long>()
         for (m in current) {
             // 닫혀서 이어진 방이면 새 방으로 옮겨 단 연결로 보낸다. 예전 방의 기록과 못 보낸 글은 예전 방 번호로 나간다.
             val c = rooms.link(m)?.takeIf { it.mailbox != null }
@@ -1317,21 +1364,51 @@ class Engine(
                 continue
             }
             // 깨진 방에서는 기록만 전하고 글은 보내지 않는다.
-            if (view?.state?.frozen == true) continue
-            for (w in store.waiting(room).filter { it.member == m.id }) {
+            if (view?.state?.frozen != true) open[m.id] = c.id
+        }
+        // 한 사람씩 답을 기다리면 20명 방에서 글 하나에 19번을 오간다. 받는 사람 모두의 세션을 저장한 뒤 봉투를 한꺼번에 보낸다.
+        // 한 사람에게 가는 글은 순서대로 가야 하므로, 한 번에 사람마다 맨 앞의 글 하나씩만 보낸다.
+        while (open.isNotEmpty()) {
+            val first = store.waiting(room).filter { it.member in open }.groupBy { it.member }.mapValues { it.value.first() }
+            open.keys.retainAll(first.keys)
+            val sealed = mutableListOf<Sealed>()
+            for (w in first.values) {
                 val text = groupVault().findInRoom(w)
-                if (text != null) {
-                    val p = store.peer(c.id)!!
-                    val seq = if (w.seq > 0) w.seq else p.roomSent + 1
-                    val sent = transmitWith(c.id, Kind.ROOM_TEXT, w.id, rooms.text(row, p, seq, w.time, text), row.number.bytes.copyOf(Rooms.TAG)) {
-                        store.setRoomSent(c.id, seq)
-                        store.setWaitingSeq(w.id, w.member, seq)
-                    }
-                    if (!sent) break
+                if (text == null) {
+                    // 보관함에서 밀려난 글은 더 보내지 않는다.
+                    mark(room, w)
+                    continue
                 }
-                db.tx { store.delivered(w.id, w.member) }
-                probe.at(Step.ROOM_TEXT_MARKED)
-                settled(room, w.id)
+                val contact = open.getValue(w.member)
+                if (contact in held || contact in ahead) {
+                    open.remove(w.member)
+                    continue
+                }
+                val p = store.peer(contact)!!
+                val seq = if (w.seq > 0) w.seq else p.roomSent + 1
+                val work = SignalWork(db, store, contact)
+                sealed += Sealed(w, p, seq, work, encrypt(work, rooms.text(row, p, seq, w.time, text)))
+                probe.at(Step.SEND_ENCRYPTED)
+            }
+            if (sealed.isEmpty()) continue
+            // 세션은 사람마다 따로지만 저장은 한 번에 한다. 하나라도 내보내기 전에 모두 저장돼 있어야 한다.
+            db.tx {
+                for (e in sealed) {
+                    e.work.save()
+                    store.setRoomSent(e.to.id, e.seq)
+                    store.setWaitingSeq(e.waiting.id, e.waiting.member, e.seq)
+                }
+            }
+            probe.at(Step.SEND_SESSION_SAVED)
+            val tag = row.number.bytes.copyOf(Rooms.TAG)
+            val answers = (link ?: throw LinkLost()).requestAll(
+                sealed.map { e ->
+                    probe.sending(e.payload)
+                    Request.Put(e.to.mailbox!!, Limits.MAIL_TTL_DAYS, Envelope(Kind.ROOM_TEXT, e.waiting.id, tag + e.payload).seal(e.to.mailbox, e.to.key!!), notice = true)
+                },
+            )
+            for ((i, e) in sealed.withIndex()) {
+                if (accepted(answers[i])) mark(room, e.waiting) else open.remove(e.waiting.member)
             }
         }
         if (ended) settle(row, told, now)
@@ -1353,6 +1430,15 @@ class Engine(
                 probe.at(Step.ROOM_CONNECTION_REMOVED)
             }
         }
+    }
+
+    /** 한 사람 몫으로 암호화해 둔 방의 글. */
+    private class Sealed(val waiting: Waiting, val to: Peer, val seq: Long, val work: SignalWork, val payload: ByteArray)
+
+    private fun mark(room: Long, w: Waiting) {
+        db.tx { store.delivered(w.id, w.member) }
+        probe.at(Step.ROOM_TEXT_MARKED)
+        settled(room, w.id)
     }
 
     private fun settled(room: Long, id: Id) {
@@ -1498,7 +1584,8 @@ class Engine(
                 events.onRoomMessage(RoomText(Vault.roomKey(member.id, env.id), room.id, member.id, Status.RECEIVED, time, t.text.decodeToString(), t.seq > p.roomGot + 1))
             }
         }
-        delete(p.myMailbox, mail.id)
+        // 방에는 글이 많이 밀린다. 하나씩 지우며 답을 기다리지 않고, 한 번 받아 온 것을 다 처리한 뒤에 함께 지운다.
+        trash += p.myMailbox to mail.id
     }
 
     // 형식
@@ -1547,6 +1634,10 @@ class Engine(
 
         /** 마지막으로 서버와 맞춘 때. 한 시간에 한 번쯤만 고쳐 적는다. */
         private const val SYNCED = "synced"
+
+        /** 한꺼번에 확인하는 우편함 수. 답 하나가 [Limits.FETCH_BYTES]까지라서 한 번에 드는 메모리는 4 MB를 넘지 않는다. */
+        private const val PEEK_BATCH = 64
+        private const val PEEK_MIN = 4
 
         /** 아직 옮겨 가지 않은 방의 글을 한 연결에서 몇 개까지 우편함에 둘지. */
         private const val MAX_AHEAD = 64

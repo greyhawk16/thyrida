@@ -22,16 +22,34 @@ import mailbox.protocol.Wire
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.TlsVersion
+import java.net.InetAddress
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
+
+/**
+ * 쓴 것을 모으지 않고 바로 내보내는 소켓(TCP_NODELAY). 보관함 쓰기처럼 8 KB를 넘는 요청은 두 번에 나뉘어 나가는데,
+ * 모아 보내게 두면 뒤쪽이 앞쪽의 확인 응답을 기다린다. 서버는 그 응답을 늦춰 보내므로 요청마다 약 40밀리초가 더 걸린다.
+ */
+private object Prompt : SocketFactory() {
+    private val plain = getDefault()
+    private fun Socket.prompt() = apply { tcpNoDelay = true }
+    override fun createSocket(): Socket = plain.createSocket().prompt()
+    override fun createSocket(host: String, port: Int): Socket = plain.createSocket(host, port).prompt()
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket = plain.createSocket(host, port, localHost, localPort).prompt()
+    override fun createSocket(host: InetAddress, port: Int): Socket = plain.createSocket(host, port).prompt()
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+        plain.createSocket(address, port, localAddress, localPort).prompt()
+}
 
 /** WebSocket 연결. 서버의 인증서는 초대로 받은 지문과 같은지만 본다. */
 class KtorLink private constructor(
@@ -82,15 +100,16 @@ class KtorLink private constructor(
         listener.onClosed()
     }
 
-    override suspend fun request(req: Request): Response {
-        val n = seq.incrementAndGet()
-        val call = CompletableDeferred<Response>()
-        calls[n] = call
+    override suspend fun request(req: Request): Response = requestAll(listOf(req)).single()
+
+    override suspend fun requestAll(reqs: List<Request>): List<Response> {
+        val waiting = reqs.map { seq.incrementAndGet() to CompletableDeferred<Response>() }
+        waiting.forEach { (n, call) -> calls[n] = call }
         try {
             if (!isOpen) throw LinkLost()
             return withTimeout(TIMEOUT) {
-                session.send(Frame.Binary(true, Wire.encode(n, req)))
-                call.await()
+                reqs.forEachIndexed { i, req -> session.send(Frame.Binary(true, Wire.encode(waiting[i].first, req))) }
+                waiting.map { it.second.await() }
             }
         } catch (e: TimeoutCancellationException) {
             throw LinkLost(e)
@@ -101,7 +120,7 @@ class KtorLink private constructor(
             if (e is CancellationException && isOpen) throw e
             throw LinkLost(e)
         } finally {
-            calls.remove(n)
+            waiting.forEach { calls.remove(it.first) }
         }
     }
 
@@ -141,6 +160,7 @@ class KtorLink private constructor(
             val client = HttpClient(OkHttp) {
                 engine {
                     config {
+                        socketFactory(Prompt)
                         if (address.fingerprint != null || unverified) pin(address.fingerprint) { seen = it }
                         pingInterval(ping.toJavaDuration())
                     }

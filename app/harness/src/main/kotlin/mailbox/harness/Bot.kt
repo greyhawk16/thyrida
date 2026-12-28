@@ -10,6 +10,7 @@ import mailbox.core.EngineEvents
 import mailbox.core.Invite
 import mailbox.core.KtorLink
 import mailbox.core.LinkLost
+import mailbox.core.NotAllowed
 import mailbox.core.Lock
 import mailbox.core.OutboxFull
 import mailbox.core.Probe
@@ -92,6 +93,8 @@ private fun runBot(dir: Path, name: String, peer: String) {
                 delay(50)
             } catch (_: OutboxFull) {
                 delay(100)
+            } catch (_: NotAllowed) {
+                // 방을 고른 뒤 쓰기 전에 그 방이 닫혀 새 방으로 옮겨졌다. 다음 바퀴에 새 방에 쓴다.
             }
             delay(10)
         }

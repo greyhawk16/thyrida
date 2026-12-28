@@ -17,6 +17,13 @@ interface Link : AutoCloseable {
 
     /** @throws LinkLost */
     suspend fun request(req: Request): Response
+
+    /**
+     * 요청 여럿을 답을 기다리지 않고 이어서 보낸 뒤 답을 모두 기다린다. 서버는 한 연결의 요청을 받은 순서대로 처리한다.
+     * 끊기면 어디까지 처리됐는지 알 수 없다.
+     * @throws LinkLost
+     */
+    suspend fun requestAll(reqs: List<Request>): List<Response> = reqs.map { request(it) }
 }
 
 /** 서버가 먼저 알리는 일을 받는 곳. 어느 스레드에서나 부를 수 있다. */

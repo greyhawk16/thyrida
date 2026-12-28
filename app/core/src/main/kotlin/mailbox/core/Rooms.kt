@@ -562,14 +562,30 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     /** 상대가 모르는 기록을, 가리키는 기록이 먼저 오게 늘어놓는다. 그래야 중간까지만 받아도 쓸 수 있다. */
     private fun inOrder(view: View?, known: Set<Id>): List<Deed> {
         if (view == null) return emptyList()
+        // 줄마다 순번이 하나씩 늘고 다른 줄은 해시로만 가리키므로 돌아오는 길이 없다.
+        // 방장 줄은 4,000개까지 이어지므로 자기를 다시 부르는 식으로 세면 스택이 넘친다. 할 일을 쌓아 두고 센다.
         val depth = HashMap<Id, Int>()
-        fun depth(r: Deed): Int = depth[r.hash] ?: run {
-            // 줄마다 순번이 하나씩 늘고 다른 줄은 해시로만 가리키므로 돌아오는 길이 없다.
-            val d = 1 + (r.parents.mapNotNull { view.records[it] }.maxOfOrNull { depth(it) } ?: 0)
-            depth[r.hash] = d
-            d
+        val todo = ArrayList<Deed>()
+        for (start in view.records.values) {
+            todo += start
+            while (todo.isNotEmpty()) {
+                val r = todo.last()
+                if (r.hash in depth) {
+                    todo.removeAt(todo.size - 1)
+                    continue
+                }
+                val parents = r.parents.mapNotNull { view.records[it] }
+                val missing = parents.filter { it.hash !in depth }
+                if (missing.isEmpty()) {
+                    depth[r.hash] = 1 + (parents.maxOfOrNull { depth.getValue(it.hash) } ?: 0)
+                    todo.removeAt(todo.size - 1)
+                } else {
+                    todo += missing
+                }
+            }
         }
-        return view.records.values.filter { it.hash !in known }.sortedWith(compareBy<Deed> { depth(it) }.thenComparing { a, b -> compareBytes(a.hash.bytes, b.hash.bytes) })
+        return view.records.values.filter { it.hash !in known }
+            .sortedWith(compareBy<Deed> { depth.getValue(it.hash) }.thenComparing { a, b -> compareBytes(a.hash.bytes, b.hash.bytes) })
     }
 
     /** 서버가 받았다. */
