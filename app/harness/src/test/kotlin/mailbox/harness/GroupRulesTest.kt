@@ -311,6 +311,12 @@ class GroupRulesTest {
         // 나가기가 아닌 기록은 따로 내놓아도 쓰지 않는다
         val kick = a[1].write(Kick(a[2].me.id))
         assertTrue(a[2].me.id in Rules.resolve(a[0].recs.values, listOf(kick))!!.members)
+        // 이어받은 방에서 처음부터 부방장인 사람의 기록이어도 마찬가지다
+        val w = List(3) { Who() }
+        val g = record(w[0], null, Line.OWNER, 0, null, emptyList(), Genesis(3, 20, w.map { Entry(it.id, card()) }, vices = listOf(w[1].id), previous = card()))
+        val k = record(w[1], g.hash, Line.VICE, 1, null, listOf(Seen(Line.OWNER, null, g.hash)), Kick(w[2].id))
+        assertFalse(w[2].id in state(listOf(g, k)).members)
+        assertTrue(w[2].id in Rules.resolve(listOf(g), listOf(k))!!.members)
     }
 
     @Test
