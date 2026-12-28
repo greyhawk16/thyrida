@@ -100,6 +100,9 @@ class Phone(val world: World, val name: String, file: StateFile = AtomicStateFil
     private var db = JdbcDb(path, durable = false)
     private var link: LoopbackLink? = null
 
+    /** 지금 쓰는 연결. 오간 양을 볼 때 쓴다. */
+    val wire: LoopbackLink get() = link!!
+
     /** 연결을 버릴 때 불린다. */
     var onLinkEnd: (LoopbackLink) -> Unit = {}
     var onStep: (Step) -> Unit = {}

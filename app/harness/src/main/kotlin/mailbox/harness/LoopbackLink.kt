@@ -32,6 +32,15 @@ class LoopbackLink(core: Core, listener: LinkListener, private val fault: () -> 
     var frames = 0L
         private set
 
+    /** 답을 기다리지 않고 이어서 보낸 요청의 수 가운데 가장 큰 것. */
+    var batch = 0
+        private set
+
+    override suspend fun requestAll(reqs: List<Request>): List<Response> {
+        batch = maxOf(batch, reqs.size)
+        return reqs.map { request(it) }
+    }
+
     private val session = core.connect(
         push = { p ->
             Wire.decodeFromServer(Wire.encode(p), { push ->
