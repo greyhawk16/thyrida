@@ -4,6 +4,7 @@ import mailbox.protocol.Id
 import mailbox.protocol.Limits
 import mailbox.protocol.Push
 import mailbox.protocol.Request
+import mailbox.protocol.Version
 import mailbox.protocol.Response
 import mailbox.protocol.authPayload
 import mailbox.protocol.joinPayload
@@ -30,6 +31,10 @@ class Core(
     dailyAlbum: Long = Limits.DAILY_ALBUM,
     /** 사진 자리를 무작위 값으로 채울지. 시험에서만 끈다. */
     fill: Boolean = true,
+    /** 이 서버의 버전. 모르면 빈 글이다. */
+    private val version: String = "",
+    /** 지금 아는 가장 새 앱 버전. 모르면 빈 글이다. */
+    private val newestApp: () -> String = { "" },
 ) : AutoCloseable {
     val members: Members
     val mailboxes: Mailboxes
@@ -206,6 +211,7 @@ class Core(
                 }
                 Request.VaultHead, is Request.VaultRead, is Request.VaultWrite -> vault(req, Limits.SLOT_COUNT) { members.vault(me) }
                 is Request.GroupVault -> vault(req.inner, Limits.GROUP_SLOT_COUNT) { members.groupVault(me) }
+                Request.Versions -> Response.Versions(version.takeIf(Version::valid).orEmpty(), newestApp().takeIf(Version::valid).orEmpty())
             }
         }
 

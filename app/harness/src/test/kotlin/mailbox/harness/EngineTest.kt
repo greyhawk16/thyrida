@@ -7,6 +7,7 @@ import mailbox.core.FileInBurn
 import mailbox.core.InviteCheck
 import mailbox.core.LinkLost
 import mailbox.core.Status
+import mailbox.core.Versions
 import mailbox.core.Step
 import mailbox.core.Verification
 import mailbox.core.VaultRolledBack
@@ -867,5 +868,25 @@ class EngineTest {
         repeat(3) { a.engine.sync(); b.engine.sync() }
         assertEquals(1, a.conflicts)
         assertEquals(null, a.contact("b"))
+    }
+
+    @Test
+    @DisplayName("서버의 버전과 가장 새 앱 버전을 하루에 한 번 묻고, 다시 켜도 기억한다")
+    fun versions() = connected {
+        // 접속하면서 이미 물었다. 서버는 그때 새 앱 버전을 몰랐다.
+        assertEquals(Versions(SERVER_VERSION, ""), a.engine.versions())
+        world.newestApp = "0.36"
+        a.engine.sync()
+        assertEquals(Versions(SERVER_VERSION, ""), a.engine.versions())
+        world.now += TimeUnit.DAYS.toMillis(1)
+        a.engine.sync()
+        assertEquals(Versions(SERVER_VERSION, "0.36"), a.engine.versions())
+        // 서버가 버전 번호가 아닌 것을 주면 앱은 받지 않는다.
+        world.newestApp = "0.37 지금 설치: http://example.com"
+        world.now += TimeUnit.DAYS.toMillis(1)
+        a.engine.sync()
+        assertEquals(Versions(SERVER_VERSION, ""), a.engine.versions())
+        a.restart()
+        assertEquals(Versions(SERVER_VERSION, ""), a.engine.versions())
     }
 }

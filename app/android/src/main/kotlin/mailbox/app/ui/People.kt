@@ -49,6 +49,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import mailbox.app.AlertService
+import mailbox.app.BuildConfig
 import mailbox.app.Language
 import mailbox.app.Page
 import mailbox.app.Person
@@ -63,6 +64,7 @@ import mailbox.core.Passwords
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
 import mailbox.core.Room
+import mailbox.protocol.Version
 import kotlin.math.roundToInt
 
 @Composable
@@ -85,6 +87,9 @@ fun PeoplePage(view: View, session: Session, onLock: () -> Unit) = PageFrame(
         }
     } else {
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+            view.newerApp()?.let { newer ->
+                item("version") { ListRow(tr("새 앱 버전 {0}이 나왔어요.", newer), tr("설정에서 확인하기"), null, 0) { session.go(Page.Settings) } }
+            }
             items(view.roomOffers, { "o${it.id}" }) { o ->
                 val from = if (o.fromRoom == null) view.person(o.contact)?.contact?.name else view.room(o.fromRoom!!)?.members?.find { it.id == o.fromMember }?.name
                 ListRow(o.room, tr("{0}님이 보낸 방 초대", from ?: tr("알 수 없는 상대")), null, 1) { session.go(Page.RoomOffer(o.id)) }
@@ -406,8 +411,40 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
             Note(tr("이 폰의 Android에서는 앱이 쓰다 버린 메모리를 바로 지우지 못해요. 잠글 때는 그대로 지우지만, 대화의 조각이 폰에 남을 가능성이 더 커요."))
         }
         HorizontalDivider()
+        VersionInfo(view, session)
+        HorizontalDivider()
         Note(tr("Thyrida는 ‘티리다’라고 읽어요."))
     }
+}
+
+/** 서버가 알려 준 새 앱 버전. 지금 앱보다 새것일 때만 준다. */
+fun View.newerApp(): String? = versions?.app?.takeIf { Version.newer(it, BuildConfig.VERSION_NAME) }
+
+/** 앱이 나온 지 오래됐는지. 서버가 새 버전을 알려 주지 않아도 앱이 스스로 알린다. 폰의 시계로 센다. */
+fun appIsOld(today: Long = System.currentTimeMillis() / 86_400_000) = today - BuildConfig.RELEASE_DAY > OLD_AFTER_DAYS
+
+private const val OLD_AFTER_DAYS = 180
+private const val RELEASES = "https://github.com/greyhawk16/thyrida/releases"
+
+/**
+ * 앱과 서버의 버전. 새 버전은 서버가 번호만 알려 준다. 앱은 내려받거나 설치하지 않고, 누르면 브라우저로 릴리스 페이지를 연다.
+ */
+@Composable
+private fun VersionInfo(view: View, session: Session) {
+    var opening by remember { mutableStateOf(false) }
+    val newer = view.newerApp()
+    Text(tr("버전"), style = MaterialTheme.typography.titleMedium)
+    Text(tr("앱 {0}", BuildConfig.VERSION_NAME))
+    Text(view.versions?.server?.takeIf { it.isNotEmpty() }?.let { tr("서버 {0}", it) } ?: tr("서버 버전은 알 수 없어요"))
+    when {
+        newer != null -> Text(tr("새 앱 버전 {0}이 나왔어요.", newer), color = MaterialTheme.colorScheme.error)
+        appIsOld() -> Note(tr("이 앱은 나온 지 6개월이 넘었어요. 서버가 새 버전을 알려 주지 않았더라도 릴리스 페이지에서 확인해 보세요."))
+        view.versions == null || view.versions.app.isEmpty() -> Note(tr("서버가 새 앱 버전을 알려 주지 않았어요. 서버가 오래됐거나 아직 확인하지 못한 거예요."))
+        else -> Note(tr("서버가 아는 가장 새 버전이에요."))
+    }
+    Note(tr("새 버전은 서버가 하루에 한 번 확인해서 번호만 알려 줘요. 앱은 스스로 내려받거나 설치하지 않아요."))
+    WideButton(tr("릴리스 페이지 열기")) { opening = true }
+    if (opening) OpenLink(WebLink(0..0, RELEASES, "github.com"), burn = false, onDismiss = { opening = false }, onFail = session::notify)
 }
 
 @Composable

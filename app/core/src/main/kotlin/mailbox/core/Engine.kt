@@ -20,6 +20,7 @@ import mailbox.protocol.Limits
 import mailbox.protocol.hex
 import mailbox.protocol.Mail
 import mailbox.protocol.MalformedException
+import mailbox.protocol.Version
 import mailbox.protocol.Request
 import mailbox.protocol.Response
 import org.signal.libsignal.protocol.fingerprint.Fingerprint
@@ -229,6 +230,25 @@ class Engine(
         } while (roomsMoved && ++rounds < 8)
         val last = store.meta(SYNCED)?.let { ByteReader(it).i64() }
         if (last == null || clock() - last > DAY_MS / 24) db.tx { store.setMeta(SYNCED, ByteWriter().i64(clock()).done()) }
+        askVersions()
+    }
+
+    /**
+     * 서버의 버전과 가장 새 앱 버전을 하루에 한 번 묻는다. 물었다는 것을 먼저 적는다.
+     * 이 요청을 모르는 옛 서버는 연결을 끊으므로, 그런 서버에서도 하루에 한 번만 끊기게 하려는 것이다.
+     */
+    private suspend fun askVersions() {
+        val today = LocalStore.day(clock())
+        if (store.meta(VERSIONS_ASKED)?.let { ByteReader(it).i64() } == today) return
+        db.tx { store.setMeta(VERSIONS_ASKED, ByteWriter().i64(today).done()) }
+        val got = request(Request.Versions) as? Response.Versions ?: return
+        db.tx { store.setMeta(VERSIONS, ByteWriter().blob(got.server.toByteArray()).blob(got.app.toByteArray()).done()) }
+        events.onVersions()
+    }
+
+    /** 서버가 마지막으로 알려 준 버전. 아직 받은 적이 없으면 null. */
+    suspend fun versions(): Versions? = lock.withLock {
+        store.meta(VERSIONS)?.let { ByteReader(it) }?.let { Versions(Version.clean(it.blob()), Version.clean(it.blob())) }
     }
 
     /** 닫기를 받아 두고 옮기지 못했던 방을 옮긴다. 돌아온 지 하루가 지났을 때가 그렇다. */
@@ -1649,6 +1669,8 @@ class Engine(
 
         /** 마지막으로 서버와 맞춘 때. 한 시간에 한 번쯤만 고쳐 적는다. */
         private const val SYNCED = "synced"
+        private const val VERSIONS_ASKED = "versions-asked"
+        private const val VERSIONS = "versions"
 
         /** 한꺼번에 확인하는 우편함 수. 답 하나가 [Limits.FETCH_BYTES]까지라서 한 번에 드는 메모리는 4 MB를 넘지 않는다. */
         private const val PEEK_BATCH = 64

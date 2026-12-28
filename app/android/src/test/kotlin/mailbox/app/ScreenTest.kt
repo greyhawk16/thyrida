@@ -121,7 +121,9 @@ class ScreenTest {
 
     private val dir = Files.createTempDirectory("screens")
     private var now = System.currentTimeMillis()
-    private val core = Core(dir.resolve("server"), { now }, capacity = 8, parcelCapacity = 64, fill = false)
+    /** 서버가 아는 가장 새 앱 버전. */
+    private var newestApp = ""
+    private val core = Core(dir.resolve("server"), { now }, capacity = 8, parcelCapacity = 64, fill = false, version = "0.1.12", newestApp = { newestApp })
     /** 진짜 앱이라면 앱을 끝냈을 예외. */
     private val crashes = CopyOnWriteArrayList<Throwable>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> crashes += e })
@@ -1119,6 +1121,30 @@ class ScreenTest {
         see("메모리 보호가 꺼져 있어요")
         compose.onNodeWithText("메모리 보호가 꺼져 있어요").performScrollTo()
         picture("33-no-guard")
+    }
+
+    @Test
+    fun settingsShowVersions() {
+        newestApp = "999.0"
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        see("앱 ${BuildConfig.VERSION_NAME}")
+        see("서버 0.1.12")
+        see("새 앱 버전 999.0이 나왔어요.")
+        compose.onNodeWithText("릴리스 페이지 열기").performScrollTo()
+        picture("34-versions")
+        tap("릴리스 페이지 열기")
+        // 앱은 내려받지 않는다. 어디로 가는지 보여 주고 브라우저로 넘긴다.
+        see("https://github.com/greyhawk16/thyrida/releases")
+        see("브라우저로 열기")
+    }
+
+    @Test
+    fun settingsWithoutNewVersion() {
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        see("서버 0.1.12")
+        see("서버가 새 앱 버전을 알려 주지 않았어요. 서버가 오래됐거나 아직 확인하지 못한 거예요.")
     }
 
     @Test

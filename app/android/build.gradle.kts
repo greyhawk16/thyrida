@@ -1,3 +1,5 @@
+import java.time.LocalDate
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -15,6 +17,8 @@ android {
         targetSdk = 36
         versionCode = 35
         versionName = "0.35"
+        // 이 버전을 내놓는 날. versionName을 바꿀 때 함께 바꾼다. 앱은 이날에서 오래 지나면 새 버전을 확인하라고 알린다.
+        buildConfigField("long", "RELEASE_DAY", "${LocalDate.parse("2026-12-28").toEpochDay()}L")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }

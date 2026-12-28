@@ -679,6 +679,28 @@ internal val ENGLISH_TEXTS = mapOf(
         "Mute everyone",
     "방장과 부방장만 쓸 수 있어요. 따로 막은 사람은 이것을 풀어도 막혀 있어요." to
         "Only the owner and vice owners can write. People muted individually stay muted when this is turned off.",
+    "버전" to
+        "Version",
+    "앱 {0}" to
+        "App {0}",
+    "서버 {0}" to
+        "Server {0}",
+    "서버 버전은 알 수 없어요" to
+        "The server version is unknown",
+    "새 앱 버전 {0}이 나왔어요." to
+        "App version {0} is out.",
+    "이 앱은 나온 지 6개월이 넘었어요. 서버가 새 버전을 알려 주지 않았더라도 릴리스 페이지에서 확인해 보세요." to
+        "This app was released more than 6 months ago. Check the release page even if the server has not reported a new version.",
+    "서버가 새 앱 버전을 알려 주지 않았어요. 서버가 오래됐거나 아직 확인하지 못한 거예요." to
+        "The server has not reported a new app version. It is an old server, or it has not checked yet.",
+    "서버가 아는 가장 새 버전이에요." to
+        "This is the newest version the server knows of.",
+    "새 버전은 서버가 하루에 한 번 확인해서 번호만 알려 줘요. 앱은 스스로 내려받거나 설치하지 않아요." to
+        "The server checks for new versions once a day and tells the app only the number. The app never downloads or installs anything by itself.",
+    "릴리스 페이지 열기" to
+        "Open the release page",
+    "설정에서 확인하기" to
+        "See it in Settings",
     "부방장 두기" to
         "Allow vice owners",
     "부방장은 사람을 초대하고, 참여자의 채팅을 막고, 참여자를 내보낼 수 있어요. 3명까지 둘 수 있어요. 끄면 방장 혼자 관리하고, 나중에 바꿀 수 있어요." to

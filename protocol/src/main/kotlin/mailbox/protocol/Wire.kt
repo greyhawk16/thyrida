@@ -136,6 +136,9 @@ sealed interface Request {
 
     /** 그룹용 보관함에 하는 같은 요청. [inner]는 [VaultHead], [VaultRead], [VaultWrite] 가운데 하나다. */
     class GroupVault(val inner: Request) : Request
+
+    /** 서버의 버전과 서버가 아는 가장 새 앱 버전을 묻는다. [Response.Versions]. 이 요청을 모르는 옛 서버는 연결을 끊는다. */
+    data object Versions : Request
 }
 
 sealed interface Response {
@@ -168,6 +171,9 @@ sealed interface Response {
 
     /** 거절. 이유를 자세히 알리지 않는다. */
     data object Refused : Response
+
+    /** [server]는 서버의 버전, [app]은 서버가 아는 가장 새 앱 버전이다. 모르면 빈 글이다. */
+    class Versions(val server: String, val app: String) : Response
 }
 
 /** 요청 없이 서버가 먼저 보내는 것. */
@@ -221,6 +227,7 @@ object Wire {
                 require(r.inner is Request.VaultHead || r.inner is Request.VaultRead || r.inner is Request.VaultWrite)
                 encode(w.u8(21), r.inner)
             }
+            Request.Versions -> w.u8(22)
         }
     }
 
@@ -263,6 +270,7 @@ object Wire {
             if (inner !is Request.VaultHead && inner !is Request.VaultRead && inner !is Request.VaultWrite) throw MalformedException("not a vault request")
             Request.GroupVault(inner)
         }
+        22 -> Request.Versions
         else -> throw MalformedException("unknown request")
     }
 
@@ -288,6 +296,7 @@ object Wire {
             is Response.Met -> w.u8(13).blob(r.proof)
             is Response.Chunk -> w.u8(14).blob(r.data)
             Response.Gone -> w.u8(15)
+            is Response.Versions -> w.u8(16).blob(r.server.toByteArray()).blob(r.app.toByteArray())
         }
         return w.done()
     }
@@ -337,6 +346,7 @@ object Wire {
             13 -> Response.Met(r.blob())
             14 -> Response.Chunk(r.blob())
             15 -> Response.Gone
+            16 -> Response.Versions(Version.clean(r.blob()), Version.clean(r.blob()))
             else -> throw MalformedException("unknown response")
         }
         r.end()
