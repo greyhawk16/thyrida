@@ -14,7 +14,7 @@ AWS 서울 리전에 서버 한 대를 만든다. 명령은 모두 내 컴퓨터
 설치할 것:
 
 - [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.32 이상. 이름이 `awscli-bundle`인 옛 설치 파일은 1 버전이라 쓸 수 없다
-- [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
+- [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) 1.2.764.0 이상. 그보다 낮으면 2027년 5월 28일부터 서버에 접속할 수 없다
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 이상
 
 Mac에서 Homebrew를 쓰면 한 번에 설치할 수 있다. 끝나면 새 터미널 창에서 버전을 본다.

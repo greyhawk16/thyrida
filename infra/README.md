@@ -14,7 +14,7 @@ This creates one server in the AWS Seoul region. Run all commands in a terminal 
 Install these:
 
 - [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.32 or later. The old installer named `awscli-bundle` is version 1 and does not work
-- [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
+- [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) 1.2.764.0 or later. Older versions cannot connect to the server from May 28, 2027
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later
 
 On a Mac with Homebrew, you can install them all at once. Then open a new terminal window and check the versions.
