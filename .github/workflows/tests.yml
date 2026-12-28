@@ -21,6 +21,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Maven Central이 GitHub 실행기의 내려받기를 가끔 거절한다(429). 받은 것을 두었다가 다시 쓴다.
+          # 다시 쓰는 파일도 gradle/verification-metadata.xml의 해시와 맞아야 한다.
+          cache: gradle
       - run: env -u ANDROID_HOME ./gradlew --continue :protocol:test :app:harness:test :server:test :server:installDist
       # 서버가 지웠다고 한 것이 진짜 디스크에도 남지 않았는지 본다.
       - run: sudo --preserve-env=JAVA_HOME app/harness/volume-check.sh
@@ -33,6 +36,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Maven Central이 GitHub 실행기의 내려받기를 가끔 거절한다(429). 받은 것을 두었다가 다시 쓴다.
+          # 다시 쓰는 파일도 gradle/verification-metadata.xml의 해시와 맞아야 한다.
+          cache: gradle
       # 에뮬레이터 시험은 여기서 할 수 없으므로, 시험용 APK까지 만들어지는지만 본다.
       - run: ./gradlew --continue :app:android:testTrialUnitTest :app:android:assembleRelease :app:android:assembleTrialAndroidTest
   # 앱과 서버에 실제로 들어가는 라이브러리에 알려진 취약점이 있으면 실패한다.
@@ -45,6 +51,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Maven Central이 GitHub 실행기의 내려받기를 가끔 거절한다(429). 받은 것을 두었다가 다시 쓴다.
+          # 다시 쓰는 파일도 gradle/verification-metadata.xml의 해시와 맞아야 한다.
+          cache: gradle
       - run: ./gradlew :server:shippedLibraries :app:android:shippedLibraries
       - name: Download osv-scanner 2.8.1
         run: |
