@@ -545,6 +545,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         for (i in intros) {
             val about = if (i.about == 0L) me else people.first { it.id == i.about }.number
             w.raw(about.bytes).raw(people.first { it.id == i.target }.number.bytes).raw(i.secret)
+            if (i.proof == null) w.u8(0) else w.u8(1).raw(i.proof)
         }
         return SyncOut(w.done(), c.id, wires.map { it.first }, intros, again)
     }
@@ -602,7 +603,8 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     }
 
     class Card(val member: Id, val identity: ByteArray, val name: String)
-    class Relay(val about: Id, val target: Id, val secret: ByteArray)
+    /** [proof]는 [about] 본인의 서명이다. 없으면 보낸 사람이 [about]을 들인 사람이어야 한다. */
+    class Relay(val about: Id, val target: Id, val secret: ByteArray, val proof: ByteArray?)
     class SyncIn(val room: Id, val again: Boolean, val heads: List<Id>, val records: List<Pair<Deed, ByteArray>>, val cards: List<Card>, val intros: List<Relay>)
 
     /** 형식이나 서명이 맞지 않으면 [MalformedException]. */
@@ -611,7 +613,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val h = header(r)
         val records = List(r.u16()) { r.blob().let { wire -> RecordFormat.open(wire) to wire } }
         val cards = List(r.u16()) { Card(Id(r.raw(RecordFormat.MEMBER)), r.blob(), r.text()) }
-        val intros = List(r.u16()) { Relay(Id(r.raw(RecordFormat.MEMBER)), Id(r.raw(RecordFormat.MEMBER)), r.raw(32)) }
+        val intros = List(r.u16()) { Relay(Id(r.raw(RecordFormat.MEMBER)), Id(r.raw(RecordFormat.MEMBER)), r.raw(32), if (r.flag()) r.raw(PROOF) else null) }
         r.end()
         return SyncIn(h.room, h.again, h.heads, records, cards, intros)
     }
@@ -728,20 +730,20 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             val about = people.find { it.number == i.about } ?: continue
             if (i.target == me) {
                 val identity = about.identity?.let(::identityKey) ?: continue
-                // 소개가 진짜인지는 써 봐야 안다. 하나만 받아 두면 방의 누구든 가짜를 먼저 보내 두 사람의 연결을 7일 동안 막을 수 있다.
-                // 전해 준 사람마다 하나씩, [MAX_TRIES]개까지 함께 써 본다. 먼저 연결된 것만 남는다([Invites]).
-                val tries = store.invites().filter { it.room == room.id && it.roomMember == about.id && it.state != InviteState.DONE }
-                val busy = store.connection(about.id) != null || tries.size >= MAX_TRIES ||
-                    tries.any { it.state != InviteState.WAITING || it.via == member.id || it.via == null || it.secret.contentEquals(i.secret) }
+                val busy = store.connection(about.id) != null || store.invites().any { it.room == room.id && it.roomMember == about.id && it.state != InviteState.DONE }
                 // 초대와 그 뒤의 연결이 우편함을 하나씩 듣는다.
                 if (busy || about.number !in view.audience || spare() < 2) continue
-                invites.guest(Invite(i.secret, fingerprint(identity)), about.name, room.id, about.id, member.id)
+                // 소개는 그 사람 본인이 서명했거나, 그 사람을 방에 들인 사람이 직접 건넨 것만 받는다. 아무 소개나 받으면
+                // 방의 누구든 가짜 초대를 먼저 보내, 진짜 초대가 쓰이지 못하게 두 사람의 연결을 여러 날 막을 수 있다.
+                val real = if (i.proof != null) signed(room.number, about.number, i.secret, me, i.proof, clock()) else view.state.members[about.number]?.writer == member.number
+                if (!real) continue
+                invites.guest(Invite(i.secret, fingerprint(identity)), about.name, room.id, about.id)
                 changed = true
             } else if (about.id == member.id) {
-                // 보낸 사람이 자기 초대를 다른 사람에게 전해 달라고 했다. 남의 초대는 전하지 않는다.
+                // 보낸 사람이 자기 초대를 다른 사람에게 전해 달라고 했다. 남의 초대는 전하지 않는다. 본인의 서명이 있어야 받는 쪽이 믿는다.
                 val target = people.find { it.number == i.target } ?: continue
-                if (store.connection(target.id)?.mailbox == null) continue
-                store.addIntro(Intro(room.id, target.id, about.id, target.id, i.secret))
+                if (store.connection(target.id)?.mailbox == null || i.proof == null || !signed(room.number, about.number, i.secret, target.number, i.proof, clock())) continue
+                store.addIntro(Intro(room.id, target.id, about.id, target.id, i.secret, i.proof))
                 changed = true
             }
         }
@@ -1112,7 +1114,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
                 val via = relays[random.nextInt(relays.size)]
                 db.tx {
                     invites.host(secret, room.id, m.id)
-                    store.addIntro(Intro(room.id, via.id, 0, m.id, secret))
+                    store.addIntro(Intro(room.id, via.id, 0, m.id, secret, sign(room, secret, m.number, now)))
                 }
                 made = true
             }
@@ -1226,10 +1228,39 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
         /** 한 연락처에게서 받아 두는, 아직 답하지 않은 방 초대. */
         private const val MAX_OFFERS = 20
-        private const val MAX_INTROS = 48
+        private const val MAX_INTROS = 24
 
-        /** 한 사람과 연결하려고 함께 써 보는 소개의 수. */
-        private const val MAX_TRIES = 3
+        /** 소개에 하는 서명의 쓰임. 같은 열쇠로 한 기록의 서명과 섞이지 않게 한다. */
+        private val INTRO = "Thyrida room introduction 1".toByteArray()
+
+        /** 소개의 증명: 만든 때(8)와 서명(64). */
+        private const val PROOF = 72
+
+        /**
+         * 서명하는 내용: 쓰임 | 방 번호 | 만든 때 | 초대의 비밀 | 받을 사람의 번호. 서명한 열쇠가 만든 사람이다.
+         * 받을 사람이 들어 있어서, 자기 몫으로 받은 초대를 서명째 남에게 넘겨도 쓰이지 않는다.
+         */
+        private fun signedBytes(room: Id, time: Long, secret: ByteArray, target: Id) =
+            INTRO + ByteWriter().raw(room.bytes).i64(time).raw(secret).raw(target.bytes).done()
+
+        private fun sign(room: RoomRow, secret: ByteArray, target: Id, now: Long): ByteArray =
+            ByteWriter().i64(now).raw(ECPrivateKey(room.key).calculateSignature(signedBytes(room.number, now, secret, target))).done()
+
+        /**
+         * [by]가 이 방에서 [secret]을 [target]에게 준다고 한 서명이 맞고 초대가 살아 있을 때의 것인지.
+         * 초대는 7일 동안만 유효하다. 그보다 오래된 소개를 다시 보내면 받는 쪽이 죽은 초대를 붙들고 기다리게 된다.
+         */
+        private fun signed(room: Id, by: Id, secret: ByteArray, target: Id, proof: ByteArray, now: Long): Boolean {
+            if (proof.size != PROOF) return false
+            val r = ByteReader(proof)
+            val time = r.i64()
+            if (now - time > Engine.RESEND_MS || time - now > Engine.DAY_MS) return false
+            return try {
+                ECPublicKey(by.bytes).verifySignature(signedBytes(room, time, secret, target), r.raw(64))
+            } catch (_: InvalidKeyException) {
+                false
+            }
+        }
 
         /** 한 봉투에 넣는 기록과 명함의 바이트. */
         private const val SYNC_ROOM = 9_000

@@ -8,6 +8,7 @@ import mailbox.core.group.Line
 import mailbox.core.group.Pen
 import mailbox.core.group.RecordFormat
 import mailbox.core.group.Rules
+import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.ecc.ECPrivateKey
+import java.util.concurrent.TimeUnit
 
 /**
  * 코드 리뷰가 그룹 채팅에서 찾은 문제들. 방에 있는 사람이 앱을 고쳐서 남의 앱을 멈추거나, 기록을 끝없이 쌓거나, 남의 정보를 얻으려는 경우다.
@@ -77,7 +79,7 @@ class GroupReviewTest {
             db.run("INSERT INTO room_record VALUES(?, ?, ?)", room, RecordFormat.open(wire).hash.bytes, wire)
             val id = db.insert("INSERT INTO room_member(room, number, identity, name, learned) VALUES(?, ?, ?, ?, ?)", room, x.bytes, junk, "X", 0L)
             val to = db.query("SELECT id FROM room_member WHERE name = 'B'") { it.long(0) }.single()
-            db.run("INSERT INTO room_intro VALUES(?, ?, ?, ?, ?)", room, to, id, to, ByteArray(32) { 5 })
+            db.run("INSERT INTO room_intro(room, to_member, about, target, secret) VALUES(?, ?, ?, ?, ?)", room, to, id, to, ByteArray(32) { 5 })
         }
         settle(2)
         c.engine.openConversation(c.id("b"))
@@ -195,8 +197,36 @@ class GroupReviewTest {
     }
 
     @Test
-    @DisplayName("가짜 소개를 먼저 받아도 진짜 소개로 연결된다")
-    fun fakeIntroduction() = runBlocking {
+    @DisplayName("들인 사람이 아닌 사람이 건넨 소개는 받지 않고, 진짜 소개로 연결된다")
+    fun fakeIntroduction() = falseIntroduction { _, _ -> null }
+
+    @Test
+    @DisplayName("본인의 서명이 아닌 서명이 붙은 소개도 받지 않는다")
+    fun forgedIntroduction() = falseIntroduction { _, _ -> ByteArray(72) { 3 } }
+
+    @Test
+    @DisplayName("남의 몫으로 서명된 초대를 넘겨받아도 쓰지 않는다")
+    fun passedOnIntroduction() = falseIntroduction { secret, time -> introProof(d, secret, a, time) }
+
+    @Test
+    @DisplayName("본인이 나에게 주려고 서명한 소개라도 7일이 지난 것은 받지 않는다")
+    fun staleIntroduction() = falseIntroduction { secret, time -> introProof(d, secret, c, time - TimeUnit.DAYS.toMillis(8)) }
+
+    @Test
+    @DisplayName("본인이 나에게 주려고 지금 서명한 소개는 누가 전해도 받는다")
+    fun signedIntroduction() = falseIntroduction(taken = true) { secret, time -> introProof(d, secret, c, time) }
+
+    /** [by]가 자기 방 열쇠로 [secret]을 [target]에게 준다고 한 서명. 앱이 하는 것과 같은 모양이다. */
+    private fun introProof(by: Phone, secret: ByteArray, target: Phone, time: Long): ByteArray {
+        fun Phone.blob(sql: String): ByteArray = JdbcDb(world.dir.resolve("$name.db"), durable = false).use { db -> db.query(sql) { it.blob(0) }.single() }
+        val key = ECPrivateKey(by.blob("SELECT my_key FROM room"))
+        val room = by.blob("SELECT number FROM room")
+        val to = ECPrivateKey(target.blob("SELECT my_key FROM room")).getPublicKey().serialize()
+        val body = "Thyrida room introduction 1".toByteArray() + ByteWriter().raw(room).i64(time).raw(secret).raw(to).done()
+        return ByteWriter().i64(time).raw(key.calculateSignature(body)).done()
+    }
+
+    private fun falseIntroduction(taken: Boolean = false, prove: (ByteArray, Long) -> ByteArray?) = runBlocking {
         phones.forEach { it.connect() }
         for (p in listOf(b, c)) link(a, p)
         link(b, d)
@@ -212,13 +242,20 @@ class GroupReviewTest {
         b.engine.sync()
         a.engine.sync()
         // a의 앱을 고쳤다: d의 초대라며 아무 값이나 c에게 보낸다. c는 a와 먼저 연결했으므로 이것을 먼저 받는다.
+        // a는 d가 실제로 올린 키 묶음을 그 자리에 다시 올려 진짜처럼 보이게 할 수도 있다. 그래도 c는 소개부터 받지 않는다.
+        val secret = ByteArray(32) { 7 }
+        val proof = prove(secret, world.now)
         a.hack { db ->
             val room = db.query("SELECT id FROM room") { it.long(0) }.single()
             val to = db.query("SELECT id FROM room_member WHERE name = 'C'") { it.long(0) }.single()
             val about = db.query("SELECT id FROM room_member WHERE name = 'D'") { it.long(0) }.single()
-            db.run("INSERT OR REPLACE INTO room_intro VALUES(?, ?, ?, ?, ?)", room, to, about, to, ByteArray(32) { 7 })
+            db.run("INSERT OR REPLACE INTO room_intro(room, to_member, about, target, secret, proof) VALUES(?, ?, ?, ?, ?, ?)", room, to, about, to, secret, proof)
         }
         a.engine.sync()
+        c.engine.sync()
+        // 받았으면 그 비밀로 d의 초대를 기다린다.
+        assertEquals(if (taken) 1L else 0L, c.count("SELECT count(*) FROM invite WHERE secret = x'${"07".repeat(32)}'"))
+        if (taken) return@runBlocking
         settle()
         // c와 d는 서로의 글을 받는다.
         val rc = c.engine.rooms().single().id
@@ -226,7 +263,7 @@ class GroupReviewTest {
         c.engine.sendToRoom(rc, "D 보이나")
         settle(3)
         assertTrue(d.fullRoom(d.engine.rooms().single().id).any { it.text == "D 보이나" })
-        // 가짜 소개로 만든 초대는 남지 않는다.
-        assertEquals(0, c.count("SELECT count(*) FROM invite WHERE state = 'WAITING'"))
+        // d를 들인 사람은 b다. a가 건넨 소개는 받지 않으므로 그것으로 만든 초대도 없다.
+        assertEquals(0, c.count("SELECT count(*) FROM invite WHERE state = 'WAITING' OR state = 'GREETED'"))
     }
 }

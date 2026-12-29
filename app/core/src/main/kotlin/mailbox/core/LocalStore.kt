@@ -51,8 +51,6 @@ internal class InviteRow(
     val room: Long? = null,
     /** 방의 초대를 받은 쪽에서: 이 초대로 연결할 참여자. */
     val roomMember: Long? = null,
-    /** 방의 초대를 받은 쪽에서: 이 초대를 전해 준 참여자. */
-    val via: Long? = null,
 )
 
 internal class Outgoing(val id: Long, val mailbox: Id, val body: ByteArray)
@@ -86,7 +84,11 @@ internal class Note(val id: Id, val contact: Long, val kind: Int, val plain: Byt
  * [to]에게 보낼 소개: [about]이 만든 1회용 초대이고, [target]이 그것으로 [about]과 연결한다.
  * [to]와 [target]이 같으면 받은 사람이 바로 쓰고, 다르면 [to]가 [target]에게 전한다. [about]이 0이면 내가 만든 초대다.
  */
-internal class Intro(val room: Long, val to: Long, val about: Long, val target: Long, val secret: ByteArray)
+/**
+ * [to]에게 보낼 소개: [about]이 만든 초대의 비밀을 [target]이 쓰라는 것이다. [about]이 0이면 내가 만든 초대다.
+ * [proof]는 [about]이 이 비밀을 [target]에게 준다고 자기 방 열쇠로 한 서명이다. 내가 들인 사람의 초대를 내가 직접 건넬 때는 없다.
+ */
+internal class Intro(val room: Long, val to: Long, val about: Long, val target: Long, val secret: ByteArray, val proof: ByteArray? = null)
 
 /** 보관함에는 썼지만 [member]에게는 아직 보내지 못한 내 글. [slot]은 첫 조각이 있는 칸이다. */
 internal class Waiting(val room: Long, val id: Id, val member: Long, val slot: Int, val time: Long, val seq: Long = 0)
@@ -106,7 +108,7 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
             for (name in listOf("room_sent", "room_got")) addColumn("contact", name, "INTEGER NOT NULL DEFAULT 0")
             addColumn("invite", "room", "INTEGER")
             addColumn("invite", "room_member", "INTEGER")
-            addColumn("invite", "via", "INTEGER")
+            addColumn("room_intro", "proof", "BLOB")
             addColumn("room_offer", "renew", "INTEGER")
             if (meta("identity") == null) {
                 setMeta("identity", IdentityKeyPair.generate().serialize())
@@ -251,13 +253,13 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     // 초대
 
     fun invites(): List<InviteRow> = db.query(
-        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name, phrase, room, room_member, via FROM invite ORDER BY created, id",
+        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name, phrase, room, room_member FROM invite ORDER BY created, id",
     ) {
         InviteRow(
             it.long(0), InviteState.valueOf(it.text(1)), it.blob(2), it.long(3),
             it.blob(4).takeIf { f -> f.isNotEmpty() }, if (it.isNull(8)) null else it.blob(8),
             if (it.isNull(5)) null else it.long(5), if (it.isNull(6)) null else it.blob(6), it.text(7),
-            if (it.isNull(9)) null else it.long(9), if (it.isNull(10)) null else it.long(10), if (it.isNull(11)) null else it.long(11),
+            if (it.isNull(9)) null else it.long(9), if (it.isNull(10)) null else it.long(10),
         )
     }
 
@@ -452,11 +454,13 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     }
 
     fun intros(to: Long): List<Intro> =
-        db.query("SELECT room, to_member, about, target, secret FROM room_intro WHERE to_member = ? ORDER BY about, target", to) {
-            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4))
+        db.query("SELECT room, to_member, about, target, secret, proof FROM room_intro WHERE to_member = ? ORDER BY about, target", to) {
+            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4), if (it.isNull(5)) null else it.blob(5))
         }
 
-    fun addIntro(i: Intro) = db.run("INSERT OR REPLACE INTO room_intro VALUES(?, ?, ?, ?, ?)", i.room, i.to, i.about, i.target, i.secret)
+    fun addIntro(i: Intro) = db.run(
+        "INSERT OR REPLACE INTO room_intro(room, to_member, about, target, secret, proof) VALUES(?, ?, ?, ?, ?, ?)", i.room, i.to, i.about, i.target, i.secret, i.proof,
+    )
     fun removeIntro(i: Intro) = db.run("DELETE FROM room_intro WHERE to_member = ? AND about = ? AND target = ?", i.to, i.about, i.target)
 
     /** 오늘 이 방에서, 그리고 모든 방에서 받아 보관함에 쓴 바이트. */
