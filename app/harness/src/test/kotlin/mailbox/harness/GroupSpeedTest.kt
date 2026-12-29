@@ -173,6 +173,27 @@ class GroupSpeedTest {
         assertEquals(0, phones.sumOf { it.undecryptable })
     }
 
+    /** 참여자를 방 번호가 작은 순서로 늘어놓고, 저마다 누구와 연결되지 않았는지와 쓰이지 않은 초대를 누구에게 차례로 맡겼는지 적는다. */
+    private fun layout(phones: List<Phone>): String {
+        fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+        val rows = phones.map { p ->
+            JdbcDb(world.dir.resolve("${p.name}.db"), durable = false).use { db ->
+                val me = hex(ECPrivateKey(db.query("SELECT my_key FROM room ORDER BY id DESC LIMIT 1") { it.blob(0) }.single()).getPublicKey().serialize())
+                val apart = db.query(
+                    "SELECT name FROM room_member WHERE room = (SELECT max(id) FROM room) AND id NOT IN (SELECT room_member FROM contact WHERE room_member IS NOT NULL AND mailbox IS NOT NULL)",
+                ) { it.text(0) }
+                val asked = db.query(
+                    "SELECT (SELECT name FROM room_member WHERE id = i.room_member), m.v FROM invite i JOIN meta m ON m.k = 'invite-relays-' || i.id WHERE i.state = 'OFFERED'",
+                ) { it.text(0) to it.blob(1) }.map { (to, v) -> to to List((v.size - 8) / 33) { n -> hex(v.copyOfRange(8 + n * 33, 41 + n * 33)) } }
+                Triple(p.name, me, apart to asked)
+            }
+        }.sortedBy { it.second }
+        val names = rows.associate { it.second to it.first }
+        return rows.joinToString("\n", "번호가 작은 순서:\n") { (name, _, rest) ->
+            "$name 연결 안 됨 ${rest.first}, 맡긴 것 ${rest.second.map { (to, via) -> "$to <- ${via.map { names[it] ?: "?" }}" }}"
+        }
+    }
+
     @RepeatedTest(3)
     @DisplayName("20명 방에서 서로 연결되지 않은 사람이 많은 채로 이어도, 한 앱이 만드는 초대는 19개를 넘지 않고 모두 이어진다")
     fun twentyPeopleApart() = runBlocking {
@@ -222,7 +243,11 @@ class GroupSpeedTest {
             val left = phones.sumOf { p -> people - 1 - p.links() } / 2
             println("20명 방, ${(it + 1) * 70}분 뒤 남은 짝: ${left}개")
             // 받을 사람을 들인 사람에게 먼저 맡기므로 처음 맡긴 것이 닿는다. 3시간 안에 모두 이어져야 한다.
-            if (it >= 1) assertEquals(0L, left, "${(it + 1) * 70}분 뒤에도 연결되지 않은 짝이 남았다")
+            if (it >= 1 && left != 0L) {
+                // 방 번호는 그때그때 만든 키라서 같은 판을 다시 만들 수 없다. 다시 따져 볼 수 있게 적어 둔다.
+                println(layout(phones))
+                assertEquals(0L, left, "${(it + 1) * 70}분 뒤에도 연결되지 않은 짝이 남았다")
+            }
         }
         println("20명 방, 다시 잇기: ${ms(t)} ms, 오간 것 ${(phones.sumOf { it.wire.frames } - frames) / 2}쌍, 한 앱이 한꺼번에 만든 초대 가장 많을 때 ${most}개, 듣는 우편함 가장 많은 앱 ${phones.maxOf { it.listens() }}개")
         assertTrue(most <= people - 1L, "한 앱이 만든 초대: $most")

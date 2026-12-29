@@ -7,7 +7,9 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import mailbox.protocol.ByteWriter
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.RepeatedTest
+import org.junit.jupiter.api.RepetitionInfo
 import org.junit.jupiter.api.Test
 import org.signal.libsignal.protocol.ecc.ECPrivateKey
 import java.util.Arrays
@@ -581,9 +583,12 @@ class GroupRejoinTest {
         whole(phones)
     }
 
-    @RepeatedTest(8)
+    // 고리는 d와 f의 번호가 모두 c보다 클 때만 생긴다(셋에 한 번). 생길 때까지 되풀이하고, 한 번 본 뒤로는 건너뛴다.
+    @RepeatedTest(40)
     @DisplayName("두 사람이 같은 사람에게 줄 초대를 서로에게 맡겨 둘 다 쥐고만 있어도, 한 시간 뒤 다른 사람에게 맡겨 이어진다")
-    fun heldInCircle() = runBlocking {
+    fun heldInCircle(info: RepetitionInfo) = runBlocking {
+        if (circles > 0) return@runBlocking
+        if (info.currentRepetition == info.totalRepetitions) assertTrue(false, "고리가 한 번도 생기지 않았다")
         // c가 꺼져 있는 동안 d와 f가 들어왔다. 둘 다 c와 연결되지 않았다.
         apart { admit(b, rb, f) }
         // d와 f가 지난번에 a, b, e에게 맡겼다가 실패한 것으로 적는다. 이제 둘은 서로에게 먼저 맡긴다.
@@ -600,8 +605,15 @@ class GroupRejoinTest {
             assertEquals(1L, f.held())
             assertEquals(3L, c.links())
         }
+        val circle = bigger(d, c) && bigger(f, c)
         repeat(2) { pass(70, TimeUnit.MINUTES) }
         whole(phones)
+        if (circle) circles++
         assertEquals(0L, phones.sumOf { it.held() }, "쓸모없어진 소개를 쥐고 있다")
+    }
+
+    private companion object {
+        /** [heldInCircle]에서 고리가 실제로 생기고 풀린 횟수. */
+        var circles = 0
     }
 }
