@@ -258,6 +258,71 @@ class GroupSpeedTest {
         assertEquals(0, phones.sumOf { it.conflicts })
     }
 
+    /**
+     * 19명이 있는 방에 한 사람이 들어온다. [away]명은 그동안 꺼져 있다가 나중에 켠다.
+     * 들어온 사람이 켜져 있는 모두와 연결될 때까지 모두가 차례로 한 번씩 접속하는 것을 한 바퀴로 센다.
+     */
+    private fun joinTwentieth(away: Int) = runBlocking {
+        val people = Rules.MAX_CAP
+        val a = Phone(world, "p0")
+        val guests = List(people - 1) { Phone(world, "p${it + 1}") }
+        val phones = listOf(a) + guests
+        phones.forEach { it.connect() }
+        val ra = a.engine.createRoom("큰 방", "P0", true)
+        val inside = ArrayList<Phone>().apply { add(a) }
+        for (g in guests.dropLast(1)) {
+            link(a, g)
+            a.engine.inviteToRoom(ra, a.id(g.name))
+            g.engine.sync()
+            g.engine.acceptRoomInvite(g.engine.roomInvites().single().id, "큰 방", g.name.uppercase())
+            inside += g
+            repeat(4) { inside.forEach { it.engine.sync() } }
+        }
+        repeat(3) { inside.forEach { it.engine.sync() } }
+        for (p in inside) assertEquals(people - 2L, p.links(), p.name)
+        val last = guests.last()
+        val asleep = guests.subList(1, 1 + away)
+        asleep.forEach { it.engine.disconnect() }
+        val awake = phones - asleep.toSet()
+        link(a, last)
+        val t = System.nanoTime()
+        val frames = phones.sumOf { it.wire.frames }
+        var most = 0L
+        var rounds = 0
+        a.engine.inviteToRoom(ra, a.id(last.name))
+        last.engine.sync()
+        last.engine.acceptRoomInvite(last.engine.roomInvites().single().id, "큰 방", last.name.uppercase())
+        while (last.links() < people - 1L - away && rounds < 20) {
+            awake.forEach { it.engine.sync() }
+            most = maxOf(most, phones.maxOf { it.listens() })
+            rounds++
+        }
+        assertEquals(people - 1L - away, last.links(), "켜져 있는 사람 모두와 연결되지 않았다")
+        println("20명 방 들어오기(꺼진 사람 ${away}명): ${ms(t)} ms, ${rounds}바퀴, 오간 것 ${(phones.sumOf { it.wire.frames } - frames) / 2}쌍, 듣는 우편함 가장 많은 앱 ${most}개")
+        if (away > 0) {
+            asleep.forEach { it.connect() }
+            var more = 0
+            while (last.links() < people - 1L && more < 20) {
+                phones.forEach { it.engine.sync() }
+                most = maxOf(most, phones.maxOf { it.listens() })
+                more++
+            }
+            assertEquals(people - 1L, last.links(), "돌아온 사람과 연결되지 않았다")
+            println("20명 방 들어오기(꺼진 사람 ${away}명): 돌아온 뒤 ${more}바퀴, 듣는 우편함 가장 많은 앱 ${most}개")
+        }
+        assertTrue(most <= 360L, "듣는 우편함: $most")
+        assertEquals(0, phones.sumOf { it.undecryptable })
+        assertEquals(0, phones.sumOf { it.conflicts })
+    }
+
+    @Test
+    @DisplayName("모두 켜진 20명 방에 들어오면 몇 바퀴 안에 19명과 연결되고, 듣는 우편함은 들어오기 상한을 넘지 않는다")
+    fun joinTwentiethAllAwake() = joinTwentieth(0)
+
+    @Test
+    @DisplayName("반이 꺼진 20명 방에 들어와도 켜진 사람과 먼저 연결되고, 나머지는 돌아온 뒤 연결된다")
+    fun joinTwentiethHalfAway() = joinTwentieth(9)
+
     @Test
     @DisplayName("기록이 가득 찬 방: 방장 줄 4,000개를 계산하고, 새로 들어온 사람에게 모두 보낸다")
     fun fullRecords() = onSmallStack {

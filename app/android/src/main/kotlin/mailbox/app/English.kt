@@ -667,6 +667,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "No connection for 7 days, so these people did not get this message: {0}",
     "{0}님이 이 앞에 쓴 글 가운데 받지 못한 것이 있어요" to
         "Some earlier messages from {0} did not arrive",
+    "하루가 지났는데 나를 초대한 사람하고만 연결돼 있어요. 다른 참여자와는 아직 글을 주고받을 수 없어요." to
+        "A day has passed and you are connected only to the person who invited you. You cannot exchange messages with the other members yet.",
     "이 방에서 더 바꿀 수 있는 횟수가 얼마 남지 않았어요. 곧 방을 닫고 새 방으로 이어야 해요." to
         "This room can only be changed a few more times. It will soon have to be closed and continued in a new room.",
     "사람 {0}명" to

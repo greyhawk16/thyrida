@@ -197,36 +197,49 @@ class GroupReviewTest {
     }
 
     @Test
-    @DisplayName("들인 사람이 아닌 사람이 건넨 소개는 받지 않고, 진짜 소개로 연결된다")
-    fun fakeIntroduction() = falseIntroduction { _, _ -> null }
+    @DisplayName("서명이 없는 소개는 보내지지도 받아지지도 않고, 진짜 소개로 연결된다")
+    fun fakeIntroduction() = falseIntroduction { secret, time -> intro(d, secret, c, time).first to null }
 
     @Test
     @DisplayName("본인의 서명이 아닌 서명이 붙은 소개도 받지 않는다")
-    fun forgedIntroduction() = falseIntroduction { _, _ -> ByteArray(72) { 3 } }
+    fun forgedIntroduction() = falseIntroduction { secret, time -> intro(d, secret, c, time).first to ByteWriter().i64(time).raw(ByteArray(64) { 3 }).done() }
 
     @Test
-    @DisplayName("남의 몫으로 서명된 초대를 넘겨받아도 쓰지 않는다")
-    fun passedOnIntroduction() = falseIntroduction { secret, time -> introProof(d, secret, a, time) }
+    @DisplayName("남의 몫으로 잠그고 서명한 초대를 넘겨받아도 쓰지 않는다")
+    fun passedOnIntroduction() = falseIntroduction { secret, time -> intro(d, secret, a, time) }
 
     @Test
     @DisplayName("본인이 나에게 주려고 서명한 소개라도 7일이 지난 것은 받지 않는다")
-    fun staleIntroduction() = falseIntroduction { secret, time -> introProof(d, secret, c, time - TimeUnit.DAYS.toMillis(8)) }
+    fun staleIntroduction() = falseIntroduction { secret, time -> intro(d, secret, c, time - TimeUnit.DAYS.toMillis(8)) }
 
     @Test
-    @DisplayName("본인이 나에게 주려고 지금 서명한 소개는 누가 전해도 받는다")
-    fun signedIntroduction() = falseIntroduction(taken = true) { secret, time -> introProof(d, secret, c, time) }
+    @DisplayName("본인이 나에게 주려고 서명한 소개라도 수명이 하루도 남지 않은 것은 받지 않는다")
+    fun dyingIntroduction() = falseIntroduction { secret, time -> intro(d, secret, c, time - TimeUnit.HOURS.toMillis(6 * 24 + 1)) }
 
-    /** [by]가 자기 방 열쇠로 [secret]을 [target]에게 준다고 한 서명. 앱이 하는 것과 같은 모양이다. */
-    private fun introProof(by: Phone, secret: ByteArray, target: Phone, time: Long): ByteArray {
+    @Test
+    @DisplayName("잠긴 덩어리가 한 비트라도 바뀐 소개는 받지 않는다")
+    fun flippedIntroduction() = falseIntroduction { secret, time -> intro(d, secret, c, time).let { (sealed, proof) -> sealed.also { it[40] = (it[40].toInt() xor 1).toByte() } to proof } }
+
+    @Test
+    @DisplayName("다른 방에서 서명한 소개는 받지 않는다")
+    fun otherRoomIntroduction() = falseIntroduction { secret, time -> intro(d, secret, c, time, room = ByteArray(32) { 5 }) }
+
+    @Test
+    @DisplayName("초대의 비밀에 바로 서명하던 예전 형식의 서명은 받지 않는다")
+    fun oldFormatIntroduction() = falseIntroduction { secret, time -> intro(d, secret, c, time, label = "Thyrida room introduction 1") }
+
+    @Test
+    @DisplayName("본인이 나에게 주려고 지금 잠그고 서명한 소개는 누가 전해도 받는다")
+    fun signedIntroduction() = falseIntroduction(taken = true) { secret, time -> intro(d, secret, c, time) }
+
+    /** [by]가 자기 방 열쇠로 [secret]을 [target]만 열 수 있게 잠그고 서명한 것. 앱이 하는 것과 같은 모양이다. */
+    private fun intro(by: Phone, secret: ByteArray, target: Phone, time: Long, room: ByteArray? = null, label: String = "Thyrida room introduction 2"): Pair<ByteArray, ByteArray> {
         fun Phone.blob(sql: String): ByteArray = JdbcDb(world.dir.resolve("$name.db"), durable = false).use { db -> db.query(sql) { it.blob(0) }.single() }
-        val key = ECPrivateKey(by.blob("SELECT my_key FROM room"))
-        val room = by.blob("SELECT number FROM room")
         val to = ECPrivateKey(target.blob("SELECT my_key FROM room")).getPublicKey().serialize()
-        val body = "Thyrida room introduction 1".toByteArray() + ByteWriter().raw(room).i64(time).raw(secret).raw(to).done()
-        return ByteWriter().i64(time).raw(key.calculateSignature(body)).done()
+        return lockedInvite(ECPrivateKey(by.blob("SELECT my_key FROM room")), room ?: by.blob("SELECT number FROM room"), to, time, secret, label)
     }
 
-    private fun falseIntroduction(taken: Boolean = false, prove: (ByteArray, Long) -> ByteArray?) = runBlocking {
+    private fun falseIntroduction(taken: Boolean = false, make: (ByteArray, Long) -> Pair<ByteArray, ByteArray?>) = runBlocking {
         phones.forEach { it.connect() }
         for (p in listOf(b, c)) link(a, p)
         link(b, d)
@@ -244,12 +257,12 @@ class GroupReviewTest {
         // a의 앱을 고쳤다: d의 초대라며 아무 값이나 c에게 보낸다. c는 a와 먼저 연결했으므로 이것을 먼저 받는다.
         // a는 d가 실제로 올린 키 묶음을 그 자리에 다시 올려 진짜처럼 보이게 할 수도 있다. 그래도 c는 소개부터 받지 않는다.
         val secret = ByteArray(32) { 7 }
-        val proof = prove(secret, world.now)
+        val (sealed, proof) = make(secret, world.now)
         a.hack { db ->
             val room = db.query("SELECT id FROM room") { it.long(0) }.single()
             val to = db.query("SELECT id FROM room_member WHERE name = 'C'") { it.long(0) }.single()
             val about = db.query("SELECT id FROM room_member WHERE name = 'D'") { it.long(0) }.single()
-            db.run("INSERT OR REPLACE INTO room_intro(room, to_member, about, target, secret, proof) VALUES(?, ?, ?, ?, ?, ?)", room, to, about, to, secret, proof)
+            db.run("INSERT OR REPLACE INTO room_intro(room, to_member, about, target, secret, proof) VALUES(?, ?, ?, ?, ?, ?)", room, to, about, to, sealed, proof)
         }
         a.engine.sync()
         c.engine.sync()

@@ -209,6 +209,8 @@ class Engine(
     }
 
     private suspend fun syncAll() {
+        // 오래 꺼져 있다 켜졌으면 초대의 우편함에 인사가 와 있을 수 있다. 먼저 읽고 나서 수명이 끝난 초대를 거둔다.
+        handshake()
         invites.expire()
         rooms.expire()
         var rounds = 0
@@ -1113,6 +1115,10 @@ class Engine(
                 reinvite = store.meta("${LocalStore.ROOM_READD}-${row.id}")?.decodeToString()?.split("\n").orEmpty(),
                 handingTo = rooms.handover(row.id)?.member, handingLeave = rooms.handover(row.id)?.leaving == true,
                 nextOwner = view?.state?.vices?.firstOrNull()?.let { v -> people.find { it.number == v }?.id },
+                onlyInviter = store.meta("${LocalStore.ROOM_INVITER}-${row.id}")?.let { Id(it.copyOfRange(8, it.size)) }?.let { number ->
+                    val linked = people.filter { connections[it]?.mailbox != null }
+                    people.size > 1 && linked.size == 1 && linked[0].number == number && clock() - linked[0].learned > DAY_MS
+                } == true,
             )
         }
     }
@@ -1373,7 +1379,8 @@ class Engine(
         for (m in rooms.gone(row)) {
             val c = store.connection(m.id)
             if (c?.mailbox != null && !flushSync(c, m, row) && now - m.learned < RESEND_MS) continue
-            if (c != null || store.waiting(room).any { it.member == m.id }) {
+            // 연결되기 전이었으면 그 사람 앞으로 만든 초대와 인사만 보낸 줄이 남아 있다. 두면 우편함을 계속 듣는다.
+            if (c != null || store.waiting(room).any { it.member == m.id } || store.invites().any { it.roomMember == m.id && it.state != InviteState.DONE }) {
                 db.tx { store.removeConnection(m.id) }
                 probe.at(Step.ROOM_CONNECTION_REMOVED)
             }
@@ -1549,7 +1556,11 @@ class Engine(
             // 기록마다 서명을 확인하므로 받는 데 힘이 든다. 한 사람이 하루에 보낼 수 있는 양을 정해 둔다.
             if (store.syncIntake(p.id, clock()) >= Rooms.SYNC_INTAKE) return hold(p, mail)
             val plain = decrypt(work, env) ?: return reject(p, mail)
-            db.tx { store.addSyncIntake(p.id, plain.size, clock()) }
+            db.tx {
+                store.addSyncIntake(p.id, plain.size, clock())
+                // 상대가 내 우편함으로 보냈으니 내 답을 받은 것이다. 답을 더 넣지 않는다.
+                invites.confirmed(p.id)
+            }
             val sync = rooms.parseSync(plain)
             val moves = rooms.moves
             val changed = db.tx {
@@ -1598,6 +1609,7 @@ class Engine(
             }
             val work = SignalWork(db, store, p.id)
             val plain = decrypt(work, Envelope(env.kind, env.id, env.payload.copyOfRange(Rooms.TAG, env.payload.size))) ?: return reject(p, mail)
+            db.tx { invites.confirmed(p.id) }
             probe.at(Step.RECEIVE_DECRYPTED)
             val t = Rooms.parseText(plain)
             if (t.room != room.number) return reject(p, mail)
