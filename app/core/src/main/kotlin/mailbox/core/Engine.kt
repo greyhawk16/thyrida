@@ -1119,6 +1119,9 @@ class Engine(
                     val linked = people.filter { connections[it]?.mailbox != null }
                     people.size > 1 && linked.size == 1 && linked[0].number == number && clock() - linked[0].learned > DAY_MS
                 } == true,
+                noOne = store.meta("${LocalStore.ROOM_INVITER}-${row.id}")?.let { Id(it.copyOfRange(8, it.size)) }?.let { number ->
+                    view?.state?.closed == null && view?.state?.dead != true && people.none { connections[it]?.mailbox != null } && people.find { it.number == number }?.let { clock() - it.learned > DAY_MS } == true
+                } == true,
             )
         }
     }
@@ -1471,7 +1474,8 @@ class Engine(
             if (told || late) removeRoom(row.id)
         } else if (late) {
             for (m in store.roomMembers(row.id)) {
-                if (store.connection(m.id) == null) continue
+                // 닫힌 뒤에 다시 온 초대로 맺은 연결은 그때부터 7일을 둔다. 그 사람에게 방이 닫힌 것을 알리는 길이다.
+                if (store.connection(m.id) == null || rooms.late(m.id, now)) continue
                 db.tx { store.removeConnection(m.id) }
                 probe.at(Step.ROOM_CONNECTION_REMOVED)
             }

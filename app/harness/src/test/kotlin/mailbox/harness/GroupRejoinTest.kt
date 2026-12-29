@@ -1182,10 +1182,17 @@ class GroupRejoinTest {
         // 닫힌 방의 줄은 새 방의 초대로 바뀌지 않고 그대로다.
         assertEquals(true, b.rows(closed) { it.blob(0) }.single().contentEquals(old), "닫힌 방의 줄이 바뀌었다")
         assertEquals(0L, b.count("SELECT count(*) FROM invite WHERE state IN ('OFFERED', 'WAITING', 'GREETED') AND room = (SELECT max(id) FROM room)"))
-        // 닫힌 지 8일이 지나면 닫힌 방의 줄과 반쯤 만든 연결을 지운다. 새 방의 연결은 그대로다.
+        // d는 예전 방이 닫힌 것을 모른다. 7일째에 예전 방의 초대를 1대1 대화로 다시 보내고, b는 닫힌 방에서 그것으로 연결해 닫힌 것을 알린다.
+        // 새 방의 d는 번호가 다른 사람이라 그 연결과 섞이지 않는다.
         repeat(9) { pass(1, TimeUnit.DAYS) }
         assertEquals(0L, b.count("SELECT count(*) FROM invite WHERE state != 'DONE' AND room = (SELECT min(id) FROM room)"))
+        assertEquals(true, d.engine.rooms().single { it.id == d.count("SELECT min(id) FROM room") }.closed, "예전 방이 닫힌 것을 알리지 못했다")
+        for (p in listOf(a, b, c, d, e)) assertEquals(4L, p.count(linked), "${p.name}: 새 방의 연결이 끊겼다")
+        // 그 연결은 받은 때부터 7일 뒤에 지운다. 새 방의 연결은 그대로다.
+        repeat(7) { pass(1, TimeUnit.DAYS) }
         assertEquals(4L, b.count("SELECT count(*) FROM contact WHERE room_member IS NOT NULL"))
+        assertEquals(4L, d.count("SELECT count(*) FROM contact WHERE room_member IS NOT NULL"))
+        assertEquals(0L, d.count("SELECT count(*) FROM invite WHERE state != 'DONE' AND room_member IS NOT NULL"))
         for (p in listOf(a, b, c, d, e)) assertEquals(4L, p.count(linked), "${p.name}: 새 방의 연결이 끊겼다")
         assertEquals(0, phones.sumOf { it.undecryptable })
         assertEquals(0, phones.sumOf { it.conflicts })
@@ -1213,5 +1220,137 @@ class GroupRejoinTest {
         val again = "SELECT count(*) FROM contact WHERE mailbox IS NOT NULL AND room_member = (SELECT max(id) FROM room_member WHERE name = 'C')"
         for (p in listOf(a, b, e)) assertEquals(1L, p.count(again), "${p.name}: 다시 들어온 사람과 연결되지 않았다")
         assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    // 들인 사람과 연결되기 전에 방이 닫힌 새 사람
+
+    @RepeatedTest(2)
+    @DisplayName("첫 인사가 사라진 채로 방이 이어져도, 들어온 사람이 7일 뒤 다시 보낸 초대로 새 방에서 들인 사람과 연결되고 나머지와도 연결된다")
+    fun strandedOnRoster() = runBlocking {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += listOf(d, e, f)
+        for (p in listOf(b, c)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        admit(a, ra, c)
+        a.engine.inviteToRoom(ra, a.id("b"))
+        b.engine.sync()
+        b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "방", "B")
+        b.engine.sync()
+        a.engine.sync()
+        assertEquals(listOf("GREETED"), a.states("B"))
+        lose(toHost(b.secrets("A").single()))
+        repeat(3) { listOf(a, c).forEach { it.engine.sync() } }
+        a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "C" }.id, false)
+        settle(8)
+        // b는 새 방의 명단에 있지만 기록을 받은 적이 없어 방이 닫힌 것을 모른다.
+        assertEquals(0L, b.moved())
+        assertEquals(false, b.engine.rooms().single().noOne)
+        repeat(6) { pass(1, TimeUnit.DAYS) }
+        assertEquals(0L, b.links())
+        assertEquals(true, b.engine.rooms().single().noOne, "아무와도 연결되지 않은 것이 보이지 않는다")
+        // 7일째에 b의 초대가 끝나고, b가 예전 방 번호로 초대를 다시 보낸다. a는 새 방에서 그것으로 연결한다.
+        pass(1, TimeUnit.DAYS)
+        repeat(3) { pass(70, TimeUnit.MINUTES) }
+        assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
+        whole(listOf(a, b, c))
+        assertEquals(false, b.engine.rooms().any { it.noOne })
+        val room = b.count("SELECT max(id) FROM room")
+        b.engine.openRoom(room)
+        b.engine.sendToRoom(room, "뒤늦게 온 사람의 글")
+        settle()
+        for (p in listOf(a, c)) assertEquals(1, p.roomMessages.count { it.text == "뒤늦게 온 사람의 글" })
+    }
+
+    @Test
+    @DisplayName("새 방의 명단에 없는 사람이 닫힌 지 10일 뒤에 초대를 다시 보내도, 닫힌 방에서 연결해 닫힌 것을 알리고 7일 뒤 그 연결을 지운다")
+    fun strandedNotOnRoster() = runBlocking {
+        phones.forEach { it.connect() }
+        for (p in listOf(b, c, e)) link(a, p)
+        link(b, d)
+        ra = a.engine.createRoom("모임", "A", true)
+        rb = admit(a, ra, b)
+        admit(a, ra, c)
+        admit(a, ra, e)
+        a.engine.setVice(ra, a.engine.rooms().single().members.single { it.name == "B" }.id, true)
+        settle()
+        offline += f
+        b.engine.inviteToRoom(rb, b.id("d"))
+        d.engine.sync()
+        d.engine.acceptRoomInvite(d.engine.roomInvites().single().id, "방", "D")
+        // b는 d를 들이는 기록을 쓰고 아무에게도 보내기 전에 꺼졌다. 방장은 모르고 넘긴다. 새 방에 d는 없다.
+        b.onStep = { if (it == Step.ROOM_NOTE_APPLIED) throw Killed(it) }
+        try {
+            b.engine.sync()
+            throw AssertionError("꺼지지 않았다")
+        } catch (_: Killed) {
+        }
+        b.onStep = {}
+        b.restart()
+        offline += b
+        d.leave()
+        a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "E" }.id, false)
+        settle()
+        b.back()
+        settle()
+        assertEquals(1L, b.moved())
+        // b가 닫힌 방에서 보낸 인사는 서버에서 사라졌다. d는 10일 뒤에 돌아온다.
+        lose(toHost(b.rows("SELECT secret FROM invite WHERE state = 'GREETED'") { it.blob(0) }.single()))
+        repeat(10) { pass(1, TimeUnit.DAYS) }
+        assertEquals(0L, b.count("SELECT count(*) FROM invite WHERE state != 'DONE' AND room_member IS NOT NULL"), "닫힌 방의 줄이 8일 뒤에도 남았다")
+        d.back()
+        settle(8)
+        pass(10, TimeUnit.MINUTES)
+        val old = "(SELECT id FROM room_member WHERE name = 'D')"
+        assertEquals(1L, b.count("SELECT count(*) FROM contact WHERE mailbox IS NOT NULL AND room_member IN $old"), "닫힌 방에서 연결하지 않았다")
+        assertEquals(true, d.engine.rooms().single().closed, "방이 닫힌 것을 알리지 못했다")
+        assertEquals(null, d.engine.rooms().single().next)
+        // 받은 때부터 7일이 지나면 다른 닫힌 방의 연결처럼 지운다. d도 더는 초대를 보내지 않는다.
+        repeat(8) { pass(1, TimeUnit.DAYS) }
+        assertEquals(0L, b.count("SELECT count(*) FROM contact WHERE room_member IN $old"))
+        assertEquals(0L, b.count("SELECT count(*) FROM invite WHERE state != 'DONE' AND room_member IN $old"))
+        assertEquals(0L, d.count("SELECT count(*) FROM invite WHERE state != 'DONE' AND room_member IS NOT NULL"))
+        assertEquals(3L, b.links())
+        assertEquals(0, phones.sumOf { it.undecryptable })
+        assertEquals(0, phones.sumOf { it.conflicts })
+    }
+
+    @RepeatedTest(2)
+    @DisplayName("한 번 이어진 방에 바로 들어온 사람도 그다음 방에서는 옮겨 왔다고 알린 뒤에야 소개를 받는다")
+    fun movedTwiceNewcomer() = runBlocking {
+        while (true) {
+            listOf(a, b, c, e, f).forEach { it.connect() }
+            offline += d
+            for (p in listOf(b, c, e)) link(a, p)
+            link(b, f)
+            ra = a.engine.createRoom("모임", "A", true)
+            rb = admit(a, ra, b)
+            admit(a, ra, e)
+            a.engine.setVice(ra, a.engine.rooms().single().members.single { it.name == "B" }.id, true)
+            settle()
+            a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "E" }.id, false)
+            settle()
+            // f는 한 번 이어진 방에 바로 들어왔다. 이 방에서는 첫 명단에 없는 사람이다.
+            admit(b, b.count("SELECT max(id) FROM room"), f)
+            settle()
+            assertEquals(3L, f.links())
+            // f가 꺼져 있는 동안 방이 한 번 더 이어지고, 새 방장 a가 c를 들인다. f는 이 방의 첫 명단에 있다.
+            f.leave()
+            val second = e.count("SELECT max(id) FROM room")
+            e.engine.handOverRoom(second, e.count("SELECT id FROM room_member WHERE room = $second AND name = 'A'"), false)
+            settle()
+            for (p in listOf(a, b, e)) assertEquals(2L, p.moved(), "${p.name}: 두 번째 방으로 옮기지 않았다")
+            admit(a, a.count("SELECT max(id) FROM room"), c)
+            if (bigger(c, f)) break
+            reset()
+        }
+        // c가 f에게 줄 초대를 만들어 맡겼다. f가 옮겨 왔다고 알리기 전에는 아무도 그것을 f에게 보내지 않는다.
+        repeat(2) { pass(70, TimeUnit.MINUTES) }
+        assertEquals(listOf("OFFERED"), c.states("F"))
+        assertEquals(true, listOf(a, b, e).sumOf { it.held() } > 0, "옮기지 않은 사람에게 소개를 보냈다")
+        f.back()
+        settle(8)
+        pass(10, TimeUnit.MINUTES)
+        assertEquals(1L, f.moved())
+        whole(listOf(a, b, c, e, f))
     }
 }

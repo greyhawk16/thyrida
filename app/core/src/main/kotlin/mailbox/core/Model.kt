@@ -223,6 +223,8 @@ class Room(
      * 그 사람이 전하지 않으면 나는 방의 다른 사람과 연결되지 못한다. 막지는 못해도 보이게는 한다.
      */
     val onlyInviter: Boolean = false,
+    /** 초대를 받아 들어온 지 하루가 지났는데 나를 들인 사람과도 연결되지 않았다. 그 사람과 연결돼야 방의 기록과 다른 사람을 알게 된다. */
+    val noOne: Boolean = false,
 )
 
 class RoomPerson(

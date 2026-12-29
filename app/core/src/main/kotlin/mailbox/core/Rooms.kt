@@ -472,15 +472,28 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
      * 보낸 연락처의 신원 키가 이 방 참여자의 명함과 같고, 그 사람이 지금 참여자이고, 그 사람을 들이는 기록을 내가 이 방에 썼을 때만 받는다.
      * 이어 만든 방에는 들이는 기록이 없으므로 받지 않는다. 거기서는 모두 보통 짝이다([repair]).
      * 받는 것은 하루에 한 번이다. 연달아 보내 그때마다 인사를 다시 하게 만들지 못한다.
+     *
+     * 닫힌 방의 것도 받는다. 닫힐 때 참여자였으면 된다. 들어온 사람은 나와 연결되기 전에는 기록이 없어서 방이 닫힌 것을 모르고,
+     * 알려 줄 수 있는 사람은 나뿐이다. 그 사람이 이어지는 방에도 있으면 거기서 연결한다. 예전 방의 기록과 닫기는 그 연결로 간다.
+     * 없으면 닫힌 방에서 연결해 닫힌 것만 알린다. 그렇게 만든 줄과 연결은 받은 때부터 7일 뒤에 다른 닫힌 방의 것처럼 지운다([late]).
+     * 다른 사람이 전해 주는 소개는 닫힌 방에서 받지 않는다. 이 길만이다.
      */
     private fun retry(p: Peer, note: Note.Retry): Long? {
-        val room = store.roomByNumber(note.room) ?: return null
-        val view = view(room.id) ?: return null
-        if (view.state.closed != null || view.state.dead) return null
+        val first = store.roomByNumber(note.room) ?: return null
+        val view = view(first.id) ?: return null
+        if (view.state.dead) return null
         val identity = store.peerIdentity(p.id) ?: return null
         val key = identity.serialize()
-        val member = store.roomMembers(room.id).find { it.number in view.audience && it.identity?.contentEquals(key) == true } ?: return null
-        if (!admitted(view, number(room), member)) return null
+        val joined = store.roomMembers(first.id).find { it.number in view.audience && it.identity?.contentEquals(key) == true } ?: return null
+        if (!admitted(view, number(first), joined)) return null
+        var room = first
+        var member = joined
+        while (view(room.id)?.state?.closed != null) {
+            val next = store.successor(room.id) ?: break
+            val there = view(next.id)?.takeIf { !it.state.dead } ?: break
+            member = store.roomMembers(next.id).find { it.number == joined.number && it.number in there.audience && it.identity?.contentEquals(key) == true } ?: break
+            room = next
+        }
         val stamp = "${LocalStore.ROOM_RETRIED}-${member.id}"
         val now = clock()
         if (store.meta(stamp)?.let { now - ByteReader(it).i64() < Engine.DAY_MS } == true) return null
@@ -1321,10 +1334,20 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         return true
     }
 
-    /** 방 [room]에 남은 초대를, [member]가 있으면 그 사람 앞의 것만 지운다. 인사만 보낸 초대의 반쯤 만든 연결도 지운다. 반드시 [Db.tx] 안에서 부른다. */
-    private fun dropInvites(room: Long, member: Long? = null) {
+    /**
+     * 닫힌 방에서 [member]가 다시 보낸 초대를 받은 지 7일이 안 됐는지([retry]). 그 줄과 연결은 방이 닫힌 때가 아니라 받은 때부터 센다.
+     * 닫힌 지 오래된 방이면 그러지 않고는 만들자마자 지워진다.
+     */
+    fun late(member: Long, now: Long): Boolean = store.meta("${LocalStore.ROOM_RETRIED}-$member")?.let { now - ByteReader(it).i64() <= Engine.RESEND_MS } == true
+
+    /**
+     * 방 [room]에 남은 초대를, [member]가 있으면 그 사람 앞의 것만 지운다. 인사만 보낸 초대의 반쯤 만든 연결도 지운다.
+     * [now]를 주면 닫힌 뒤에 받은 지 7일이 안 된 것은 둔다. 반드시 [Db.tx] 안에서 부른다.
+     */
+    private fun dropInvites(room: Long, member: Long? = null, now: Long? = null) {
         for (row in store.invites()) {
             if (row.room != room || row.state == InviteState.DONE || (member != null && row.roomMember != member)) continue
+            if (now != null && row.roomMember != null && late(row.roomMember, now)) continue
             if (row.state == InviteState.GREETED) store.removePeer(row.contact!!)
             store.removeInvite(row.id)
         }
@@ -1341,7 +1364,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             // 끝난 방에 남은 초대. 이어 만든 방으로 옮길 것은 옮긴 뒤다. 인사만 보낸 줄과 답을 다시 넣는 줄은 저절로 지워지지 않는다.
             for (room in store.rooms()) {
                 val closed = store.meta("${LocalStore.ROOM_CLOSED}-${room.id}")?.let { ByteReader(it).i64() } ?: continue
-                if (now - closed > Engine.RESEND_MS + Engine.DAY_MS) dropInvites(room.id)
+                if (now - closed > Engine.RESEND_MS + Engine.DAY_MS) dropInvites(room.id, now = now)
             }
             store.expireAsked(now - Engine.RESEND_MS)
         }
