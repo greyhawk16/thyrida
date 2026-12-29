@@ -54,9 +54,13 @@ import mailbox.core.RoomRole
 import mailbox.core.RoomText
 import mailbox.core.group.Rules
 import mailbox.core.Status
+import mailbox.core.cleanName
 
 /** 방에서 쓰는 이름의 글자 수. 엔진은 UTF-8로 96바이트까지 받는다. 한글은 한 글자가 3바이트다. */
 private const val NAME_LIMIT = 30
+
+/** 쓸 수 없는 문자를 빼고도 이름이 남는지. 빼는 것은 [Session]이 한다. */
+private fun named(state: TextFieldState) = cleanName(state.text.toString()).isNotBlank()
 
 /** 방의 사람을 부르는 이름. 내 연락처에 있는 사람이면 내가 붙인 이름을 함께 보인다. */
 private fun View.label(p: RoomPerson): String {
@@ -87,7 +91,7 @@ fun NewRoomPage(session: Session) = PageFrame(tr("방 만들기"), session::back
             }
             Switch(vices, { vices = it })
         }
-        WideButton(tr("만들기"), !busy && room.text.isNotBlank() && me.text.isNotBlank()) {
+        WideButton(tr("만들기"), !busy && named(room) && named(me)) {
             busy = true
             session.createRoom(room.text.toString().trim(), me.text.toString().trim(), vices)
         }
@@ -119,7 +123,7 @@ fun RoomOfferPage(view: View, session: Session, id: Long) {
             Note(tr("지금 {0}명이 있는 방이에요. 들어가면 방의 모든 사람이 내가 정한 이름을 보고, 나와 암호화된 연결을 따로 맺어요.", offer.members))
             RoomNameField(room, tr("내 폰에서 부를 방 이름"))
             RoomNameField(me, tr("방에서 쓸 내 이름"))
-            WideButton(tr("들어가기"), !busy && room.text.isNotBlank() && me.text.isNotBlank()) {
+            WideButton(tr("들어가기"), !busy && named(room) && named(me)) {
                 busy = true
                 session.acceptRoomInvite(id, room.text.toString().trim(), me.text.toString().trim())
             }

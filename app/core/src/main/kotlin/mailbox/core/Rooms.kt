@@ -329,6 +329,11 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     fun accept(offer: RoomOffer, name: String, myName: String): RoomRow {
         checkName(name)
         checkName(myName)
+        // 이미 들어간 방의 초대가 남아 있었다. 다시 들어가지 않는다.
+        store.roomByNumber(offer.number)?.let { had ->
+            db.tx { store.removeRoomOffer(offer.id) }
+            return had
+        }
         if (Limits.LISTEN_MAX - spare() + offer.count > JOIN_LIMIT) throw RoomsFull()
         val identity = store.peerIdentity(offer.contact) ?: error("not connected yet")
         val key = ECKeyPair.generate()
@@ -342,6 +347,11 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             for (s in secrets) invites.host(s, row.id, null)
             store.addNote(offer.contact, Kind.ROOM_NOTE.code, plain.done())
             store.removeRoomOffer(offer.id)
+            // 방장과 부방장이 같은 방에 따로 초대했을 수 있다. 하나를 받았으면 나머지는 거절로 답하고 지운다.
+            for (other in store.roomOffers().filter { it.number == offer.number }) {
+                store.addNote(other.contact, Kind.ROOM_NOTE.code, ByteWriter().u8(NOTE_DECLINE).raw(other.number.bytes).done())
+                store.removeRoomOffer(other.id)
+            }
             row
         }
     }
@@ -476,12 +486,6 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
     private class Header(val room: Id, val again: Boolean, val heads: List<Id>)
 
-    private fun header(r: ByteReader): Header {
-        val room = Id(r.raw(RecordFormat.HASH))
-        val again = r.flag()
-        return Header(room, again, List(r.u16()) { Id(r.raw(RecordFormat.HASH)) })
-    }
-
     /** 한 번에 보낼 기록, 명함, 소개. [plain]을 보낸 뒤 [sent]를 부른다. */
     class SyncOut(val plain: ByteArray, val connection: Long, val records: List<Id>, val intros: List<Intro>, val again: Boolean)
 
@@ -503,7 +507,8 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
                 is Genesis -> act.roster.map { it.member }
                 else -> emptyList()
             }
-            val extra = named.filter { it !in cards }.mapNotNull { n ->
+            // 내보내졌거나 나간 사람의 이름과 신원 키는 새로 온 사람에게 알리지 않는다.
+            val extra = named.filter { it !in cards && it in view!!.audience }.mapNotNull { n ->
                 if (n == me) n to (store.identity.publicKey.serialize() to room.myName)
                 else people.find { it.number == n }?.takeIf { it.identity != null }?.let { n to (it.identity!! to it.name) }
             }
@@ -540,6 +545,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         for (i in intros) {
             val about = if (i.about == 0L) me else people.first { it.id == i.about }.number
             w.raw(about.bytes).raw(people.first { it.id == i.target }.number.bytes).raw(i.secret)
+            if (i.proof == null) w.u8(0) else w.u8(1).raw(i.proof)
         }
         return SyncOut(w.done(), c.id, wires.map { it.first }, intros, again)
     }
@@ -597,7 +603,8 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     }
 
     class Card(val member: Id, val identity: ByteArray, val name: String)
-    class Relay(val about: Id, val target: Id, val secret: ByteArray)
+    /** [proof]는 [about] 본인의 서명이다. 없으면 보낸 사람이 [about]을 들인 사람이어야 한다. */
+    class Relay(val about: Id, val target: Id, val secret: ByteArray, val proof: ByteArray?)
     class SyncIn(val room: Id, val again: Boolean, val heads: List<Id>, val records: List<Pair<Deed, ByteArray>>, val cards: List<Card>, val intros: List<Relay>)
 
     /** 형식이나 서명이 맞지 않으면 [MalformedException]. */
@@ -606,7 +613,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val h = header(r)
         val records = List(r.u16()) { r.blob().let { wire -> RecordFormat.open(wire) to wire } }
         val cards = List(r.u16()) { Card(Id(r.raw(RecordFormat.MEMBER)), r.blob(), r.text()) }
-        val intros = List(r.u16()) { Relay(Id(r.raw(RecordFormat.MEMBER)), Id(r.raw(RecordFormat.MEMBER)), r.raw(32)) }
+        val intros = List(r.u16()) { Relay(Id(r.raw(RecordFormat.MEMBER)), Id(r.raw(RecordFormat.MEMBER)), r.raw(32), if (r.flag()) r.raw(PROOF) else null) }
         r.end()
         return SyncIn(h.room, h.again, h.heads, records, cards, intros)
     }
@@ -671,7 +678,8 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         var changed = false
         val before = store.roomRecordCount(room.id) + store.carriedCount(room.id)
         val intake = Intake(room, load(room.id).records)
-        for ((record, wire) in sync.records) {
+        // 방의 첫 기록부터 본다. 그것이 있어야 나머지를 누가 썼는지 가릴 수 있다.
+        for ((record, wire) in sync.records.sortedBy { it.first.hash != room.number }) {
             if (record.roomNumber != room.number) {
                 carry(p, room, record, wire)
                 continue
@@ -692,12 +700,17 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             store.markKnown(p.id, record.hash)
         }
         if (store.roomRecordCount(room.id) + store.carriedCount(room.id) != before) changed = true
-        if (sync.again) store.forgetKnown(p.id)
+        // 다시 달라는 청은 하루에 한 번만 들어준다. 들어줄 때마다 방의 기록을 처음부터 다시 보내야 한다.
+        if (sync.again && !store.gaveAgain(p.id, clock())) {
+            store.forgetKnown(p.id)
+            store.setGaveAgain(p.id, clock())
+        }
         val view = view(room.id) ?: return changed
         heard(p, room.id, view, sync.heads)
         val me = number(room)
         for (card in sync.cards) {
-            if (card.member == me || view.card(card.member) != Pen.card(card.identity, card.name)) continue
+            // 신원 키로 읽히지 않는 바이트가 든 명함은 쓰지 않는다. 받아 두면 그 사람과 연결하려 할 때마다 앱이 멈춘다.
+            if (card.member == me || identityKey(card.identity) == null || view.card(card.member) != Pen.card(card.identity, card.name)) continue
             val row = store.roomMembers(room.id).find { it.number == card.member }
             if (row == null) {
                 store.addRoomMember(room.id, card.member, card.identity, card.name, clock())
@@ -716,17 +729,21 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         for (i in sync.intros) {
             val about = people.find { it.number == i.about } ?: continue
             if (i.target == me) {
-                val identity = about.identity ?: continue
+                val identity = about.identity?.let(::identityKey) ?: continue
                 val busy = store.connection(about.id) != null || store.invites().any { it.room == room.id && it.roomMember == about.id && it.state != InviteState.DONE }
                 // 초대와 그 뒤의 연결이 우편함을 하나씩 듣는다.
                 if (busy || about.number !in view.audience || spare() < 2) continue
-                invites.guest(Invite(i.secret, fingerprint(IdentityKey(identity))), about.name, room.id, about.id)
+                // 소개는 그 사람 본인이 서명했거나, 그 사람을 방에 들인 사람이 직접 건넨 것만 받는다. 아무 소개나 받으면
+                // 방의 누구든 가짜 초대를 먼저 보내, 진짜 초대가 쓰이지 못하게 두 사람의 연결을 여러 날 막을 수 있다.
+                val real = if (i.proof != null) signed(room.number, about.number, i.secret, me, i.proof, clock()) else view.state.members[about.number]?.writer == member.number
+                if (!real) continue
+                invites.guest(Invite(i.secret, fingerprint(identity)), about.name, room.id, about.id)
                 changed = true
             } else if (about.id == member.id) {
-                // 보낸 사람이 자기 초대를 다른 사람에게 전해 달라고 했다. 남의 초대는 전하지 않는다.
+                // 보낸 사람이 자기 초대를 다른 사람에게 전해 달라고 했다. 남의 초대는 전하지 않는다. 본인의 서명이 있어야 받는 쪽이 믿는다.
                 val target = people.find { it.number == i.target } ?: continue
-                if (store.connection(target.id)?.mailbox == null) continue
-                store.addIntro(Intro(room.id, target.id, about.id, target.id, i.secret))
+                if (store.connection(target.id)?.mailbox == null || i.proof == null || !signed(room.number, about.number, i.secret, target.number, i.proof, clock())) continue
+                store.addIntro(Intro(room.id, target.id, about.id, target.id, i.secret, i.proof))
                 changed = true
             }
         }
@@ -734,31 +751,53 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     }
 
     /**
-     * 받은 기록을 둘지 가린다. 서명이 맞는 기록이라도 끝없이 쌓이게 두지 않는다.
+     * 받은 기록을 둘지 가린다. 서명이 맞는 기록이라도 끝없이 쌓이게 두지 않는다. 서명 키는 누구나 얼마든지 만들 수 있다.
+     * - 방의 첫 기록을 받기 전에는 첫 기록만 받는다.
+     * - 방에 들어온 적이 있는 사람이 쓴 것만 받는다. 첫 명단에 있거나, 방장이나 부방장이었던 사람이 들인 사람이다.
      * - 줄의 한도를 넘는 순번은 영영 유효하지 않으므로 받지 않는다.
      * - 한 사람이 쓴 기록은 줄 한도의 1.5배까지만 둔다. 한도보다 많이 두는 것은 갈라 쓴 줄도 봐야 방이 깨진 것을 알기 때문이다.
-     * - 앞 기록이 아직 없어서 적용하지 못하는 기록과, 부방장이었던 적이 없는 사람이 부방장 줄에 쓴 기록은 한 사람에 [WAITING]개까지만 둔다.
+     * - 나가기 기록은 방 전체에 [MAX_LEAVES]개까지만 둔다.
+     * - 앞 기록이 아직 없어서 적용하지 못하는 기록과, 부방장이었던 적이 없는 사람이 부방장 줄에 쓴 기록은
+     *   한 사람에 [WAITING]개, 방 전체에 [WAITING_ROOM]개까지만 둔다.
+     *
+     * 한도 때문에 받지 않은 기록이 나중에 받을 수 있게 되면 하루 한 번의 다시 받기로 채워진다.
      */
-    private class Intake(room: RoomRow, have: Map<Id, Deed>) {
+    private class Intake(private val room: RoomRow, have: Map<Id, Deed>) {
         private val all = HashMap(have)
         private val whole = HashSet<Id>()
-        private val owner = all[room.number]?.writer
+        private var owner: Id? = null
         private val everVice = HashSet<Id>()
+        private val admitted = HashSet<Id>()
         private val count = HashMap<Pair<Id, Line>, Int>()
         private val waiting = HashMap<Id, Int>()
+        private var waitingAll = 0
+        private var leaves = 0
 
         init {
+            all[room.number]?.let(::first)
             for (r in all.values) {
-                when (val act = r.act) {
-                    is Promote -> if (r.line == Line.OWNER && r.writer == owner) everVice += act.target
-                    is Genesis -> if (r.hash == room.number) everVice += act.vices
-                    else -> {}
-                }
+                val act = r.act
+                if (act is Promote && r.line == Line.OWNER && r.writer == owner) everVice += act.target
             }
             for (r in all.values) {
                 count.merge(r.writer to r.line, 1, Int::plus)
-                if (waits(r)) waiting.merge(r.writer, 1, Int::plus)
+                if (r.line == Line.LEAVE) leaves++
+                if (waits(r)) {
+                    waiting.merge(r.writer, 1, Int::plus)
+                    waitingAll++
+                } else if (r.act is Add) {
+                    admitted += r.act.target
+                }
             }
+        }
+
+        /** 방의 첫 기록. 방장, 첫 명단, 넘겨받은 부방장이 적혀 있다. */
+        private fun first(r: Deed) {
+            val act = r.act as? Genesis ?: return
+            owner = r.writer
+            admitted += r.writer
+            admitted += act.roster.map { it.member }
+            everVice += act.vices
         }
 
         /** 앞 기록이 모두 있는지. */
@@ -779,25 +818,29 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
         fun take(r: Deed): Boolean {
             if (r.hash in all) return false
+            if (r.hash == room.number) first(r)
+            if (owner == null || r.writer !in admitted) return false
             val cap = when (r.line) {
                 Line.OWNER -> Rules.MAX_OWNER
                 Line.VICE -> Rules.MAX_VICE
                 Line.LEAVE -> 2
             }
             if (r.seq > cap || (count[r.writer to r.line] ?: 0) >= cap * 3 / 2) return false
+            if (r.line == Line.LEAVE && leaves >= MAX_LEAVES) return false
             all[r.hash] = r
             if (waits(r)) {
-                if ((waiting[r.writer] ?: 0) >= WAITING) {
+                if ((waiting[r.writer] ?: 0) >= WAITING || waitingAll >= WAITING_ROOM) {
                     all.remove(r.hash)
                     return false
                 }
                 waiting.merge(r.writer, 1, Int::plus)
+                waitingAll++
+            } else if (r.act is Add) {
+                admitted += r.act.target
             }
             count.merge(r.writer to r.line, 1, Int::plus)
-            when (val act = r.act) {
-                is Promote -> if (r.line == Line.OWNER && r.writer == owner) everVice += act.target
-                else -> {}
-            }
+            if (r.line == Line.LEAVE) leaves++
+            if (r.act is Promote && r.line == Line.OWNER && r.writer == owner) everVice += r.act.target
             return true
         }
     }
@@ -816,19 +859,6 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     /** 방에 쓴 글 하나를 [c]에게 보낼 내용. [seq]는 이 연결에서 이 글의 순번이다. */
     fun text(room: RoomRow, c: Peer, seq: Long, time: Long, text: ByteArray): ByteArray =
         header(room, false).i64(seq).i64(c.roomGot).i64(time).raw(text).done()
-
-    fun parseText(plain: ByteArray): TextIn {
-        val r = ByteReader(plain)
-        val h = header(r)
-        val t = TextIn(h.room, h.heads, r.i64(), r.i64(), r.i64(), r.raw(r.remaining))
-        if (t.text.isEmpty() || t.text.size > Engine.MAX_TEXT || t.seq < 1) throw MalformedException("room text")
-        try {
-            t.text.decodeToString(throwOnInvalidSequence = true)
-        } catch (_: CharacterCodingException) {
-            throw MalformedException("room text")
-        }
-        return t
-    }
 
     /** 반드시 [Db.tx] 안에서 부른다. */
     fun heard(p: Peer, room: RoomRow, text: TextIn) {
@@ -1084,7 +1114,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
                 val via = relays[random.nextInt(relays.size)]
                 db.tx {
                     invites.host(secret, room.id, m.id)
-                    store.addIntro(Intro(room.id, via.id, 0, m.id, secret))
+                    store.addIntro(Intro(room.id, via.id, 0, m.id, secret, sign(room, secret, m.number, now)))
                 }
                 made = true
             }
@@ -1103,18 +1133,27 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         }
     }
 
-    private fun checkName(name: String) = require(name.isNotBlank() && name.toByteArray().size <= MAX_NAME) { "name length" }
+    /** 신원 키로 읽히면 그 키. 남이 보낸 바이트는 키가 아닐 수 있다. */
+    private fun identityKey(bytes: ByteArray): IdentityKey? = try {
+        IdentityKey(bytes)
+    } catch (_: InvalidKeyException) {
+        null
+    }
+
+    private fun checkName(name: String) = require(name.isNotBlank() && name.toByteArray().size <= MAX_NAME && cleanName(name) == name) { "name" }
 
     private fun ByteWriter.text(v: String) = blob(v.toByteArray())
 
     private fun ByteReader.text(): String {
         val data = blob()
         if (data.isEmpty() || data.size > MAX_NAME) throw MalformedException("name length")
-        return try {
+        val name = try {
             data.decodeToString(throwOnInvalidSequence = true)
         } catch (_: CharacterCodingException) {
             throw MalformedException("name")
         }
+        if (name.isBlank() || cleanName(name) != name) throw MalformedException("name")
+        return name
     }
 
     private fun ByteWriter.members(v: List<Id>) = apply {
@@ -1124,15 +1163,41 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
     private fun ByteReader.members(): List<Id> = List(u16().also { if (it > MAX_MEMBERS) throw MalformedException("members") }) { Id(raw(RecordFormat.MEMBER)) }
 
-    private fun ByteReader.flag(): Boolean = when (u8()) {
-        0 -> false
-        1 -> true
-        else -> throw MalformedException("bad flag")
-    }
-
     companion object {
+        private fun header(r: ByteReader): Header {
+            val room = Id(r.raw(RecordFormat.HASH))
+            val again = r.flag()
+            return Header(room, again, List(r.u16()) { Id(r.raw(RecordFormat.HASH)) })
+        }
+
+        private fun ByteReader.flag(): Boolean = when (u8()) {
+            0 -> false
+            1 -> true
+            else -> throw MalformedException("bad flag")
+        }
+
+        fun parseText(plain: ByteArray): TextIn {
+            val r = ByteReader(plain)
+            val h = header(r)
+            val t = TextIn(h.room, h.heads, r.i64(), r.i64(), r.i64(), r.raw(r.remaining))
+            // 앞 글자가 0이나 1이면 화면이 "빠진 글"이나 "들어옴/나감" 표시로 읽는다. 앱은 그런 글을 보내지 않는다.
+            if (t.text.isEmpty() || t.text.size > Engine.MAX_TEXT || t.seq < 1 || t.text[0].toInt() in 0..1) throw MalformedException("room text")
+            try {
+                t.text.decodeToString(throwOnInvalidSequence = true)
+            } catch (_: CharacterCodingException) {
+                throw MalformedException("room text")
+            }
+            return t
+        }
+
         /** 적용하지 못하고 기다리는 기록을 한 사람에 몇 개까지 둘지. */
         const val WAITING = 64
+
+        /** 그런 기록을 한 방에 몇 개까지 둘지. */
+        const val WAITING_ROOM = 256
+
+        /** 한 방에 두는 나가기 기록의 수. 이만큼 사람이 드나든 방은 새 방으로 이어야 나가기가 다시 적용된다. */
+        const val MAX_LEAVES = 512
 
         /** 방장 줄이 여기까지 차면 방을 이어야 한다고 알린다. */
         const val RENEW_AT = 3600
@@ -1163,7 +1228,39 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
         /** 한 연락처에게서 받아 두는, 아직 답하지 않은 방 초대. */
         private const val MAX_OFFERS = 20
-        private const val MAX_INTROS = 48
+        private const val MAX_INTROS = 24
+
+        /** 소개에 하는 서명의 쓰임. 같은 열쇠로 한 기록의 서명과 섞이지 않게 한다. */
+        private val INTRO = "Thyrida room introduction 1".toByteArray()
+
+        /** 소개의 증명: 만든 때(8)와 서명(64). */
+        private const val PROOF = 72
+
+        /**
+         * 서명하는 내용: 쓰임 | 방 번호 | 만든 때 | 초대의 비밀 | 받을 사람의 번호. 서명한 열쇠가 만든 사람이다.
+         * 받을 사람이 들어 있어서, 자기 몫으로 받은 초대를 서명째 남에게 넘겨도 쓰이지 않는다.
+         */
+        private fun signedBytes(room: Id, time: Long, secret: ByteArray, target: Id) =
+            INTRO + ByteWriter().raw(room.bytes).i64(time).raw(secret).raw(target.bytes).done()
+
+        private fun sign(room: RoomRow, secret: ByteArray, target: Id, now: Long): ByteArray =
+            ByteWriter().i64(now).raw(ECPrivateKey(room.key).calculateSignature(signedBytes(room.number, now, secret, target))).done()
+
+        /**
+         * [by]가 이 방에서 [secret]을 [target]에게 준다고 한 서명이 맞고 초대가 살아 있을 때의 것인지.
+         * 초대는 7일 동안만 유효하다. 그보다 오래된 소개를 다시 보내면 받는 쪽이 죽은 초대를 붙들고 기다리게 된다.
+         */
+        private fun signed(room: Id, by: Id, secret: ByteArray, target: Id, proof: ByteArray, now: Long): Boolean {
+            if (proof.size != PROOF) return false
+            val r = ByteReader(proof)
+            val time = r.i64()
+            if (now - time > Engine.RESEND_MS || time - now > Engine.DAY_MS) return false
+            return try {
+                ECPublicKey(by.bytes).verifySignature(signedBytes(room, time, secret, target), r.raw(64))
+            } catch (_: InvalidKeyException) {
+                false
+            }
+        }
 
         /** 한 봉투에 넣는 기록과 명함의 바이트. */
         private const val SYNC_ROOM = 9_000
@@ -1178,8 +1275,20 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         const val ROOM_INTAKE = 256L shl 10
         const val MEMBER_INTAKE = 64L shl 10
         const val ALL_INTAKE = 512L shl 10
+
+        /** 한 연결로 하루에 받는 기록 묶음의 바이트. 한도까지 찬 방의 기록을 처음 받을 때 드는 양보다 넉넉하다. */
+        const val SYNC_INTAKE = 4L shl 20
     }
 }
 
 /** 듣는 우편함이 거의 다 차서 새 방에 들어갈 수 없다. 방이나 연락처를 줄여야 한다. */
 class RoomsFull : Exception("too many mailboxes to join another room")
+
+/**
+ * 방과 참여자의 이름에서 줄바꿈, 제어 문자, 글의 방향을 바꾸는 문자, 보이지 않는 문자를 뺀다. 있으면 화면의 다른 글처럼 보이게 꾸밀 수 있다.
+ * 글자를 잇는 U+200C와 U+200D는 페르시아어 같은 글과 이모지에 쓰이므로 둔다. 받은 이름에 이런 문자가 있으면 받지 않는다.
+ */
+fun cleanName(name: String): String = name.filterNot {
+    it.isISOControl() || it == '\u061C' || it == '\u200B' || it in '\u200E'..'\u200F' || it in '\u2028'..'\u202E' ||
+        it in '\u2060'..'\u2069' || it == '\uFEFF'
+}

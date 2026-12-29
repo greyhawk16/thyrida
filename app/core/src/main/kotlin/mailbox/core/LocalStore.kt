@@ -81,10 +81,11 @@ internal class Spare(val id: Long, val member: Long, val secret: ByteArray, val 
 internal class Note(val id: Id, val contact: Long, val kind: Int, val plain: ByteArray, val sentAt: Long?)
 
 /**
- * [to]에게 보낼 소개: [about]이 만든 1회용 초대이고, [target]이 그것으로 [about]과 연결한다.
- * [to]와 [target]이 같으면 받은 사람이 바로 쓰고, 다르면 [to]가 [target]에게 전한다. [about]이 0이면 내가 만든 초대다.
+ * [to]에게 보낼 소개: [about]이 만든 초대의 비밀을 [target]이 쓰라는 것이다. [about]이 0이면 내가 만든 초대다.
+ * [to]와 [target]이 같으면 받은 사람이 바로 쓰고, 다르면 [to]가 [target]에게 전한다.
+ * [proof]는 [about]이 이 비밀을 [target]에게 준다고 자기 방 열쇠로 한 서명이다. 내가 들인 사람의 초대를 내가 직접 건넬 때는 없다.
  */
-internal class Intro(val room: Long, val to: Long, val about: Long, val target: Long, val secret: ByteArray)
+internal class Intro(val room: Long, val to: Long, val about: Long, val target: Long, val secret: ByteArray, val proof: ByteArray? = null)
 
 /** 보관함에는 썼지만 [member]에게는 아직 보내지 못한 내 글. [slot]은 첫 조각이 있는 칸이다. */
 internal class Waiting(val room: Long, val id: Id, val member: Long, val slot: Int, val time: Long, val seq: Long = 0)
@@ -104,6 +105,7 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
             for (name in listOf("room_sent", "room_got")) addColumn("contact", name, "INTEGER NOT NULL DEFAULT 0")
             addColumn("invite", "room", "INTEGER")
             addColumn("invite", "room_member", "INTEGER")
+            addColumn("room_intro", "proof", "BLOB")
             addColumn("room_offer", "renew", "INTEGER")
             if (meta("identity") == null) {
                 setMeta("identity", IdentityKeyPair.generate().serialize())
@@ -205,12 +207,18 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("DELETE FROM room_asked WHERE contact = ?", id)
         db.run("DELETE FROM room_known WHERE connection = ?", id)
         setMeta("intake-$id", null)
+        setMeta("sync-$id", null)
+        setMeta("regive-$id", null)
         setMeta("photos-$id", null)
     }
 
     /** 오늘 이 상대에게서 받아 보관함에 쓴 바이트. */
     fun intake(contact: Long, now: Long): Long = today("intake-$contact", now)
     fun addIntake(contact: Long, bytes: Int, now: Long) = addToday("intake-$contact", bytes, now)
+
+    /** 오늘 이 연결로 받은 방 기록 묶음의 바이트. */
+    fun syncIntake(connection: Long, now: Long): Long = today("sync-$connection", now)
+    fun addSyncIntake(connection: Long, bytes: Int, now: Long) = addToday("sync-$connection", bytes, now)
 
     /** 오늘 이 상대에게서 받아 내 사진 자리에 둔 칸. */
     fun photoIntake(contact: Long, now: Long): Long = today("photos-$contact", now)
@@ -297,7 +305,10 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     fun successor(room: Long): RoomRow? = selectRooms("WHERE previous = ?", room).firstOrNull()
 
     fun addRoom(number: Id, name: String, key: ByteArray, myName: String, previous: Long? = null): RoomRow {
-        val id = (db.query("SELECT max(id) FROM room") { if (it.isNull(0)) null else it.long(0) }.single() ?: (FIRST_ROOM - 1)) + 1
+        // 지운 방의 번호를 다시 쓰지 않는다. 다시 쓰면 지운 방을 가리키던 것이 상관없는 새 방을 가리키게 된다.
+        val top = db.query("SELECT max(id) FROM room") { if (it.isNull(0)) null else it.long(0) }.single() ?: (FIRST_ROOM - 1)
+        val id = maxOf(top, meta(LAST_ROOM)?.let { ByteReader(it).i64() } ?: 0) + 1
+        setMeta(LAST_ROOM, ByteWriter().i64(id).done())
         db.run("INSERT INTO room(id, number, name, my_key, my_name, previous) VALUES(?, ?, ?, ?, ?, ?)", id, number.bytes, name, key, myName, previous)
         return room(id)!!
     }
@@ -315,6 +326,8 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("DELETE FROM received WHERE contact = ?", id)
         db.run("DELETE FROM vaulted WHERE contact = ?", id)
         for (key in ROOM_META) setMeta("$key-$id", null)
+        // 이 방을 "대신할 방"으로 적어 둔 것도 지운다.
+        db.run("DELETE FROM meta WHERE k LIKE '$ROOM_RENEW-%' AND v = ?", ByteWriter().i64(id).done())
     }
 
     /**
@@ -438,11 +451,13 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     }
 
     fun intros(to: Long): List<Intro> =
-        db.query("SELECT room, to_member, about, target, secret FROM room_intro WHERE to_member = ? ORDER BY about, target", to) {
-            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4))
+        db.query("SELECT room, to_member, about, target, secret, proof FROM room_intro WHERE to_member = ? ORDER BY about, target", to) {
+            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4), if (it.isNull(5)) null else it.blob(5))
         }
 
-    fun addIntro(i: Intro) = db.run("INSERT OR REPLACE INTO room_intro VALUES(?, ?, ?, ?, ?)", i.room, i.to, i.about, i.target, i.secret)
+    fun addIntro(i: Intro) = db.run(
+        "INSERT OR REPLACE INTO room_intro(room, to_member, about, target, secret, proof) VALUES(?, ?, ?, ?, ?, ?)", i.room, i.to, i.about, i.target, i.secret, i.proof,
+    )
     fun removeIntro(i: Intro) = db.run("DELETE FROM room_intro WHERE to_member = ? AND about = ? AND target = ?", i.to, i.about, i.target)
 
     /** 오늘 이 방에서, 그리고 모든 방에서 받아 보관함에 쓴 바이트. */
@@ -455,6 +470,10 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
     /** 이 연결의 상대에게 기록을 처음부터 다시 달라고 한 날. 하루에 한 번만 청한다. */
     fun askedAgain(connection: Long, now: Long): Boolean = today("resync-$connection", now) > 0
+
+    /** 오늘 이 연결의 다시 달라는 청을 들어주었는지. */
+    fun gaveAgain(connection: Long, now: Long): Boolean = today("regive-$connection", now) > 0
+    fun setGaveAgain(connection: Long, now: Long) = addToday("regive-$connection", 1, now)
     fun setAskedAgain(connection: Long, now: Long) = addToday("resync-$connection", 1, now)
 
     fun setInviteRoom(id: Long, room: Long, member: Long?) = db.run("UPDATE invite SET room = ?, room_member = ? WHERE id = ?", room, member, id)
@@ -512,6 +531,9 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         const val ROOM_PROMOTED = "room-promoted"
         const val ROOM_READD = "room-readd"
         const val ROOM_RENEW = "room-renew"
+
+        /** 지금까지 매긴 가장 큰 방 번호. */
+        private const val LAST_ROOM = "last-room"
         private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW)
         fun day(ms: Long) = TimeUnit.MILLISECONDS.toDays(ms)
 
