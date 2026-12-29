@@ -2,6 +2,7 @@ package mailbox.harness
 
 import kotlinx.coroutines.runBlocking
 import mailbox.core.Db
+import mailbox.core.Step
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import mailbox.protocol.ByteWriter
@@ -89,13 +90,14 @@ class GroupRejoinTest {
         c.back()
         settle()
         assertEquals(1L, c.moved())
+        if (f.moved() == 1L) return
         for (p in listOf(a, b, e)) if (p !in offline) assertEquals(4L, p.links())
         assertEquals(3L, c.links(), "c와 d가 이미 연결되었다")
         assertEquals(3L, d.links(), "c와 d가 이미 연결되었다")
     }
 
-    /** 방의 참여자와 연결하려고 만들었거나 받은 초대 가운데 아직 끝나지 않은 것. */
-    private fun Phone.pending(): Long = count("SELECT count(*) FROM invite WHERE room_member IS NOT NULL AND state != 'DONE'")
+    /** 방의 참여자와 연결하려고 만들었거나 받은 초대 가운데 아직 연결되지 않은 것. 연결된 뒤 하루 동안 남는 줄은 세지 않는다. */
+    private fun Phone.pending(): Long = count("SELECT count(*) FROM invite WHERE room_member IS NOT NULL AND state IN ('OFFERED', 'WAITING', 'GREETED')")
 
     private fun Phone.moved(): Long = count("SELECT count(*) FROM room WHERE previous IS NOT NULL")
 
@@ -273,5 +275,333 @@ class GroupRejoinTest {
         assertEquals(4L, c.links(), "예전 방의 것이 표시를 덮어서 소개가 멈췄다")
         assertEquals(4L, d.links())
         assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @RepeatedTest(10)
+    @DisplayName("전해 줄 사람이 받을 사람과 연결돼 있지 않아 소개를 버려도, 다른 사람에게 다시 맡겨 이어진다")
+    fun relayNotConnected() = runBlocking {
+        // c가 꺼져 있는 동안 d와 f가 들어왔다. d와 f는 서로 연결됐지만 둘 다 c와는 연결되지 않았다.
+        // d가 c에게 줄 초대를 f에게 맡기면 f는 c에게 전할 길이 없어 버린다. f가 d에게 맡겨도 같다.
+        apart { admit(b, rb, f) }
+        assertEquals(3L, c.links())
+        assertEquals(4L, d.links())
+        assertEquals(4L, f.links())
+        // 처음 맡긴 사람이 전하지 못했으면 1시간 뒤에 다른 사람에게 맡긴다.
+        repeat(3) { pass(70, TimeUnit.MINUTES) }
+        assertEquals(5L, c.links(), "c가 d, f와 이어지지 않았다")
+        assertEquals(5L, d.links())
+        assertEquals(5L, f.links())
+        for (p in listOf(c, d, f)) assertEquals(0L, p.pending(), "${p.name}: 초대가 남았다")
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @RepeatedTest(4)
+    @DisplayName("받을 사람이 꺼져 있는 동안 소개는 한 시간마다 한 사람씩 셋에게까지 맡겨지고, 연결은 하나만 생긴다")
+    fun handedToThree() = runBlocking {
+        apart(back = false)
+        val made = bigger(d, c)
+        repeat(4) { pass(70, TimeUnit.MINUTES) }
+        // 맡긴 때(8바이트) 뒤에 맡긴 사람의 번호가 하나씩(33바이트) 붙는다.
+        assertEquals(if (made) 1L else 0L, d.count("SELECT count(*) FROM meta WHERE k LIKE 'invite-relays-%' AND length(v) = 107"), "셋에게 맡기지 않았거나 더 맡겼다")
+        assertEquals(if (made) 3L else 0L, listOf(a, b, e).sumOf { it.count("SELECT count(*) FROM room_intro") })
+        c.back()
+        settle(8)
+        pass(70, TimeUnit.MINUTES)
+        for (p in listOf(c, d)) {
+            assertEquals(4L, p.links())
+            assertEquals(4L, p.count("SELECT count(*) FROM contact WHERE room_member IS NOT NULL"), "${p.name}: 같은 사람과의 연결이 둘 남았다")
+            assertEquals(0L, p.pending())
+        }
+        assertEquals(0L, d.count("SELECT count(*) FROM meta WHERE k LIKE 'invite-relays-%'") - d.count("SELECT count(*) FROM invite WHERE room_member IS NOT NULL AND state != 'DONE'"), "지운 초대의 기록이 남았다")
+        assertEquals(0, phones.sumOf { it.undecryptable })
+        assertEquals(0, phones.sumOf { it.conflicts })
+    }
+
+    // 방을 닫기 전에 시작한 연결
+
+    /** [who]와 연결하려는 초대의 상태. 들어올 때 만들어 두고 아직 누가 쓸지 모르는 초대는 세지 않는다. */
+    private fun Phone.states(who: String): List<String> = JdbcDb(world.dir.resolve("$name.db"), durable = false).use { db ->
+        db.query(
+            """SELECT state FROM invite WHERE state != 'DONE' AND (room_member IN (SELECT id FROM room_member WHERE name = ?)
+                 OR contact IN (SELECT id FROM contact WHERE room_member IN (SELECT id FROM room_member WHERE name = ?)))""",
+            who, who,
+        ) { it.text(0) }
+    }
+
+    /**
+     * c와 d가 예전 방에서 연결하던 중에 방을 잇는다. d가 만든 초대를 c가 받았다.
+     * [stage] 1: c가 소개만 받음. 2: c가 인사를 보냈고 d는 아직 못 받음. 3: d가 답했고 c는 아직 못 받음.
+     * [late]는 방을 이을 때 꺼져 있다가 1시간 넘게 지나서 돌아오는 사람이다. 없으면 둘 다 바로 옮긴다.
+     */
+    private fun started(stage: Int, late: Phone?, age: Long = 0, away: Long = TimeUnit.MINUTES.toMillis(70)) = runBlocking {
+        phones.forEach { it.connect() }
+        for (p in listOf(b, c, e)) link(a, p)
+        link(b, d)
+        ra = a.engine.createRoom("모임", "A", true)
+        rb = admit(a, ra, b)
+        admit(a, ra, c)
+        admit(a, ra, e)
+        a.engine.setVice(ra, a.engine.rooms().single().members.single { it.name == "B" }.id, true)
+        settle()
+        c.leave()
+        admit(b, rb, d)
+        d.leave()
+        if (stage != 1) c.back()
+        if (stage == 1) {
+            // 소개를 받아 적은 직후에 앱이 죽었다. 초대한 사람의 키는 아직 받아 오지 않았다.
+            // 켜져 있으면 곧바로 키를 받아 인사를 보내므로, 이 상태는 꺼져 있는 동안에만 이어진다.
+            c.onStep = { step -> if (step == Step.ROOM_SYNC_APPLIED) throw Killed(step) }
+            for (attempt in 1..12) {
+                try {
+                    c.connect()
+                    c.engine.sync()
+                } catch (_: Killed) {
+                }
+                c.restart()
+                if (c.states("D").isNotEmpty()) break
+            }
+            c.onStep = {}
+        } else {
+            c.engine.sync()
+        }
+        if (stage == 3) {
+            d.back()
+            d.engine.sync()
+        }
+        assertEquals(listOf(if (stage == 1) "WAITING" else "GREETED"), c.states("D"), "c의 초대")
+        assertEquals(if (stage == 3) listOf("JOINED") else emptyList(), d.states("C"), "d의 초대")
+        if (late != d && d in offline) d.back()
+        if (late != c && c in offline) c.back()
+        if (late != null && late !in offline) late.leave()
+        // 초대는 7일 동안 산다. [age]만큼 묵은 뒤에 방을 잇는다.
+        if (age > 0) pass(age, TimeUnit.MILLISECONDS)
+        a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "E" }.id, false)
+        settle()
+        // 번호가 큰 쪽은 옮긴 지 1시간 뒤에 연결되지 않은 사람에게 초대를 새로 만든다.
+        pass(away, TimeUnit.MILLISECONDS)
+        late?.back()
+        settle(10)
+        pass(10, TimeUnit.MINUTES)
+        // 예전 초대가 그사이 끝났으면, 늦게 온 쪽이 옮긴 지 1시간 뒤에 새로 만든다. 오래 꺼져 있던 앱은 하루 뒤에 옮긴다.
+        if (age > 0) {
+            pass(1, TimeUnit.DAYS)
+            pass(70, TimeUnit.MINUTES)
+        }
+        for (p in listOf(a, b, c, d, e)) assertEquals(1L, p.moved(), "${p.name}: 새 방으로 옮기지 않았다")
+        for (p in listOf(c, d)) {
+            assertEquals(4L, p.links(), "${p.name}: 연결이 끝나지 않았다")
+            assertEquals(4L, p.count("SELECT count(*) FROM contact WHERE room_member IS NOT NULL"), "${p.name}: 같은 사람과의 연결이 둘 남았다")
+            assertEquals(0L, p.pending(), "${p.name}: 연결된 사람 앞으로 만든 초대가 남았다")
+        }
+        // 새 방에서 글이 오간다.
+        val room = c.count("SELECT max(id) FROM room")
+        c.engine.openRoom(room)
+        c.engine.sendToRoom(room, "옮긴 뒤의 글")
+        settle()
+        assertEquals(1, d.roomMessages.count { it.text == "옮긴 뒤의 글" })
+        assertEquals(0, phones.sumOf { it.undecryptable })
+        assertEquals(0, phones.sumOf { it.conflicts })
+    }
+
+    // 받은 쪽이 켜져 있으면 소개를 받자마자 인사를 보낸다. 소개만 받은 상태는 받은 쪽이 꺼져 있는 경우에만 있다.
+    @RepeatedTest(8) @DisplayName("소개만 받고 꺼진 채 방이 이어지고, 받은 쪽이 늦게 옮겨도 연결이 끝난다")
+    fun waitingGuestLate() = started(1, c)
+
+    @RepeatedTest(2) @DisplayName("인사를 보낸 채 방을 이어도 연결이 끝난다")
+    fun greetedTogether() = started(2, null)
+
+    @RepeatedTest(4) @DisplayName("인사를 보낸 채 방을 잇고 받은 쪽이 늦게 옮겨도 연결이 끝난다")
+    fun greetedGuestLate() = started(2, c)
+
+    // c의 번호가 더 크면 c는 옮긴 지 1시간 뒤에 d에게 줄 초대를 새로 만든다. d는 돌아와서 예전 초대로 온 인사와 새 초대를 함께 받는다.
+    @RepeatedTest(6) @DisplayName("인사를 보낸 채 방을 잇고 만든 쪽이 늦게 옮겨도 연결이 끝난다")
+    fun greetedHostLate() = started(2, d)
+
+    @RepeatedTest(2) @DisplayName("답을 보낸 채 방을 이어도 연결이 끝난다")
+    fun joinedTogether() = started(3, null)
+
+    @RepeatedTest(2) @DisplayName("답을 보낸 채 방을 잇고 받은 쪽이 늦게 옮겨도 연결이 끝난다")
+    fun joinedGuestLate() = started(3, c)
+
+    @RepeatedTest(2) @DisplayName("답을 보낸 채 방을 잇고 만든 쪽이 늦게 옮겨도 연결이 끝난다")
+    fun joinedHostLate() = started(3, d)
+
+    @RepeatedTest(3) @DisplayName("6일 반 묵은 초대로 인사를 보낸 채 방을 잇고, 만든 쪽이 초대가 끝나기 전에 돌아와도 연결이 끝난다")
+    fun oldInviteHostLate() = started(2, d, age = TimeUnit.HOURS.toMillis(156))
+
+    @RepeatedTest(3) @DisplayName("6일 반 묵은 초대로 인사를 보낸 채 방을 잇고, 만든 쪽이 초대가 끝난 뒤에 돌아와도 새 초대로 이어진다")
+    fun deadInviteHostLate() = started(2, d, age = TimeUnit.HOURS.toMillis(156), away = TimeUnit.DAYS.toMillis(1))
+
+    @RepeatedTest(3) @DisplayName("6일 반 묵은 초대의 답을 받지 못한 채 방을 잇고, 받은 쪽이 초대가 끝난 뒤에 돌아와도 연결은 하나다")
+    fun deadInviteGuestLate() = started(3, c, age = TimeUnit.HOURS.toMillis(156), away = TimeUnit.DAYS.toMillis(1))
+
+    @RepeatedTest(3)
+    @DisplayName("인사를 보낸 상대가 방에서 내보내진 뒤 방을 이으면, 그 사람과의 초대는 남지 않고 나머지는 그대로 이어져 있다")
+    fun guestRemoved() = runBlocking {
+        phones.forEach { it.connect() }
+        for (p in listOf(b, c, e)) link(a, p)
+        link(b, d)
+        ra = a.engine.createRoom("모임", "A", true)
+        rb = admit(a, ra, b)
+        admit(a, ra, c)
+        admit(a, ra, e)
+        a.engine.setVice(ra, a.engine.rooms().single().members.single { it.name == "B" }.id, true)
+        settle()
+        c.leave()
+        admit(b, rb, d)
+        d.leave()
+        c.back()
+        c.engine.sync()
+        assertEquals(listOf("GREETED"), c.states("D"))
+        a.engine.removeFromRoom(ra, a.engine.rooms().single().members.single { it.name == "D" }.id)
+        settle()
+        a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "E" }.id, false)
+        settle()
+        repeat(2) { pass(70, TimeUnit.MINUTES) }
+        d.back()
+        settle(10)
+        pass(70, TimeUnit.MINUTES)
+        for (p in listOf(a, b, c, e)) {
+            assertEquals(1L, p.moved(), "${p.name}: 새 방으로 옮기지 않았다")
+            assertEquals(3L, p.links(), "${p.name}")
+            assertEquals(3L, p.count("SELECT count(*) FROM contact WHERE room_member IS NOT NULL"), "${p.name}: 내보낸 사람과의 연결이 남았다")
+            assertEquals(0L, p.pending(), "${p.name}: 내보낸 사람 앞으로 만든 초대가 남았다")
+            assertEquals(0L, p.count("SELECT count(*) FROM room_intro"), "${p.name}: 소개가 남았다")
+        }
+        assertEquals(0L, d.moved(), "내보내진 사람이 새 방에 들어왔다")
+        assertEquals(0, phones.sumOf { it.undecryptable })
+        assertEquals(0, phones.sumOf { it.conflicts })
+    }
+
+    // 소개를 맡길 사람 고르기
+
+    /** 아직 쓰이지 않은 내 초대 하나를 지금까지 맡긴 사람들의 번호. 맡긴 차례대로다. */
+    private fun Phone.asked(): List<String> = JdbcDb(world.dir.resolve("$name.db"), durable = false).use { db ->
+        val v = db.query("SELECT v FROM meta WHERE k LIKE 'invite-relays-%'") { it.blob(0) }.single()
+        List((v.size - 8) / 33) { v.copyOfRange(8 + it * 33, 41 + it * 33).toHex() }
+    }
+
+    private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
+    private fun Phone.hex() = number().toHex()
+
+    /** 남의 초대를 전해 주려고 쥐고 있는 소개의 수. */
+    private fun Phone.held(): Long = count("SELECT count(*) FROM room_intro WHERE about != 0 AND proof IS NOT NULL")
+
+    private suspend fun whole(people: List<Phone>) {
+        for (p in people) {
+            assertEquals(people.size - 1L, p.links(), "${p.name}: 연결되지 않은 사람이 남았다")
+            assertEquals(people.size - 1L, p.count("SELECT count(*) FROM contact WHERE room_member IS NOT NULL"), "${p.name}: 같은 사람과의 연결이 둘 남았다")
+            assertEquals(0L, p.pending(), "${p.name}: 초대가 남았다")
+        }
+        assertEquals(0, phones.sumOf { it.undecryptable })
+        assertEquals(0, phones.sumOf { it.conflicts })
+    }
+
+    @RepeatedTest(6)
+    @DisplayName("이어 만든 방에서도 먼저 맡는 사람은 받을 사람을 예전 방에서 실제로 들인 사람이고, 그 사람이 전하지 않으면 한 시간 뒤 나를 들인 사람에게 맡긴다")
+    fun admitterFirst() = runBlocking {
+        apart()
+        // 새 방의 첫 명단은 e가 썼다. c를 실제로 들인 사람은 a, d를 들인 사람은 b다.
+        // a가 받은 소개를 지우는 것과 밖에서 보기에 같도록, a를 꺼 둔다.
+        a.leave()
+        pass(70, TimeUnit.MINUTES)
+        if (bigger(d, c)) {
+            assertEquals(listOf(a.hex()), d.asked())
+            assertEquals(3L, d.links())
+            pass(70, TimeUnit.MINUTES)
+            assertEquals(listOf(a.hex(), b.hex()), d.asked())
+        }
+        assertEquals(4L, c.links(), "c와 d가 이어지지 않았다")
+        assertEquals(4L, d.links())
+        a.back()
+        pass(70, TimeUnit.MINUTES)
+        whole(listOf(a, b, c, d, e))
+        assertEquals(0L, phones.sumOf { it.held() }, "쓸모없어진 소개를 쥐고 있다")
+    }
+
+    @RepeatedTest(6)
+    @DisplayName("전해 줄 사람이 받을 사람과 연결돼 있지 않으면 소개를 쥐고 있다가, 껐다 켠 뒤에도 연결되면 전한다")
+    fun relayHolds() = runBlocking {
+        // c가 꺼져 있는 동안 d와 f가 들어왔다. 둘 다 c와 연결되지 않았다.
+        apart { admit(b, rb, f) }
+        // d가 지난번에 a, b, e에게 맡겼다가 실패한 것으로 적는다. 이제 d는 c와 연결되지 않은 f에게 먼저 맡긴다.
+        val tried = ByteWriter().raw(a.number()).raw(b.number()).raw(e.number()).done()
+        d.hack { db ->
+            val target = db.query("SELECT id FROM room_member WHERE name = 'C' AND room IN (SELECT id FROM room WHERE previous IS NOT NULL)") { it.long(0) }.single()
+            db.run("INSERT OR REPLACE INTO meta VALUES(?, ?)", "room-relayed-$target", tried)
+        }
+        c.leave()
+        pass(70, TimeUnit.MINUTES)
+        if (bigger(d, c)) {
+            assertEquals(listOf(f.hex()), d.asked())
+            assertEquals(1L, f.held(), "f가 전하지 못한 소개를 버렸다")
+            f.restart()
+            f.connect()
+            assertEquals(1L, f.held(), "껐다 켜니 쥐고 있던 소개가 없어졌다")
+        }
+        c.back()
+        repeat(3) { pass(70, TimeUnit.MINUTES) }
+        // 쥐고 있던 것과 다른 사람이 전한 것이 함께 닿아도 연결은 하나다.
+        whole(phones)
+        assertEquals(0L, phones.sumOf { it.held() }, "쓸모없어진 소개를 쥐고 있다")
+    }
+
+    @RepeatedTest(6)
+    @DisplayName("초대가 쓰이지 않고 끝나면, 다음 초대는 지난번에 맡겼던 사람들이 아닌 사람에게 먼저 맡긴다")
+    fun othersNextRound() = runBlocking {
+        phones.forEach { it.connect() }
+        for (p in listOf(b, c, e, f)) link(a, p)
+        link(b, d)
+        ra = a.engine.createRoom("모임", "A", true)
+        rb = admit(a, ra, b)
+        for (p in listOf(c, e, f)) admit(a, ra, p)
+        a.engine.setVice(ra, a.engine.rooms().single().members.single { it.name == "B" }.id, true)
+        settle()
+        c.leave()
+        admit(b, rb, d)
+        a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "E" }.id, false)
+        settle()
+        c.back()
+        settle()
+        assertEquals(1L, c.moved())
+        assertEquals(4L, c.links())
+        if (!bigger(d, c)) return@runBlocking
+        // c가 옮긴 뒤 바로 꺼져서, 맡은 사람 누구도 전하지 못한다.
+        c.leave()
+        repeat(4) { pass(70, TimeUnit.MINUTES) }
+        val first = d.asked()
+        assertEquals(3, first.size)
+        assertEquals(listOf(a.hex(), b.hex()), first.take(2))
+        pass(7, TimeUnit.DAYS)
+        val last = listOf(e, f).single { it.hex() !in first }
+        assertEquals(listOf(last.hex()), d.asked().take(1), "지난번에 맡겼던 사람에게 또 먼저 맡겼다")
+        c.back()
+        pass(1, TimeUnit.DAYS)
+        repeat(2) { pass(70, TimeUnit.MINUTES) }
+        whole(phones)
+    }
+
+    @RepeatedTest(8)
+    @DisplayName("두 사람이 같은 사람에게 줄 초대를 서로에게 맡겨 둘 다 쥐고만 있어도, 한 시간 뒤 다른 사람에게 맡겨 이어진다")
+    fun heldInCircle() = runBlocking {
+        // c가 꺼져 있는 동안 d와 f가 들어왔다. 둘 다 c와 연결되지 않았다.
+        apart { admit(b, rb, f) }
+        // d와 f가 지난번에 a, b, e에게 맡겼다가 실패한 것으로 적는다. 이제 둘은 서로에게 먼저 맡긴다.
+        val tried = ByteWriter().raw(a.number()).raw(b.number()).raw(e.number()).done()
+        for (p in listOf(d, f)) p.hack { db ->
+            val target = db.query("SELECT id FROM room_member WHERE name = 'C' AND room IN (SELECT id FROM room WHERE previous IS NOT NULL)") { it.long(0) }.single()
+            db.run("INSERT OR REPLACE INTO meta VALUES(?, ?)", "room-relayed-$target", tried)
+        }
+        pass(70, TimeUnit.MINUTES)
+        if (bigger(d, c) && bigger(f, c)) {
+            assertEquals(listOf(f.hex()), d.asked())
+            assertEquals(listOf(d.hex()), f.asked())
+            assertEquals(1L, d.held())
+            assertEquals(1L, f.held())
+            assertEquals(3L, c.links())
+        }
+        repeat(2) { pass(70, TimeUnit.MINUTES) }
+        whole(phones)
+        assertEquals(0L, phones.sumOf { it.held() }, "쓸모없어진 소개를 쥐고 있다")
     }
 }

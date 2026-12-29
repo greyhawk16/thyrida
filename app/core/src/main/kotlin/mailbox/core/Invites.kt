@@ -244,6 +244,14 @@ internal class Invites(
                     return@tx null
                 }
                 store.setRoomMemberOf(p.id, member.id)
+                // 이 참여자 앞으로 따로 만들어 둔 초대는 이제 쓸 일이 없다. 두면 7일 동안 우편함 하나를 듣는다.
+                // 방을 잇는 동안 예전 초대로 하던 연결이 늦게 끝나면 그사이 새 초대를 만들었을 수 있다.
+                // 받는 쪽은 진행 중인 초대가 있는 동안 다른 소개를 받지 않으므로, 지우는 초대로 오던 연결은 없다.
+                for (other in store.invites()) {
+                    if (other.id != row.id && other.roomMember == member.id && other.state == InviteState.OFFERED) store.removeInvite(other.id)
+                }
+                store.removeMyIntros(member.id)
+                store.setMeta("${LocalStore.ROOM_RELAYED}-${member.id}", null)
             }
             val welcome = encrypt(work, address(p))
             work.save()
@@ -315,7 +323,7 @@ internal class Invites(
             when (row.state) {
                 // 방의 참여자는 오래 접속하지 않을 수 있으므로 7일을 준다.
                 InviteState.OFFERED, InviteState.WAITING ->
-                    if (age > if (row.room == null) INVITE_MS else Engine.RESEND_MS) db.tx { store.removeInvite(row.id) }
+                    if (age > if (row.room == null) INVITE_MS else Engine.RESEND_MS) db.tx { store.retireInvite(row) }
                 InviteState.DONE -> if (age > INVITE_MS) db.tx { store.removeInvite(row.id) }
                 InviteState.JOINED ->
                     if (age > INVITE_MS && store.outgoing().isEmpty()) db.tx { store.removeInvite(row.id) }
