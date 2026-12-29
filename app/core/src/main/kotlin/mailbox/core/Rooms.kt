@@ -477,10 +477,14 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
     /**
      * 방의 연결로 보내는 것의 앞머리: 방 번호, 표시, 내가 아는 마지막 기록들.
-     * 표시는 "다시 달라"([AGAIN])와 "나는 이 방에 있다"([HERE])다. 내 방의 것을 보낼 때는 늘 [HERE]를 켠다.
+     * 표시는 "다시 달라"([AGAIN])와 "나는 이 방에 있다"([HERE])다. [HERE]는 내가 지금 있는 방의 것에만 켠다.
+     * 이미 다른 방으로 이어진 예전 방의 기록과 글도 같은 연결로 나가는데, 거기에 켜면 상대가 적어 둔 표시를 예전 방 번호로 덮는다.
      */
     private fun header(room: RoomRow, again: Boolean): ByteWriter =
-        header(room.number, view(room.id)?.heads.orEmpty().take(MAX_HEADS), HERE or if (again) AGAIN else 0)
+        header(room.number, view(room.id)?.heads.orEmpty().take(MAX_HEADS), (if (current(room)) HERE else 0) or if (again) AGAIN else 0)
+
+    /** 내가 이 방에서 다른 방으로 옮겨 가지 않았는지. */
+    private fun current(room: RoomRow): Boolean = store.successor(room.id) == null
 
     private fun header(number: Id, heads: List<Id>, flags: Int): ByteWriter {
         val w = ByteWriter().raw(number.bytes).u8(flags).u16(heads.size)
@@ -503,7 +507,9 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
      */
     private fun arrived(p: Peer, room: Id, here: Boolean) {
         val key = "${LocalStore.ROOM_HERE}-${p.id}"
-        if (here && store.meta(key)?.contentEquals(room.bytes) != true) store.setMeta(key, room.bytes)
+        // 내가 이미 떠난 방에 있다는 말은 적지 않는다. 적으면 지금 방의 표시가 지워진다.
+        if (!here || store.roomByNumber(room)?.let { !current(it) } == true) return
+        if (store.meta(key)?.contentEquals(room.bytes) != true) store.setMeta(key, room.bytes)
     }
 
     /** 이어 만든 방이면 그 방의 첫 명단. 아니면 비어 있다. */
@@ -565,7 +571,8 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             .filter { i -> (i.about == 0L || people.any { it.id == i.about }) && people.any { it.id == i.target } && (i.proof == null || alive(i.proof, now)) }.take(MAX_INTROS)
         val again = ((c.id to room.id) in behind || stuck(room, view)) && !store.askedAgain(c.id, clock())
         // 이어 만든 방으로 옮겼으면 보낼 것이 없어도 한 번은 알린다. 상대는 그것을 보고 이 연결로 소개를 보낸다.
-        val tell = room.previous != null && view != null && store.meta("${LocalStore.ROOM_TOLD}-${c.id}")?.let { ByteReader(it).i64() } != room.id
+        // 연결마다 하나만 적으므로 지금 있는 방에서만 알린다. 예전 방에서도 알리면 두 번 이은 방에서 서로 덮어써 끝없이 보낸다.
+        val tell = room.previous != null && view != null && current(room) && store.meta("${LocalStore.ROOM_TOLD}-${c.id}")?.let { ByteReader(it).i64() } != room.id
         if (wires.isEmpty() && intros.isEmpty() && !again && !tell) return next(c, room, view, known)
         val w = header(room, again).u16(wires.size)
         wires.forEach { w.blob(it.second) }

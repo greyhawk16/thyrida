@@ -232,4 +232,46 @@ class GroupRejoinTest {
         assertEquals(5L, f.links(), "새로 들어온 사람이 모두와 연결되지 않았다")
         assertEquals(0, phones.sumOf { it.undecryptable })
     }
+
+    /** 방의 연결로 받은 기록과 알림의 양. 받을 때마다 는다. */
+    private fun Phone.received(): String = JdbcDb(world.dir.resolve("$name.db"), durable = false).use { db ->
+        db.query("SELECT k, hex(v) FROM meta WHERE k LIKE 'sync-%' ORDER BY k") { it.text(0) + "=" + it.text(1) }.joinToString()
+    }
+
+    @Test
+    @DisplayName("방을 두 번 이어도 옮겼다는 알림은 연결마다 한 번만 보낸다")
+    fun movedTwice() = runBlocking {
+        apart()
+        pass(70, TimeUnit.MINUTES)
+        val second = e.count("SELECT max(id) FROM room")
+        e.engine.handOverRoom(second, e.engine.rooms().single { it.id == second }.members.single { it.name == "A" }.id, false)
+        settle(10)
+        for (p in listOf(a, b, c, d, e)) assertEquals(2L, p.moved(), "${p.name}: 세 번째 방으로 옮기지 않았다")
+        val before = listOf(a, b, c, d, e).map { it.received() }
+        settle(10)
+        assertEquals(before, listOf(a, b, c, d, e).map { it.received() }, "보낼 것이 없는데 계속 보낸다")
+        // 세 번째 방에서도 소개가 간다: 옮겼다는 표시가 지금 방의 것이다.
+        for (p in listOf(a, b, c, d, e)) {
+            val now = JdbcDb(world.dir.resolve("${p.name}.db"), durable = false).use { db ->
+                val top = db.query("SELECT number FROM room WHERE id = (SELECT max(id) FROM room)") { it.blob(0) }.single()
+                db.query("SELECT v FROM meta WHERE k LIKE 'room-here-%'") { it.blob(0).contentEquals(top) }
+            }
+            assertEquals(List(4) { true }, now, "${p.name}: 상대가 지금 방에 있다는 표시가 없다")
+        }
+    }
+
+    @RepeatedTest(3)
+    @DisplayName("옮긴 뒤에 예전 방의 기록이 다시 오가도 옮겼다는 표시는 지워지지 않는다")
+    fun oldRoomTraffic() = runBlocking {
+        apart()
+        // 예전 방의 기록을 상대가 모른다고 적어 다시 보내게 한다. 예전 방에 늦은 기록이 생긴 것과 같다.
+        for (p in listOf(a, b, c, d, e)) p.hack { db ->
+            db.run("DELETE FROM room_known WHERE hash IN (SELECT hash FROM room_record WHERE room = (SELECT min(id) FROM room) AND hash NOT IN (SELECT number FROM room))")
+        }
+        settle()
+        pass(70, TimeUnit.MINUTES)
+        assertEquals(4L, c.links(), "예전 방의 것이 표시를 덮어서 소개가 멈췄다")
+        assertEquals(4L, d.links())
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
 }
