@@ -24,9 +24,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          # Maven Central이 GitHub 실행기의 내려받기를 가끔 거절한다(429). 받은 것을 두었다가 다시 쓴다.
-          # 다시 쓰는 파일도 gradle/verification-metadata.xml의 해시와 맞아야 한다.
-          cache: gradle
+          # 여기서는 Gradle 캐시를 쓰지 않는다. 캐시는 Gradle 자체와 컴파일된 빌드 스크립트까지 되살리는데,
+          # 그것들은 해시로 확인되지 않는다. 누가 캐시를 더럽힌 뒤 코드를 되돌려 놓으면 diff에는 아무것도 남지 않는다.
       # 서버만 만들므로 Android 모듈은 뺀다.
       - run: env -u ANDROID_HOME ./gradlew :server:installDist
       - name: Build and push the image

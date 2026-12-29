@@ -32,6 +32,8 @@ reset() {
     echo "0.1.11@sha256:$(printf '1%.0s' {1..64})" >"$R/infra/INSTALL"
     echo "plugins {}" >"$R/build.gradle.kts"
     echo "old" >"$R/server/code.kt"
+    mkdir -p "$R/server/src/main/kotlin/mailbox/server"
+    echo "internal const val STORAGE_FORMAT = 1" >"$R/server/src/main/kotlin/mailbox/server/Format.kt"
     git_ add -A && git_ commit -qm "Base"
     BASE=$(git_ rev-parse HEAD)
     echo 0.1.12 >"$R/infra/VERSION"
@@ -106,6 +108,36 @@ printf 'x \033[2K\rhidden \xe2\x80\xae\n' >>"$R/build.gradle.kts"; git_ add -A; 
 sign no --base "$BASE" 0.1.11 same "Control characters."
 check "제어 문자를 ?로 바꿔 보여 준다" eval '[[ $OUT != *$(printf "\033")* && $OUT != *$(printf "\xe2\x80\xae")* && $OUT == *"Harmless ?[1A?[2Ktitle"* ]]'
 check "한글은 그대로 보여 준다" says "한글 제목"
+
+# .gitattributes로 파일을 binary라고 해도 바뀐 줄을 그대로 보여 준다.
+reset
+echo "infra/* binary" >"$R/.gitattributes"; echo "# hidden change" >>"$R/infra/msgctl"; git_ add -A; git_ commit -qm "Hide a change"
+sign no --base "$BASE" 0.1.11 same "Binary attribute."
+check "binary로 표시한 파일의 변경도 보여 준다" eval 'says "+# hidden change" && says "+infra/* binary" && ! says "Binary files"'
+
+# 저장 형식 번호가 바뀌었는데 same으로는 서명하지 않는다.
+reset
+git_ checkout -q "$BUILT" 2>/dev/null; git_ checkout -q main
+echo "internal const val STORAGE_FORMAT = 2" >"$R/server/src/main/kotlin/mailbox/server/Format.kt"; echo 0.1.13 >"$R/infra/VERSION"; git_ add -A; git_ commit -qm "Format 2"
+echo "0.1.13@$DIGEST" >"$R/infra/INSTALL"; git_ add -A; git_ commit -qm "Install 0.1.13"
+sign yes --base "$BASE" 0.1.12 same "Format changed."
+check "저장 형식 번호가 바뀌었는데 same이면 서명하지 않는다" unsigned "Sign this release as changed"
+sign yes --base "$BASE" 0.1.12 changed "Format changed."
+check "저장 형식 번호가 바뀌고 changed면 서명한다" [ "$CODE" = 0 ]
+
+# 지난 서명보다 높지 않은 버전에는 서명하지 않는다.
+reset
+sign yes --base "$BASE" 0.1.11 same "First."; git_ add -A; git_ commit -qm "Sign 0.1.12"
+before=$(cat "$R/infra/RELEASE")
+echo "0.1.10@$DIGEST" >"$R/infra/INSTALL"; echo 0.1.10 >"$R/infra/VERSION"; git_ add -A; git_ commit -qm "Back to 0.1.10"
+sign yes 0.1.9 same "Lower."
+check "지난 서명보다 낮은 버전에는 서명하지 않는다" eval '[[ $CODE != 0 && $(cat "$R/infra/RELEASE") == "$before" ]] && says "is not higher"'
+
+reset
+for bad in 0.1.12 0.1.13 0.2.0; do
+    sign yes --base "$BASE" "$bad" same "From too high."
+    check "from이 서명할 버전보다 낮지 않은 $bad" unsigned "must be lower than the version being signed"
+done
 
 reset
 sign yes 0.1.11 same "No base."

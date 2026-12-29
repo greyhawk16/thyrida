@@ -21,7 +21,7 @@ PURPOSE=thyrida-server-release
 PART='(0|[1-9][0-9]{0,4})'
 VERSION="^$PART\\.$PART\\.$PART$"
 # 전체를 보여 주는 경로. 이미지를 만드는 방법을 정하는 파일들이다. 나머지는 파일별 줄 수만 보여 준다.
-BUILD=(infra .github '*.gradle.kts' gradle gradlew gradlew.bat gradle.properties)
+BUILD=(infra .github '*.gradle.kts' gradle gradlew gradlew.bat gradle.properties .gitattributes .dockerignore)
 # 증명을 확인할 저장소와 이미지. 지금 받아 온 파일에서 읽지 않는다. 이미지를 만든 뒤의 커밋이 이 값을 바꾸면
 # 다른 저장소의 증명으로 통과하기 때문이다. 이 스크립트는 지난 서명 릴리스의 것을 꺼내 돌리므로 여기 적힌 값은 믿을 수 있다.
 REPO=greyhawk16/thyrida
@@ -29,6 +29,20 @@ IMAGE=ghcr.io/greyhawk16/mailbox-messenger
 
 # 커밋 제목, 작성자, diff에는 남이 쓴 글이 들어 있다. 터미널을 조종하는 글자와 글의 방향을 뒤집는 글자를 ?로 바꿔
 # 줄을 가리거나 다르게 보이게 하지 못하게 한다.
+# 첫째 버전이 둘째보다 높으면 0.
+higher() {
+    local a b i
+    IFS=. read -r -a a <<<"$1"
+    IFS=. read -r -a b <<<"$2"
+    for i in 0 1 2; do
+        ((a[i] > b[i])) && return 0
+        ((a[i] < b[i])) && return 1
+    done
+    return 1
+}
+# 그 커밋의 서버 프로그램이 쓰는 저장 형식 번호.
+format_at() { git show "$1:server/src/main/kotlin/mailbox/server/Format.kt" 2>/dev/null | sed -n 's/^internal const val STORAGE_FORMAT = \([0-9]*\)$/\1/p'; }
+
 plain() { perl -CSD -pe 's/[\x00-\x08\x0b-\x1f\x7f-\x9f\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]/?/g'; }
 
 base=
@@ -44,6 +58,7 @@ version=${BASH_REMATCH[1]} digest=${BASH_REMATCH[2]}
 [[ $version =~ $VERSION ]] || { echo "The version in infra/INSTALL must be three numbers, like 0.1.12."; exit 1; }
 [[ $from =~ $VERSION ]] || { echo "The lowest version must be three numbers, like 0.1.11."; exit 1; }
 [[ $storage == same || $storage == changed ]] || { echo "The second argument must be same or changed."; exit 1; }
+higher "$version" "$from" || { echo "The lowest version ($from) must be lower than the version being signed ($version)."; exit 1; }
 [[ ${#note} -ge 1 && ${#note} -le 200 ]] || { echo "The note must be 1 to 200 characters."; exit 1; }
 case $note in *[!\ -~]*) echo "The note must be plain ASCII on one line."; exit 1 ;; esac
 [[ -f $KEY ]] || { echo "No signing key at $KEY."; exit 1; }
@@ -58,6 +73,8 @@ if git cat-file -e HEAD:infra/RELEASE 2>/dev/null; then
     [[ -z $base ]] || { echo "--base is only for the first signed release. Later ones start from the last signed release."; exit 1; }
     base=$(git show HEAD:infra/RELEASE | sed -n 's/^commit: \([0-9a-f]\{40\}\)$/\1/p')
     [[ -n $base ]] || { echo "Could not read the commit from the last infra/RELEASE."; exit 1; }
+    last=$(git show HEAD:infra/RELEASE | sed -n 's/^version: //p')
+    [[ $last =~ $VERSION ]] && higher "$version" "$last" || { echo "The last signed release is $last. $version is not higher, so servers would refuse it."; exit 1; }
 else
     [[ -n $base ]] || { echo "This is the first signed release. Pass a commit you checked yourself with --base."; exit 1; }
     base=$(git rev-parse --verify "$base^{commit}")
@@ -78,6 +95,12 @@ echo "Checked: the image was built on GitHub from $commit on main by server-imag
 # 2. 기록이 이어지는지. 이 컴퓨터의 복사본으로 본다. 지난 릴리스의 기록을 덮어쓴 경우를 잡는다.
 git merge-base --is-ancestor "$base" "$commit" || { echo "$commit does not come after $base, the last signed release. The history was rewritten. Not signed."; exit 1; }
 
+# 저장 형식 번호가 바뀌었는데 same이라고 서명하면, 새 버전이 켜지지 않을 때 서버가 예전 프로그램으로 되돌아간다.
+if [[ $(format_at "$base") != "$(format_at "$commit")" && $storage == same ]]; then
+    echo "The storage format number changed from '$(format_at "$base")' to '$(format_at "$commit")'. Sign this release as changed, not same."
+    exit 1
+fi
+
 # 3. 바뀐 것을 보여 준다.
 echo
 exclude=()
@@ -87,20 +110,20 @@ for path in "${BUILD[@]}"; do exclude+=(":(exclude)$path"); done
     git --no-pager log --no-color --format='  %h %an: %s' "$base..$commit"
     echo
     echo "Lines changed in every other file (added, removed):"
-    git --no-pager diff --no-color --numstat "$base" "$commit" -- . "${exclude[@]}"
+    git --no-pager diff --no-color --text --no-ext-diff --no-textconv --numstat "$base" "$commit" -- . "${exclude[@]}"
     echo
     echo "Full changes to the files that decide how the image is built:"
-    git --no-pager diff --no-color "$base" "$commit" -- "${BUILD[@]}"
+    git --no-pager diff --no-color --text --no-ext-diff --no-textconv "$base" "$commit" -- "${BUILD[@]}"
     echo
     # 이미지를 만든 뒤의 커밋은 이미지에 들어 있지 않다. 그래도 서명할 값(INSTALL)과 다음에 쓸 이 스크립트가 여기서 바뀐다.
     echo "Commits AFTER the image was built (not in the image):"
     git --no-pager log --no-color --format='  %h %an: %s' "$commit..HEAD"
     echo
     echo "Lines changed in every other file after the image was built:"
-    git --no-pager diff --no-color --numstat "$commit" HEAD -- . "${exclude[@]}"
+    git --no-pager diff --no-color --text --no-ext-diff --no-textconv --numstat "$commit" HEAD -- . "${exclude[@]}"
     echo
     echo "Full changes to the build files after the image was built:"
-    git --no-pager diff --no-color "$commit" HEAD -- "${BUILD[@]}"
+    git --no-pager diff --no-color --text --no-ext-diff --no-textconv "$commit" HEAD -- "${BUILD[@]}"
     echo
 } | plain
 echo "version: $version"
