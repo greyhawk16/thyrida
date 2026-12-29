@@ -49,8 +49,13 @@ internal class InviteRow(
     val name: String,
     /** 방에서 쓰는 초대면 그 방. 화면의 초대 목록에 나오지 않고 7일 동안 유효하다. */
     val room: Long? = null,
-    /** 방의 초대를 받은 쪽에서: 이 초대로 연결할 참여자. */
+    /** 방의 초대면 이 초대로 연결할 참여자. */
     val roomMember: Long? = null,
+    /** 방의 참여자가 서명해 보낸 초대면 그가 서명한 때. 인사만 보낸 채로 있을 때 더 나중에 서명한 초대가 오면 그것으로 바꾼다. */
+    val signedAt: Long? = null,
+    /** 방의 초대에 온 인사에 보낸 답과 그것을 마지막으로 서버에 넣은 때. 상대에게서 무언가 받을 때까지 다시 넣는다. */
+    val welcome: ByteArray? = null,
+    val welcomeAt: Long? = null,
 )
 
 internal class Outgoing(val id: Long, val mailbox: Id, val body: ByteArray)
@@ -76,16 +81,14 @@ internal class RoomOffer(
 )
 
 /** 1:1 연결로 보낼 방의 알림(초대, 수락, 기록 전달). 상대가 받았다고 답하면 지운다. */
-internal class Spare(val id: Long, val member: Long, val secret: ByteArray, val asked: Long)
 
 internal class Note(val id: Id, val contact: Long, val kind: Int, val plain: ByteArray, val sentAt: Long?)
 
 /**
- * [to]에게 보낼 소개: [about]이 만든 초대의 비밀을 [target]이 쓰라는 것이다. [about]이 0이면 내가 만든 초대다.
- * [to]와 [target]이 같으면 받은 사람이 바로 쓰고, 다르면 [to]가 [target]에게 전한다.
- * [proof]는 [about]이 이 비밀을 [target]에게 준다고 자기 방 열쇠로 한 서명이다. 내가 들인 사람의 초대를 내가 직접 건넬 때는 없다.
+ * 전해 줄 소개 하나. [to]에게 보내면 지운다. [about]이 [target] 앞으로 만든 초대이고, [about]이 0이면 내가 만든 것이다.
+ * [sealed]는 [target]만 열 수 있게 잠근 초대의 비밀이고(표에서는 secret 칸), [proof]는 [about]이 서명한 때와 서명이다. 전하는 사람은 안을 보지 못한다.
  */
-internal class Intro(val room: Long, val to: Long, val about: Long, val target: Long, val secret: ByteArray, val proof: ByteArray? = null)
+internal class Intro(val room: Long, val to: Long, val about: Long, val target: Long, val sealed: ByteArray, val proof: ByteArray)
 
 /** 보관함에는 썼지만 [member]에게는 아직 보내지 못한 내 글. [slot]은 첫 조각이 있는 칸이다. */
 internal class Waiting(val room: Long, val id: Id, val member: Long, val slot: Int, val time: Long, val seq: Long = 0)
@@ -107,6 +110,12 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
             addColumn("invite", "room_member", "INTEGER")
             addColumn("room_intro", "proof", "BLOB")
             addColumn("room_offer", "renew", "INTEGER")
+            addColumn("invite", "signed_at", "INTEGER")
+            addColumn("invite", "welcome", "BLOB")
+            addColumn("invite", "welcome_at", "INTEGER")
+            // 들어올 때 초대를 묶음으로 만들어 맡기던 때의 표와 서명 없는 소개. 방 기능이 배포되기 전의 것이다.
+            db.run("DELETE FROM room_intro WHERE proof IS NULL")
+            db.run("DROP TABLE IF EXISTS room_spare")
             if (meta("identity") == null) {
                 setMeta("identity", IdentityKeyPair.generate().serialize())
                 setMeta("registration", (1 + random.nextInt(16380)).toString().toByteArray())
@@ -252,13 +261,14 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     // 초대
 
     fun invites(): List<InviteRow> = db.query(
-        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name, phrase, room, room_member FROM invite ORDER BY created, id",
+        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name, phrase, room, room_member, signed_at, welcome, welcome_at FROM invite ORDER BY created, id",
     ) {
         InviteRow(
             it.long(0), InviteState.valueOf(it.text(1)), it.blob(2), it.long(3),
             it.blob(4).takeIf { f -> f.isNotEmpty() }, if (it.isNull(8)) null else it.blob(8),
             if (it.isNull(5)) null else it.long(5), if (it.isNull(6)) null else it.blob(6), it.text(7),
             if (it.isNull(9)) null else it.long(9), if (it.isNull(10)) null else it.long(10),
+            if (it.isNull(11)) null else it.long(11), if (it.isNull(12)) null else it.blob(12), if (it.isNull(13)) null else it.long(13),
         )
     }
 
@@ -270,6 +280,10 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         "UPDATE invite SET state = ?, contact = ?, hello_hash = ?, prekey = NULL, signed = NULL, kyber = NULL WHERE id = ?",
         InviteState.JOINED.name, contact, helloHash, id,
     )
+
+    /** 방의 초대에 보낸 답을 적어 둔다. 상대가 받았는지 알 때까지 다시 넣을 것이다. */
+    fun setWelcome(id: Long, welcome: ByteArray, now: Long) = db.run("UPDATE invite SET welcome = ?, welcome_at = ? WHERE id = ?", welcome, now, id)
+    fun setWelcomeAt(id: Long, now: Long) = db.run("UPDATE invite SET welcome_at = ? WHERE id = ?", now, id)
 
     /** 상대의 초대를 다 썼다. 다시 비추면 알아볼 만큼만 남기고, 누구의 초대였는지는 지운다. */
     fun finishInvite(id: Long, secretHash: ByteArray) {
@@ -330,7 +344,7 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     fun removeRoom(id: Long) {
         for (m in roomMembers(id)) removeConnection(m.id)
         for (row in invites().filter { it.room == id }) removeInvite(row.id)
-        for (table in listOf("room_member", "room_record", "room_waiting", "room_intro", "room_asked", "room_spare", "room_failed", "room_next", "room_carry")) {
+        for (table in listOf("room_member", "room_record", "room_waiting", "room_intro", "room_asked", "room_failed", "room_next", "room_carry")) {
             db.run("DELETE FROM $table WHERE room = ?", id)
         }
         db.run("DELETE FROM room WHERE id = ?", id)
@@ -353,7 +367,6 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("UPDATE room_intro SET room = ?, to_member = ? WHERE to_member = ?", room, to, from)
         db.run("UPDATE room_intro SET room = ?, about = ? WHERE about = ?", room, to, from)
         db.run("UPDATE room_intro SET room = ?, target = ? WHERE target = ?", room, to, from)
-        db.run("UPDATE room_spare SET room = ?, member = ? WHERE member = ?", room, to, from)
         meta("$ROOM_RELAYED-$from")?.let {
             setMeta("$ROOM_RELAYED-$to", it)
             setMeta("$ROOM_RELAYED-$from", null)
@@ -367,9 +380,6 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
              OR (about != 0 AND about NOT IN (SELECT id FROM room_member WHERE room = ?)))""",
         room, room, room, room,
     )
-
-    /** 들어올 때 만들어 두고 아직 아무도 쓰지 않은 초대를 이어지는 방으로 옮긴다. */
-    fun moveSpareInvites(from: Long, to: Long) = db.run("UPDATE invite SET room = ? WHERE room = ? AND room_member IS NULL", to, from)
 
     /** 닫힌 방을 이을 방의 첫 기록. 닫기 기록이 가리키는 것이 오면 그것으로 옮겨 간다. 넣은 순서로 준다. */
     fun nextRooms(room: Long): List<Id> = db.query("SELECT hash FROM room_next WHERE room = ? ORDER BY rowid", room) { Id(it.blob(0)) }
@@ -402,11 +412,14 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
     /** 방의 연결 하나와 거기에 딸린 초대, 소개, 못 보낸 글의 줄을 지운다. 참여자의 이름은 지난 글에 필요하므로 남긴다. */
     fun removeConnection(member: Long) {
-        connection(member)?.let { removePeer(it.id) }
+        connection(member)?.let {
+            setMeta("$ROOM_GREET-${it.id}", null)
+            removePeer(it.id)
+        }
         for (row in invites().filter { it.roomMember == member }) removeInvite(row.id)
         setMeta("$ROOM_RELAYED-$member", null)
+        setMeta("$ROOM_RETRIED-$member", null)
         db.run("DELETE FROM room_intro WHERE to_member = ? OR about = ? OR target = ?", member, member, member)
-        db.run("DELETE FROM room_spare WHERE member = ?", member)
         db.run("DELETE FROM room_waiting WHERE member = ?", member)
     }
 
@@ -438,16 +451,6 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     )
 
     /** 들어온 사람이 만든 초대 가운데 아직 아무에게도 주지 않은 것. 뒤에 들어오는 사람에게 준다. [asked]는 그 사람을 초대한 순서다. */
-    fun spares(room: Long, member: Long): List<Spare> =
-        db.query("SELECT id, member, secret, asked FROM room_spare WHERE room = ? AND member = ? ORDER BY id", room, member) {
-            Spare(it.long(0), it.long(1), it.blob(2), it.long(3))
-        }
-
-    fun addSpare(room: Long, member: Long, secret: ByteArray, asked: Long, now: Long) =
-        db.run("INSERT INTO room_spare(room, member, secret, asked, created) VALUES(?, ?, ?, ?, ?)", room, member, secret, asked, now)
-
-    fun removeSpare(id: Long) = db.run("DELETE FROM room_spare WHERE id = ?", id)
-    fun expireSpares(before: Long) = db.run("DELETE FROM room_spare WHERE created < ?", before)
     fun expireAsked(before: Long) = db.run("DELETE FROM room_asked WHERE created < ?", before)
     fun removeAsked(room: Long, contact: Long) = db.run("DELETE FROM room_asked WHERE room = ? AND contact = ?", room, contact)
 
@@ -470,25 +473,16 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
     fun intros(to: Long): List<Intro> =
         db.query("SELECT room, to_member, about, target, secret, proof FROM room_intro WHERE to_member = ? ORDER BY about, target", to) {
-            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4), if (it.isNull(5)) null else it.blob(5))
+            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4), it.blob(5))
         }
 
     fun addIntro(i: Intro) = db.run(
-        "INSERT OR REPLACE INTO room_intro(room, to_member, about, target, secret, proof) VALUES(?, ?, ?, ?, ?, ?)", i.room, i.to, i.about, i.target, i.secret, i.proof,
+        "INSERT OR REPLACE INTO room_intro(room, to_member, about, target, secret, proof) VALUES(?, ?, ?, ?, ?, ?)", i.room, i.to, i.about, i.target, i.sealed, i.proof,
     )
     fun allIntros(): List<Intro> =
         db.query("SELECT room, to_member, about, target, secret, proof FROM room_intro") {
-            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4), if (it.isNull(5)) null else it.blob(5))
+            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4), it.blob(5))
         }
-
-    /**
-     * 이어 만든 방으로 옮겨 온 것 가운데 그 방에서 쓸 길이 없는 것을 지운다: 맡아 둔 초대와 서명 없는 소개.
-     * 그 방의 첫 명단에 있는 사람에 대한 서명 없는 소개는 받아들여지지 않는다.
-     */
-    fun dropUnsigned(room: Long) {
-        db.run("DELETE FROM room_spare WHERE room = ?", room)
-        db.run("DELETE FROM room_intro WHERE room = ? AND proof IS NULL", room)
-    }
 
     /** 내가 [target]에게 주려고 만든 초대의 소개를 지운다. 아직 전해 줄 사람에게 보내지 않은 것이다. */
     fun removeMyIntros(target: Long) = db.run("DELETE FROM room_intro WHERE about = 0 AND target = ?", target)
@@ -579,12 +573,21 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         /** 참여자마다 적는다: 그 사람에게 줄 초대가 쓰이지 않고 거둬졌을 때, 그 초대를 맡겼던 참여자들의 번호. */
         const val ROOM_RELAYED = "room-relayed"
 
+        /** 내가 방에 들인 참여자마다 적는다: 그 사람이 1대1 대화로 다시 보낸 초대를 마지막으로 받은 때. 하루에 한 번만 받는다. */
+        const val ROOM_RETRIED = "room-retried"
+
+        /** 방의 연결마다 적는다: 답을 받아 연결됐다. 보낼 것이 없어도 한 번은 보내서, 상대가 답을 다시 넣지 않게 한다. */
+        const val ROOM_GREET = "room-greet"
+
+        /** 내가 초대를 받아 들어온 방마다 적는다: 나를 들인 연락처(8바이트)와 그 사람의 방 번호. 그 사람과의 첫 연결이 안 되면 1대1 대화로 초대를 다시 보낸다. 이어 만든 방으로는 옮기지 않는다. */
+        const val ROOM_INVITER = "room-inviter"
+
         /** 연결마다 적는다: 내가 이 방으로 옮겼다고 상대에게 알린 방. */
         const val ROOM_TOLD = "room-told"
 
         /** 지금까지 매긴 가장 큰 방 번호. */
         private const val LAST_ROOM = "last-room"
-        private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW, ROOM_MOVED)
+        private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW, ROOM_MOVED, ROOM_INVITER)
         fun day(ms: Long) = TimeUnit.MILLISECONDS.toDays(ms)
 
         private val SCHEMA = listOf(
@@ -620,9 +623,6 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
                  id INTEGER PRIMARY KEY AUTOINCREMENT, contact INTEGER NOT NULL, number BLOB NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL,
                  created INTEGER NOT NULL, member BLOB NOT NULL, member_name TEXT NOT NULL, UNIQUE(contact, number))""",
             "CREATE TABLE IF NOT EXISTS room_asked(room INTEGER, contact INTEGER, created INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(room, contact))",
-            """CREATE TABLE IF NOT EXISTS room_spare(
-                 id INTEGER PRIMARY KEY AUTOINCREMENT, room INTEGER NOT NULL, member INTEGER NOT NULL, secret BLOB NOT NULL, asked INTEGER NOT NULL,
-                 created INTEGER NOT NULL)""",
             """CREATE TABLE IF NOT EXISTS room_intro(
                  room INTEGER NOT NULL, to_member INTEGER, about INTEGER, target INTEGER, secret BLOB NOT NULL, PRIMARY KEY(to_member, about, target))""",
             """CREATE TABLE IF NOT EXISTS note(

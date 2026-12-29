@@ -3,6 +3,7 @@ package mailbox.core
 import mailbox.protocol.ByteReader
 import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
+import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.InvalidKeyException
@@ -39,10 +40,10 @@ internal class Invites(
     }
 
     /**
-     * 방의 참여자가 나와 연결할 때 쓸 초대를 만든다. [member]가 있으면 그 사람만 쓸 수 있고, 없으면 그 방의 누구나 하나씩 쓴다.
+     * 방의 참여자 [member]가 나와 연결할 때 쓸 초대를 만든다. 그 사람만 쓸 수 있다.
      * 반드시 [Db.tx] 안에서 부른다.
      */
-    fun host(secret: ByteArray, room: Long, member: Long?) {
+    fun host(secret: ByteArray, room: Long, member: Long) {
         host("", secret, null, room, member)
     }
 
@@ -99,11 +100,34 @@ internal class Invites(
         return found
     }
 
-    /** 방의 참여자 [member]가 만든 초대로 그와 연결하기 시작한다. 지문은 그의 명함에 있는 신원 키의 것이다. 반드시 [Db.tx] 안에서 부른다. */
-    fun guest(invite: Invite, name: String, room: Long?, member: Long?) = db.run(
-        "INSERT INTO invite(id, state, secret, created, fingerprint, name, room, room_member) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-        (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint ?: ByteArray(0), name, room, member,
+    /**
+     * 방의 참여자 [member]가 만든 초대로 그와 연결하기 시작한다. 지문은 그의 명함에 있는 신원 키의 것이고, [signedAt]은 그가 초대에 서명한 때다.
+     * 반드시 [Db.tx] 안에서 부른다.
+     */
+    fun guest(invite: Invite, name: String, room: Long?, member: Long?, signedAt: Long? = null) = db.run(
+        "INSERT INTO invite(id, state, secret, created, fingerprint, name, room, room_member, signed_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint ?: ByteArray(0), name, room, member, signedAt,
     )
+
+    /**
+     * 소개만 받았거나 인사만 보내고 답을 받지 못한 초대를, 같은 참여자가 더 나중에 서명한 초대로 바꾼다. 만든 쪽은 답이 없는 초대를
+     * 7일 뒤에 거두고 새로 만들므로, 예전 것을 붙들고 있으면 새것을 영영 받지 못한다. 인사를 보냈으면 반쯤 만든 연결도 함께 지운다.
+     * 반드시 [Db.tx] 안에서 부른다.
+     */
+    fun replace(old: InviteRow, invite: Invite, name: String, signedAt: Long) {
+        check((old.state == InviteState.WAITING || old.state == InviteState.GREETED) && old.room != null)
+        if (old.state == InviteState.GREETED) store.removePeer(old.contact!!)
+        store.removeInvite(old.id)
+        guest(invite, name, old.room, old.roomMember, signedAt)
+    }
+
+    /**
+     * [contact]가 내 우편함으로 보낸 것을 받았다. 내 답이 닿았다는 뜻이므로 그 초대의 줄을 지우고 답을 더 넣지 않는다.
+     * 반드시 [Db.tx] 안에서 부른다.
+     */
+    fun confirmed(contact: Long) {
+        for (row in store.invites()) if (row.state == InviteState.JOINED && row.room != null && row.contact == contact) store.removeInvite(row.id)
+    }
 
     /** 방에서 쓰는 초대는 사용자가 만든 것이 아니므로 보여 주지 않는다. */
     fun pending(): List<PendingInvite> =
@@ -256,8 +280,11 @@ internal class Invites(
             val welcome = encrypt(work, address(p))
             work.save()
             store.setPeerAddress(p.id, theirs.first, theirs.second)
-            store.queue(row.id, channel.toGuest, channel.seal(Kind.WELCOME, channel.toGuest, welcome))
+            val sealed = channel.seal(Kind.WELCOME, channel.toGuest, welcome)
+            store.queue(row.id, channel.toGuest, sealed)
             store.joinInvite(row.id, p.id, sha256(env.payload))
+            // 방의 초대는 받은 사람만 우편함을 안다. 답이 서버에서 사라지면 다시 넣어 줄 사람은 나뿐이다.
+            if (row.room != null) store.setWelcome(row.id, sealed, clock())
             p.id to welcome
         } ?: return next
         probe.sending(done.second)
@@ -273,7 +300,9 @@ internal class Invites(
     private fun roomGuest(row: InviteRow, identity: IdentityKey?): RoomMember? {
         val key = identity?.serialize() ?: return null
         val room = store.room(row.room!!) ?: return null
-        val member = store.roomMembers(room.id).find { it.identity?.contentEquals(key) == true }
+        // 내보내졌다가 다시 들어온 사람은 번호만 새것이고 신원 키는 같아서 줄이 둘이다. 이 초대를 준 줄을 고르고, 없으면 나중 줄이다.
+        val same = store.roomMembers(room.id).filter { it.identity?.contentEquals(key) == true }
+        val member = same.find { it.id == row.roomMember } ?: same.lastOrNull()
             ?: return RoomMember(0, room.id, Id(ByteArray(0)), null, "")
         if (row.roomMember != null && row.roomMember != member.id) return null
         val existing = store.connection(member.id) ?: return member
@@ -292,6 +321,16 @@ internal class Invites(
             work.save()
             store.setPeerAddress(contact, theirs.first, theirs.second)
             store.finishInvite(row.id, sha256(row.secret))
+            if (row.roomMember != null) {
+                // 이 참여자에게 주려고 내가 따로 만들어 둔 초대는 이제 쓸 일이 없다. 두 길로 함께 연결하던 짝에서 생긴다.
+                for (other in store.invites()) {
+                    if (other.id != row.id && other.roomMember == row.roomMember && other.state == InviteState.OFFERED) store.removeInvite(other.id)
+                }
+                store.removeMyIntros(row.roomMember)
+                store.setMeta("${LocalStore.ROOM_RELAYED}-${row.roomMember}", null)
+                // 답을 받았다는 것을 상대가 알아야 답을 다시 넣기를 그만둔다. 방의 연결로 한 번은 보낸다([Rooms.syncFor]).
+                store.setMeta("${LocalStore.ROOM_GREET}-$contact", ByteArray(1))
+            }
         }
         probe.at(Step.WELCOME_ACCEPTED)
         if (row.room == null) events.onContactChanged(contact) else events.onRoomChanged(row.room)
@@ -325,15 +364,25 @@ internal class Invites(
                 InviteState.OFFERED, InviteState.WAITING ->
                     if (age > if (row.room == null) INVITE_MS else Engine.RESEND_MS) db.tx { store.retireInvite(row) }
                 InviteState.DONE -> if (age > INVITE_MS) db.tx { store.removeInvite(row.id) }
-                InviteState.JOINED ->
-                    if (age > INVITE_MS && store.outgoing().isEmpty()) db.tx { store.removeInvite(row.id) }
+                // 방의 초대에 보낸 답은 상대에게서 무언가 받을 때까지([confirmed]) 서버에 늘 하나가 남아 있게 한다.
+                // 받는 쪽이 오래 꺼져 있으면 답이 보관 기간을 넘겨 사라지고, 그러면 그쪽은 인사만 보낸 채로 남는다.
+                InviteState.JOINED -> if (row.room != null && row.welcome != null) {
+                    if (now - (row.welcomeAt ?: 0) >= REPEAT_MS) db.tx {
+                        store.queue(row.id, InviteChannel(row.secret).toGuest, row.welcome)
+                        store.setWelcomeAt(row.id, now)
+                    }
+                } else if (age > INVITE_MS && store.outgoing().isEmpty()) {
+                    db.tx { store.removeInvite(row.id) }
+                }
                 // 인사는 보냈는데 답이 없다. 초대한 사람이 받지 못했으므로 연락처도 지운다.
-                InviteState.GREETED -> if (age > INVITE_MS + Engine.RESEND_MS) {
+                // 방의 초대는 지우지 않는다. 만든 쪽이 답을 다시 넣어 주거나 새 초대를 보낸다([replace]).
+                // 그 사람이 방에서 사라지거나 방이 끝나면 지운다.
+                InviteState.GREETED -> if (row.room == null && age > INVITE_MS + Engine.RESEND_MS) {
                     db.tx {
                         store.removePeer(row.contact!!)
                         store.removeInvite(row.id)
                     }
-                    if (row.room == null) events.onContactChanged(row.contact!!) else events.onRoomChanged(row.room)
+                    events.onContactChanged(row.contact!!)
                 }
             }
         }
@@ -346,5 +395,8 @@ internal class Invites(
 
     private companion object {
         const val INVITE_MS = Engine.DAY_MS
+
+        /** 방의 초대에 보낸 답을 다시 넣는 간격. 서버가 보관하는 기간보다 하루 짧다. */
+        const val REPEAT_MS = (Limits.MAIL_TTL_DAYS - 1) * Engine.DAY_MS
     }
 }

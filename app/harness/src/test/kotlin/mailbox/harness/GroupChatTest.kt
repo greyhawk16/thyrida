@@ -228,33 +228,24 @@ class GroupChatTest {
         a.restart { db -> db.run("CREATE TRIGGER lose AFTER INSERT ON room_intro BEGIN DELETE FROM room_intro; END") }
         a.connect()
         repeat(3) { listOf(a, c).forEach { it.engine.sync() } }
-        a.restart { db -> db.run("DROP TRIGGER lose") }
-        a.connect()
         b.connect()
         settle()
+        a.restart { db -> db.run("DROP TRIGGER lose") }
+        a.connect()
+        settle()
+        // 번호가 큰 쪽이 만든 초대를 a가 잃어버렸다. 전해 줄 사람이 a뿐이라 다시 맡길 사람이 없다.
         assertEquals(listOf("A" to true, "C" to false), b.room(rb).members.map { it.name to it.connected }.sortedBy { it.first })
         assertEquals(listOf("A" to true, "B" to false), c.room(rc).members.map { it.name to it.connected }.sortedBy { it.first })
-        // 한 시간은 초대가 뒤따라오는지 기다린다.
-        world.now += TimeUnit.MINUTES.toMillis(50)
+        world.now += TimeUnit.DAYS.toMillis(6)
+        b.say(rb, "c에게는 아직")
         settle()
         assertFalse(b.room(rb).members.single { it.name == "C" }.connected)
-        world.now += TimeUnit.MINUTES.toMillis(20)
+        // 초대가 끝나는 7일 뒤에 새로 만들어 다시 맡긴다.
+        world.now += TimeUnit.DAYS.toMillis(1) + TimeUnit.MINUTES.toMillis(10)
         settle(8)
-        // b의 번호가 크면 b가 바로 만든다. c의 번호가 크면 c는 자기가 만든 초대가 아직 남아 있어 그것이 끝나는 7일 뒤에 만든다.
-        val soon = b.room(rb).members.all { it.connected }
-        if (!soon) {
-            world.now += TimeUnit.DAYS.toMillis(6)
-            b.say(rb, "c에게는 아직")
-            world.now += TimeUnit.DAYS.toMillis(1)
-            settle(8)
-        } else {
-            b.say(rb, "c에게는 아직")
-            settle(2)
-        }
         assertTrue(b.room(rb).members.all { it.connected })
         assertTrue(c.room(rc).members.all { it.connected })
         assertEquals(listOf("B: c에게는 아직"), c.lines(rc))
-        println("repairsMissingPair: ${if (soon) "한 시간 뒤" else "7일 뒤"}")
         assertTrue(phones.all { it.engine.pendingInvites().isEmpty() })
     }
 
