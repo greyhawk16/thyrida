@@ -176,6 +176,10 @@ class ScreenTest {
     /** 상대 폰의 시계가 늦은 정도. */
     private var friendBehindMs = 0L
 
+    /** 켜 두면 상대 폰이 다시 접속하지 못한다. [Engine.run]은 끊기면 0.5초 뒤부터 다시 맺으므로, 끊기만 해서는 꺼진 것이 아니다. */
+    @Volatile
+    private var friendOff = false
+
     /** 화면 없는 상대. */
     private val friend: Engine by lazy {
         runBlocking {
@@ -183,7 +187,7 @@ class ScreenTest {
             lock.join(ServerInvite("test", core.invite()), PASSWORD.toCharArray())
             val access = (lock.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access
             Engine(JdbcDb(dir.resolve("friend.db"), durable = false), access, object : EngineEvents {}, clock = { System.currentTimeMillis() - friendBehindMs }).also {
-                scope.launch { it.run { l -> LoopbackLink(core, l) } }
+                scope.launch { it.run { l -> if (friendOff) throw LinkLost() else LoopbackLink(core, l) } }
                 while (!it.connected) delay(5)
             }
         }
@@ -1333,12 +1337,17 @@ class ScreenTest {
         runBlocking { friend.createRoom("산악회", "지우개", true).also { friend.inviteToRoom(it, friend.contacts().single().id) } }
         see("님이 보낸 방 초대")
         // 초대한 사람이 꺼져 있어서, 들어가도 방에서 아무와도 연결되지 않는다.
+        friendOff = true
         runBlocking { friend.disconnect() }
         tap("산악회")
         field("방에서 쓸 내 이름").performTextInput("나무")
         tap("들어가기")
         see("방 정보")
+        // 기록을 받기 전인 방은 나온 방이 아니다.
+        see("초대한 사람과 연결되면 방에 들어가요")
+        gone("이 방에서 나왔어요")
         compose.onNodeWithContentDescription("뒤로").performClick()
+        see("들어가는 중")
         tap("지우")
         tap("상대 확인")
         compose.onNodeWithText("상대 지우기").performScrollTo().performClick()
@@ -1395,7 +1404,9 @@ class ScreenTest {
         see("사람 1명")
         compose.waitUntil(10_000) { !friendRoom().joined }
         compose.onNodeWithContentDescription("뒤로").performClick()
-        see("님이 나갔어요")
+        // 내보낸 사람의 이름은 표시에 남는다.
+        see("지우개 (지우)님이 나갔어요")
+        compose.onNodeWithText("나간 사람", substring = true).assertDoesNotExist()
     }
 
     /** 친구가 만든 방 "산악회"에 "나무"로 들어간다. 돌려주는 것은 친구 폰에서의 방이다. */
