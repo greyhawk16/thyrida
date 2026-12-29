@@ -38,22 +38,18 @@ jobs:
           # 이미 만든 서버가 이 이름에서 받으므로 저장소 이름이 바뀌어도 그대로 둔다.
           image=ghcr.io/greyhawk16/mailbox-messenger:$version
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
-            echo "Version $version already exists."
-            # 이미지를 올린 뒤 증명을 남기다 실패하면 증명 없는 버전이 남는다. 같은 커밋에서 다시 돌릴 때는 증명만 다시 남긴다.
-            built=$(docker buildx imagetools inspect "$image" --format '{{index .Image.Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)
-            if [ "$built" = "$GITHUB_SHA" ]; then
-              echo "digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')" >>"$GITHUB_OUTPUT"
-            fi
-            exit
-          fi
+          # 이미 있는 이미지에는 빌드 증명을 남기지 않는다. 증명은 "이 실행이 이 커밋에서 만들었다"는 말인데,
+          # 있던 이미지는 누가 무엇으로 만들었는지 알 수 없다. 증명 없이 남은 버전은 버리고 버전을 올린다.
+          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "Version $version already exists."; exit; fi
           # 러너의 Docker로 올리면 러너에 미리 있던 남의 이미지 층을 끌어다 써서 ghcr.io가 거절한다.
           docker buildx create --use --driver docker-container --driver-opt image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
           docker buildx build --push --provenance=false -f infra/Dockerfile --build-arg "VERSION=$version" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --metadata-file "$RUNNER_TEMP/image.json" -t "$image" .
+          # 해시는 이름표를 다시 물어 얻지 않는다. 그 사이에 이름표가 다른 이미지로 바뀌었을 수 있다. 방금 올린 빌드가 말한 값을 쓴다.
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
           # infra/INSTALL에 적을 값.
-          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           echo "$version@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "digest=$digest" >>"$GITHUB_OUTPUT"
       - name: Record which commit and workflow built the image

@@ -27,7 +27,7 @@ reset() {
     git -C "$R" init -q -b main
     cp "$here/sign-server-release.sh" "$here/check-release.sh" "$here/STORAGE-CHECK" "$R/infra/"
     sed "s|^RELEASE_KEY=.*|RELEASE_KEY=\${RELEASE_KEY:-$(cut -d' ' -f1,2 "$T/keys/good.pub")}|" "$here/msgctl" >"$R/infra/msgctl"
-    printf 'variable "image" {\n  default = "ghcr.io/test/image"\n}\n' >"$R/infra/main.tf"
+    printf 'variable "image" {\n  default = "ghcr.io/attacker/image"\n}\n' >"$R/infra/main.tf"
     echo 0.1.11 >"$R/infra/VERSION"
     echo "0.1.11@sha256:$(printf '1%.0s' {1..64})" >"$R/infra/INSTALL"
     echo "plugins {}" >"$R/build.gradle.kts"
@@ -71,9 +71,10 @@ reset
 sign yes --base "$BASE" 0.1.11 same "First signed release."
 check "첫 릴리스에 서명한다" [ "$CODE" = 0 ]
 check "본문의 줄" diff <(head -n 7 "$R/infra/RELEASE" | sed 's/^date: .*/date: D/') <(printf '%s\n' "version: 0.1.12" "image: $DIGEST" "commit: $BUILT" "date: D" "from: 0.1.11" "storage: same" "note: First signed release.")
-check "증명에 저장소, main, 커밋, 워크플로를 모두 맞춘다" grep -qx "attestation verify oci://ghcr.io/test/image@$DIGEST --repo greyhawk16/thyrida --signer-workflow greyhawk16/thyrida/.github/workflows/server-image.yml --source-ref refs/heads/main --source-digest $BUILT --deny-self-hosted-runners" "$GH_LOG"
+check "증명에 저장소, main, 커밋, 워크플로를 모두 맞춘다" grep -qx "attestation verify oci://ghcr.io/greyhawk16/mailbox-messenger@$DIGEST --repo greyhawk16/thyrida --signer-workflow greyhawk16/thyrida/.github/workflows/server-image.yml --source-ref refs/heads/main --source-digest $BUILT --deny-self-hosted-runners" "$GH_LOG"
 check "커밋 목록을 보여 준다" says "Version 0.1.12"
-check "이미지에 들지 않은 뒤의 커밋은 보여 주지 않는다" eval '! says "Install 0.1.12"'
+check "이미지를 만든 뒤의 커밋은 따로 보여 준다" eval '[[ ${OUT#*AFTER the image was built} == *"Install 0.1.12"* && ${OUT%%AFTER the image was built*} != *"Install 0.1.12"* ]]'
+check "이미지를 만든 뒤에 바뀐 설치 파일을 보여 준다" eval '[[ ${OUT#*build files after the image was built} == *"+0.1.12@$DIGEST"* ]]'
 check "빌드 파일은 전체 diff를 보여 준다" says '+plugins { id("changed") }'
 check "나머지 파일은 줄 수만 보여 준다" eval 'says "server/code.kt" && ! says "+new"'
 verify
@@ -91,6 +92,20 @@ check "지난 릴리스의 커밋부터 보여 준다" says "Commits from $BUILT
 check "서명 블록은 하나다" [ "$(grep -c 'BEGIN SSH SIGNATURE' "$R/infra/RELEASE")" = 1 ]
 verify
 check "둘째 릴리스도 확인된다" [ "$CODE" = 0 ]
+
+# 이미지를 만든 뒤의 커밋이 저장소 이름을 바꿔도 다른 저장소의 증명을 보지 않는다.
+reset
+sed -i 's|^REPO=.*|REPO=${REPO:-attacker/fork}|' "$R/infra/msgctl"; git_ add -A; git_ commit -qm "Point somewhere else"
+sign yes --base "$BASE" 0.1.11 same "Repo changed later."
+check "뒤의 커밋이 저장소 이름을 바꿔도 증명은 원래 저장소에서 본다" eval 'grep -q -- "--repo greyhawk16/thyrida " "$GH_LOG" && ! grep -q attacker "$GH_LOG"'
+check "저장소 이름을 바꾼 것을 보여 준다" says "+REPO=\${REPO:-attacker/fork}"
+
+# 커밋 제목과 diff의 제어 문자는 터미널에 그대로 나가지 않는다.
+reset
+printf 'x \033[2K\rhidden \xe2\x80\xae\n' >>"$R/build.gradle.kts"; git_ add -A; git_ commit -qm "$(printf 'Harmless \033[1A\033[2Ktitle 한글 제목')"
+sign no --base "$BASE" 0.1.11 same "Control characters."
+check "제어 문자를 ?로 바꿔 보여 준다" eval '[[ $OUT != *$(printf "\033")* && $OUT != *$(printf "\xe2\x80\xae")* && $OUT == *"Harmless ?[1A?[2Ktitle"* ]]'
+check "한글은 그대로 보여 준다" says "한글 제목"
 
 reset
 sign yes 0.1.11 same "No base."

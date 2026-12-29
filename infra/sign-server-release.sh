@@ -22,6 +22,14 @@ PART='(0|[1-9][0-9]{0,4})'
 VERSION="^$PART\\.$PART\\.$PART$"
 # 전체를 보여 주는 경로. 이미지를 만드는 방법을 정하는 파일들이다. 나머지는 파일별 줄 수만 보여 준다.
 BUILD=(infra .github '*.gradle.kts' gradle gradlew gradlew.bat gradle.properties)
+# 증명을 확인할 저장소와 이미지. 지금 받아 온 파일에서 읽지 않는다. 이미지를 만든 뒤의 커밋이 이 값을 바꾸면
+# 다른 저장소의 증명으로 통과하기 때문이다. 이 스크립트는 지난 서명 릴리스의 것을 꺼내 돌리므로 여기 적힌 값은 믿을 수 있다.
+REPO=greyhawk16/thyrida
+IMAGE=ghcr.io/greyhawk16/mailbox-messenger
+
+# 커밋 제목, 작성자, diff에는 남이 쓴 글이 들어 있다. 터미널을 조종하는 글자와 글의 방향을 뒤집는 글자를 ?로 바꿔
+# 줄을 가리거나 다르게 보이게 하지 못하게 한다.
+plain() { perl -CSD -pe 's/[\x00-\x08\x0b-\x1f\x7f-\x9f\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]/?/g'; }
 
 base=
 if [[ ${1:-} == --base ]]; then
@@ -40,9 +48,6 @@ version=${BASH_REMATCH[1]} digest=${BASH_REMATCH[2]}
 case $note in *[!\ -~]*) echo "The note must be plain ASCII on one line."; exit 1 ;; esac
 [[ -f $KEY ]] || { echo "No signing key at $KEY."; exit 1; }
 [[ -z $(git status --porcelain) ]] || { echo "There are changes that are not committed. Commit or remove them first."; exit 1; }
-repo=$(sed -n 's/^REPO=\${REPO:-\(.*\)}$/\1/p' infra/msgctl)
-image=$(sed -n 's/^ *default *= *"\(ghcr\.io\/.*\)"$/\1/p' infra/main.tf | head -n 1)
-[[ -n $repo && -n $image ]] || { echo "Could not find the repository or the image name."; exit 1; }
 
 # 이미지를 만든 커밋: main에서 infra/VERSION이 이 버전으로 바뀐 커밋. 틀리면 아래의 빌드 증명 확인이 거절한다.
 commit=$(git log --first-parent -n 1 --format=%H HEAD -- infra/VERSION)
@@ -56,6 +61,7 @@ if git cat-file -e HEAD:infra/RELEASE 2>/dev/null; then
 else
     [[ -n $base ]] || { echo "This is the first signed release. Pass a commit you checked yourself with --base."; exit 1; }
     base=$(git rev-parse --verify "$base^{commit}")
+    [[ $base =~ ^[0-9a-f]{40}$ ]] || { echo "--base is not a commit."; exit 1; }
 fi
 
 # 1. 빌드 증명. 이 해시의 이미지가 이 저장소의 main에서, 그 커밋에서, server-image.yml로 만들어졌다고 GitHub가 서명했는지 본다.
@@ -63,7 +69,7 @@ fi
 #    이미지를 직접 만들어 올리는 방식으로 바꾸려면 이 함수만 바꾼다.
 built_from() {
     command -v gh >/dev/null || { echo "The GitHub CLI (gh) is needed to check where the image was built."; return 1; }
-    gh attestation verify "oci://$image@$digest" --repo "$repo" --signer-workflow "$repo/.github/workflows/server-image.yml" \
+    gh attestation verify "oci://$IMAGE@$digest" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/server-image.yml" \
         --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners >/dev/null
 }
 built_from || { echo "GitHub does not say that $digest was built from $commit on main by server-image.yml. Not signed."; exit 1; }
@@ -74,17 +80,29 @@ git merge-base --is-ancestor "$base" "$commit" || { echo "$commit does not come 
 
 # 3. 바뀐 것을 보여 준다.
 echo
-echo "Commits from $base to $commit:"
-git --no-pager log --format='  %h %an: %s' "$base..$commit"
-echo
-echo "Lines changed in every other file (added, removed):"
 exclude=()
 for path in "${BUILD[@]}"; do exclude+=(":(exclude)$path"); done
-git --no-pager diff --numstat "$base" "$commit" -- . "${exclude[@]}"
-echo
-echo "Full changes to the files that decide how the image is built:"
-git --no-pager diff "$base" "$commit" -- "${BUILD[@]}"
-echo
+{
+    echo "Commits from $base to $commit:"
+    git --no-pager log --no-color --format='  %h %an: %s' "$base..$commit"
+    echo
+    echo "Lines changed in every other file (added, removed):"
+    git --no-pager diff --no-color --numstat "$base" "$commit" -- . "${exclude[@]}"
+    echo
+    echo "Full changes to the files that decide how the image is built:"
+    git --no-pager diff --no-color "$base" "$commit" -- "${BUILD[@]}"
+    echo
+    # 이미지를 만든 뒤의 커밋은 이미지에 들어 있지 않다. 그래도 서명할 값(INSTALL)과 다음에 쓸 이 스크립트가 여기서 바뀐다.
+    echo "Commits AFTER the image was built (not in the image):"
+    git --no-pager log --no-color --format='  %h %an: %s' "$commit..HEAD"
+    echo
+    echo "Lines changed in every other file after the image was built:"
+    git --no-pager diff --no-color --numstat "$commit" HEAD -- . "${exclude[@]}"
+    echo
+    echo "Full changes to the build files after the image was built:"
+    git --no-pager diff --no-color "$commit" HEAD -- "${BUILD[@]}"
+    echo
+} | plain
 echo "version: $version"
 echo "image:   $digest"
 echo "commit:  $commit"
