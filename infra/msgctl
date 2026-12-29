@@ -83,8 +83,10 @@ latest_release() {
     done <"$body"
     rm -rf "$dir"
     [[ $n == 7 ]] || { RELEASE_ERROR="The release file is signed but does not have the expected lines. Nothing was changed."; return 1; }
+    # 전에 본 것보다 낮은 릴리스는 서명이 맞아도 받지 않는다. 예전 릴리스 파일을 다시 내놓아 새 버전을 숨기는 것일 수 있다.
     if [[ -f $SEEN ]] && is_version "$(cat "$SEEN")" && higher "$(cat "$SEEN")" "$R_VERSION"; then
-        echo "Warning: this server has seen signed release $(cat "$SEEN") before, but the repository now offers $R_VERSION. Someone may be hiding a newer version." >&2
+        RELEASE_ERROR="This server has seen signed release $(cat "$SEEN") before, but the repository now offers $R_VERSION, which is lower. Someone may be hiding a newer version. Nothing was changed. If you know why the version went down, delete $SEEN and try again."
+        return 1
     elif [[ ! -f $SEEN ]] || ! is_version "$(cat "$SEEN")" || higher "$R_VERSION" "$(cat "$SEEN")"; then
         echo "$R_VERSION" >"$SEEN"
     fi
@@ -180,7 +182,10 @@ case "${1:-}" in
     status)
         echo "Version: $(version "$NAME")"
         if latest_release 5; then
-            if is_version "$(version "$NAME")" && higher "$R_VERSION" "$(version "$NAME")"; then
+            if ! is_version "$(version "$NAME")"; then
+                # 돌고 있는 이미지에 버전이 적혀 있지 않으면 견줄 수 없다. 최신이라고 하지 않는다.
+                echo "Latest: $R_VERSION ($R_DATE). This server's version is not known, so it cannot be compared."
+            elif higher "$R_VERSION" "$(version "$NAME")"; then
                 echo "Latest: $R_VERSION ($R_DATE). Run: msgctl update"
             else
                 echo "Latest: $R_VERSION ($R_DATE). This server is up to date."

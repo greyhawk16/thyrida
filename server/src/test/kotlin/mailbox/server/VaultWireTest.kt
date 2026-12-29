@@ -53,4 +53,15 @@ class VaultWireTest {
         assertThrows(MalformedException::class.java) { Wire.decodeRequest(nested.copyOf(4) + 21 + nested.copyOfRange(4, nested.size)) }
         assertThrows(MalformedException::class.java) { Wire.decodeRequest(nested + 0) }
     }
+
+    @Test
+    @DisplayName("그룹용 요청을 겹겹이 넣은 것은 깊이 들어가지 않고 거절한다")
+    fun nested() {
+        for (n in listOf(2, 4092, 250_000)) {
+            val frame = byteArrayOf(0, 0, 0, 1) + ByteArray(n) { 21 }
+            assertThrows(MalformedException::class.java) { Wire.decodeRequest(frame) }
+        }
+        // 안에 다른 요청을 넣은 것도 거절한다.
+        assertThrows(MalformedException::class.java) { Wire.decodeRequest(byteArrayOf(0, 0, 0, 1, 21, 22)) }
+    }
 }

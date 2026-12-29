@@ -177,6 +177,10 @@ reset; good 0.1.11 "$D1"
 run status
 check "status가 최신이라고 한다" says "This server is up to date."
 
+reset; good; image 0.1.11 "$D1" dev
+run status
+check "돌고 있는 버전을 모르면 최신이라고 하지 않는다" eval 'says "version is not known" && ! says "up to date" && ! says "Run: msgctl update"'
+
 reset; good; echo 28 >"$FAKE/curl-fails"
 run status
 check "status가 받지 못하면 그렇게만 쓴다" says "Latest: could not check."
@@ -253,8 +257,13 @@ reset; good 0.1.13 "$D3"
 run status
 good 0.1.12
 run status
-check "전에 본 것보다 낮은 릴리스를 받으면 경고한다" says "has seen signed release 0.1.13 before"
+check "전에 본 것보다 낮은 릴리스는 status가 받지 않는다" eval 'says "Latest: could not check. This server has seen signed release 0.1.13 before" && ! says "Run: msgctl update"'
 check "낮은 것을 받아도 기록은 내려가지 않는다" seen 0.1.13
+typed 'yes\n' update
+check "전에 본 것보다 낮은 릴리스로는 업데이트하지 않는다" eval '[[ $CODE != 0 ]] && says "which is lower" && untouched'
+rm "$ETC/mailbox.seen"
+typed 'yes\n' update
+check "기록을 지우면 다시 받는다" runs "$IMAGE:0.1.12@$D2"
 
 # --- 줄의 모양 ---
 reset; mapfile -t L < <(lines); release good thyrida-server-release "${L[@]}" "extra: 1"
