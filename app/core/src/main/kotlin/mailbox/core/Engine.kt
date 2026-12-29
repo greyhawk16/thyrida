@@ -1272,7 +1272,9 @@ class Engine(
      */
     suspend fun dissolveRoom(room: Long, anyway: Boolean = false) = lock.withLock {
         val row = store.room(room) ?: error("no such room")
-        if (rooms.view(room)?.state?.owner != rooms.number(row)) throw NotAllowed()
+        // 없앨 수 없는 방이면 알리지도 않는다.
+        val state = rooms.view(room)?.state
+        if (state == null || state.owner != rooms.number(row) || state.frozen || state.dead || state.closed != null) throw NotAllowed()
         farewell(rooms.lineage(room), anyway)
         if (!rooms.dissolve(row)) throw NotAllowed()
         probe.at(Step.ROOM_RECORD_SAVED)

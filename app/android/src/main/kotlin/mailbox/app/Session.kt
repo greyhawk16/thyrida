@@ -605,7 +605,7 @@ class Session(
      * 보여 준 것을 보고도 지우기로 했다. 내가 들인 사람이면 더 연결해 줄 수 없다고 먼저 알리고, 서버가 받은 뒤에 지운다.
      * 알리지 못했으면 지우지 않고 그렇게 말한다. [anyway]면 알리지 않고 지운다. [leave]면 이 연락처가 유일한 길인 방에서도 나간다.
      */
-    fun removeContactAsked(leave: Boolean, anyway: Boolean = false) = act(null) {
+    fun removeContactAsked(leave: Boolean, anyway: Boolean = false) = act(tr("연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요.")) {
         val ask = state.value.contactAsk ?: return@act
         if (ask.pending.isNotEmpty() && !anyway) {
             val told = try {

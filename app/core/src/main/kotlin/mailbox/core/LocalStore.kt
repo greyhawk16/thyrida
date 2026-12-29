@@ -342,6 +342,8 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
     /** 방의 참여자, 기록, 연결, 아직 못 보낸 글의 목록을 함께 지운다. 보관함의 글은 [Vault.delete]가 지운다. */
     fun removeRoom(id: Long) {
+        // 이 방의 번호가 든 쪽지. 상대가 받아 가기 전에 방을 지우면 보낼 줄에 방 번호가 남는다. 방의 쪽지는 모두 종류 다음에 방 번호가 온다.
+        room(id)?.let { db.run("DELETE FROM note WHERE kind = ? AND substr(plain, 2, ?) = ?", Kind.ROOM_NOTE.code.toLong(), it.number.bytes.size.toLong(), it.number.bytes) }
         for (m in roomMembers(id)) {
             removeConnection(m.id)
             setMeta("$ROOM_PARTED-${m.id}", null)

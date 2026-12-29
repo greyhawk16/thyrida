@@ -424,7 +424,11 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             if (store.roomByNumber(note.room) != null || (note.renew == null) != (p.roomMember == null)) {
                 // 끊긴 사람을 내보내고 다시 초대했는데 그 사람이 아직 그 방을 지우지 않았다. 말없이 버리면 초대한 쪽은 7일 동안 다시 초대하지 못한다.
                 // 거절을 돌려주면 그 줄이 지워진다. 그 사람이 방을 나간 뒤에 바로 다시 초대할 수 있다.
-                if (note.renew == null && p.roomMember == null) store.addNote(p.id, Kind.ROOM_NOTE.code, ByteWriter().u8(NOTE_DECLINE).raw(note.room.bytes).done())
+                // 같은 거절이 아직 보낼 줄에 있으면 더 넣지 않는다. 같은 초대를 연달아 보내 줄을 쌓지 못한다.
+                val decline = ByteWriter().u8(NOTE_DECLINE).raw(note.room.bytes).done()
+                if (note.renew == null && p.roomMember == null && store.notes(p.id).none { it.plain.contentEquals(decline) }) {
+                    store.addNote(p.id, Kind.ROOM_NOTE.code, decline)
+                }
                 Applied()
             } else if (note.renew != null) {
                 // 한 사람이 한 방에서 걸어 둘 수 있는 것은 하나다. 새것이 오면 바꾼다.
@@ -595,14 +599,13 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     }
 
     /**
-     * 이 연락처가 유일한 길인 방들: 이 연락처가 나를 들였고, 그 방(이어졌으면 지금 있는 방)에서 내가 이 사람 말고는 아무와도 연결되지 않았다.
+     * 이 연락처가 유일한 길인 방들: 이 연락처가 나를 들였고, 그 방(이어졌으면 지금 있는 방)에서 내가 아직 아무와도 연결되지 않았다.
      * 연락처를 지우면 초대를 다시 보낼 길도, 까닭을 들을 길도 없어진다.
+     * 그 사람과 방에서 이미 연결돼 있으면 세지 않는다. 방의 연결은 연락처와 따로라서 연락처를 지워도 남는다.
      */
     fun relying(contact: Long): List<RoomRow> = store.rooms().filter { inviter(it)?.first == contact }.mapNotNull { row ->
-        val number = inviter(row)!!.second
         val last = generateSequence(row) { store.successor(it.id) }.last()
-        val audience = view(last.id)?.audience
-        last.takeIf { store.roomMembers(last.id).none { it.number != number && (audience == null || it.number in audience) && store.connection(it.id)?.mailbox != null } }
+        last.takeIf { store.roomMembers(last.id).none { store.connection(it.id)?.mailbox != null } }
     }.distinctBy { it.id }
 
     /** [m]을 이 방에 들이는 기록을 [me]가 썼는지. 이어 만든 방의 첫 명단에 있는 사람은 아무도 들이지 않은 것으로 본다. */

@@ -413,6 +413,67 @@ class GroupToldTest {
     }
 
     @Test
+    @DisplayName("들인 사람과 방에서 이미 연결돼 있으면 유일한 길이라고 하지 않는다. 연락처를 지워도 방의 연결은 남는다")
+    fun linkedIsNotOnlyWay() = runBlocking {
+        listOf(a, b).forEach { it.connect() }
+        offline += listOf(c, d)
+        link(a, b)
+        ra = a.engine.createRoom("모임", "A", true)
+        val rb = admit(a, ra, b)
+        settle()
+        assertEquals(1L, b.links())
+        assertEquals(0, b.engine.contactRooms(b.id("a")).only.size)
+        b.engine.removeContact(b.id("a"))
+        settle()
+        a.engine.openRoom(ra)
+        a.engine.sendToRoom(ra, "지운 뒤 a의 글")
+        b.engine.openRoom(rb)
+        b.engine.sendToRoom(rb, "지운 뒤 b의 글")
+        settle()
+        assertEquals(1, b.roomMessages.count { it.text == "지운 뒤 a의 글" })
+        assertEquals(1, a.roomMessages.count { it.text == "지운 뒤 b의 글" })
+    }
+
+    /** 이미 방에 있는 c에게 a가 그 방의 초대를 [times]번 보낸다. 고친 앱이거나, 끊긴 사람을 다시 부를 때와 같다. */
+    private suspend fun inviteAgain(times: Int) {
+        val n = c.number()
+        a.hack { db ->
+            repeat(times) {
+                db.run(
+                    "INSERT INTO note(id, contact, kind, plain) SELECT randomblob(16), id, 12, ? FROM contact WHERE name = 'c'",
+                    ByteWriter().u8(1).raw(n).u16(1).raw(ByteArray(33) { 5 }).blob("A".toByteArray()).blob("모임".toByteArray()).done(),
+                )
+            }
+        }
+        repeat(3) { a.engine.sync() }
+        a.leave()
+        repeat(3) { c.engine.sync() }
+    }
+
+    private fun Phone.held(n: ByteArray) = count("SELECT count(*) FROM note WHERE instr(plain, x'" + n.joinToString("") { "%02X".format(it) } + "') > 0")
+
+    @Test
+    @DisplayName("상대가 받아 가지 않은 쪽지가 있어도, 방을 지우면 그 방의 번호가 폰에 남지 않는다")
+    fun queuedNotesGoWithRoom() = runBlocking {
+        lost()
+        val n = c.number()
+        inviteAgain(1)
+        assertEquals(1L, c.held(n))
+        c.engine.leaveRoom(c.top())
+        assertEquals(0L, c.held(n))
+        assertEquals(0, c.traces(n), "지운 방의 번호가 파일에 남았다")
+    }
+
+    @Test
+    @DisplayName("같은 초대를 연달아 보내도 거절 쪽지는 하나만 쌓인다")
+    fun declineOnce() = runBlocking {
+        lost()
+        inviteAgain(50)
+        assertEquals(1L, c.held(c.number()))
+        assertEquals(0, c.undecryptable)
+    }
+
+    @Test
     @DisplayName("연결이 끊겨 알리지 못하면 연락처를 지우기 전에 그렇게 알려 준다")
     fun contactNotTold() = runBlocking {
         lost()
