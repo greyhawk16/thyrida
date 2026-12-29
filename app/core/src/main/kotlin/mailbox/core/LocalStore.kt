@@ -209,6 +209,8 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         setMeta("intake-$id", null)
         setMeta("sync-$id", null)
         setMeta("regive-$id", null)
+        setMeta("$ROOM_HERE-$id", null)
+        setMeta("$ROOM_TOLD-$id", null)
         setMeta("photos-$id", null)
     }
 
@@ -458,6 +460,20 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     fun addIntro(i: Intro) = db.run(
         "INSERT OR REPLACE INTO room_intro(room, to_member, about, target, secret, proof) VALUES(?, ?, ?, ?, ?, ?)", i.room, i.to, i.about, i.target, i.secret, i.proof,
     )
+    fun allIntros(): List<Intro> =
+        db.query("SELECT room, to_member, about, target, secret, proof FROM room_intro") {
+            Intro(it.long(0), it.long(1), it.long(2), it.long(3), it.blob(4), if (it.isNull(5)) null else it.blob(5))
+        }
+
+    /**
+     * 이어 만든 방으로 옮겨 온 것 가운데 그 방에서 쓸 길이 없는 것을 지운다: 맡아 둔 초대와 서명 없는 소개.
+     * 그 방의 첫 명단에 있는 사람에 대한 서명 없는 소개는 받아들여지지 않는다.
+     */
+    fun dropUnsigned(room: Long) {
+        db.run("DELETE FROM room_spare WHERE room = ?", room)
+        db.run("DELETE FROM room_intro WHERE room = ? AND proof IS NULL", room)
+    }
+
     fun removeIntro(i: Intro) = db.run("DELETE FROM room_intro WHERE to_member = ? AND about = ? AND target = ?", i.to, i.about, i.target)
 
     /** 오늘 이 방에서, 그리고 모든 방에서 받아 보관함에 쓴 바이트. */
@@ -532,9 +548,18 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         const val ROOM_READD = "room-readd"
         const val ROOM_RENEW = "room-renew"
 
+        /** 이어 만든 방으로 내가 옮긴 때. */
+        const val ROOM_MOVED = "room-moved"
+
+        /** 연결마다 적는다: 상대가 자기가 있다고 알려 온 방의 번호. 뒤에 연결의 번호를 붙인다. */
+        const val ROOM_HERE = "room-here"
+
+        /** 연결마다 적는다: 내가 이 방으로 옮겼다고 상대에게 알린 방. */
+        const val ROOM_TOLD = "room-told"
+
         /** 지금까지 매긴 가장 큰 방 번호. */
         private const val LAST_ROOM = "last-room"
-        private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW)
+        private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW, ROOM_MOVED)
         fun day(ms: Long) = TimeUnit.MILLISECONDS.toDays(ms)
 
         private val SCHEMA = listOf(
