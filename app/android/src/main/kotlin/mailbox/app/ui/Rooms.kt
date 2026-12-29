@@ -286,6 +286,7 @@ fun RoomInfoPage(view: View, session: Session, id: Long) {
                 if (room.forked) ErrorNote(tr("이전 방의 방장이 방을 두 번 닫았어요. 다른 사람들은 다른 방으로 옮겨 갔을 수 있어요."))
                 room.previous?.let { previous -> InlineButton(tr("이전 방 보기")) { session.go(Page.RoomChat(previous)) } }
                 if (room.noOne) ErrorNote(tr("하루가 지났는데 아직 아무와도 연결되지 않았어요. 나를 초대한 사람이 접속해야 이어져요."))
+                if (room.cutOff) ErrorNote(tr("이 방으로 옮겨 온 지 하루가 지났는데 아무와도 연결되지 않았어요. 방에서 내보내졌거나 방이 없어졌을 수 있어요."))
                 if (room.onlyInviter) ErrorNote(tr("하루가 지났는데 나를 초대한 사람하고만 연결돼 있어요. 다른 참여자와는 아직 글을 주고받을 수 없어요."))
                 if (room.renewSoon) ErrorNote(tr("이 방에서 더 바꿀 수 있는 횟수가 얼마 남지 않았어요. 곧 방을 닫고 새 방으로 이어야 해요."))
                 Text(tr("사람 {0}명", room.members.size + if (room.joined) 1 else 0), style = MaterialTheme.typography.titleMedium)

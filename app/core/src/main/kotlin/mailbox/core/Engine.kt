@@ -1122,6 +1122,9 @@ class Engine(
                 noOne = store.meta("${LocalStore.ROOM_INVITER}-${row.id}")?.let { Id(it.copyOfRange(8, it.size)) }?.let { number ->
                     view?.state?.closed == null && view?.state?.dead != true && people.none { connections[it]?.mailbox != null } && people.find { it.number == number }?.let { clock() - it.learned > DAY_MS } == true
                 } == true,
+                cutOff = row.previous != null && view != null && me in view.audience && view.state.closed == null && !view.state.dead && people.isNotEmpty() &&
+                    people.none { connections[it]?.mailbox != null } &&
+                    store.meta("${LocalStore.ROOM_MOVED}-${row.id}")?.let { clock() - ByteReader(it).i64() > DAY_MS } == true,
             )
         }
     }
@@ -1381,7 +1384,12 @@ class Engine(
         // 방에서 사라진 사람에게는 그 사실이 든 기록까지만 보내고 연결을 지운다. 그 사람 몫으로 기다리던 글도 버린다.
         for (m in rooms.gone(row)) {
             val c = store.connection(m.id)
-            if (c?.mailbox != null && !flushSync(c, m, row) && now - m.learned < RESEND_MS) continue
+            val sent = c?.mailbox != null && flushSync(c, m, row)
+            if (c != null && sent) rooms.partingDone(c, m, row)
+            // 사라진 뒤에 다시 온 초대로 맺는 연결은 받은 때부터 7일을 둔다. 맺는 중이어도 지우지 않는다.
+            // 다 보낸 뒤에도 그때까지 둔다. 그 사람이 빠진 기록을 다시 달라고 할 수 있다.
+            if (rooms.late(m.id, now)) continue
+            if (c?.mailbox != null && !sent && now - m.learned < RESEND_MS) continue
             // 연결되기 전이었으면 그 사람 앞으로 만든 초대와 인사만 보낸 줄이 남아 있다. 두면 우편함을 계속 듣는다.
             if (c != null || store.waiting(room).any { it.member == m.id } || store.invites().any { it.roomMember == m.id && it.state != InviteState.DONE }) {
                 db.tx { store.removeConnection(m.id) }
