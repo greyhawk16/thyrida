@@ -102,3 +102,11 @@ tasks.register<Sync>("phoneTestKit") {
     }
     into(layout.buildDirectory.dir("phone-test"))
 }
+
+// 화면 시험이 실패하면 메시지 전체를 로그에 남긴다. GitHub에서만 실패하는 시험은 보고서 파일을 볼 수 없다.
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
