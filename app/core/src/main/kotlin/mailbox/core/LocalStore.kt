@@ -342,7 +342,10 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
     /** 방의 참여자, 기록, 연결, 아직 못 보낸 글의 목록을 함께 지운다. 보관함의 글은 [Vault.delete]가 지운다. */
     fun removeRoom(id: Long) {
-        for (m in roomMembers(id)) removeConnection(m.id)
+        for (m in roomMembers(id)) {
+            removeConnection(m.id)
+            setMeta("$ROOM_PARTED-${m.id}", null)
+        }
         for (row in invites().filter { it.room == id }) removeInvite(row.id)
         for (table in listOf("room_member", "room_record", "room_waiting", "room_intro", "room_asked", "room_failed", "room_next", "room_carry")) {
             db.run("DELETE FROM $table WHERE room = ?", id)
@@ -409,6 +412,16 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     fun failed(room: Long): Map<Id, List<Long>> =
         db.query("SELECT key, member FROM room_failed WHERE room = ? ORDER BY member", room) { Id(it.blob(0)) to it.long(1) }.groupBy({ it.first }, { it.second })
     fun expireFailed(before: Long) = db.run("DELETE FROM room_failed WHERE time < ?", before)
+
+    /** 방에서 사라진 참여자가 다시 보낸 초대를 받은 횟수와, 그 사람을 뺀 기록을 다 보냈는지. */
+    class Parted(val count: Int, val told: Boolean)
+
+    fun parted(member: Long): Parted = meta("$ROOM_PARTED-$member")?.let { Parted(it[0].toInt(), it[1] != 0.toByte()) } ?: Parted(0, false)
+
+    fun setParted(member: Long, count: Int? = null, told: Boolean? = null) {
+        val now = parted(member)
+        setMeta("$ROOM_PARTED-$member", byteArrayOf((count ?: now.count).toByte(), if (told ?: now.told) 1 else 0))
+    }
 
     /** 방의 연결 하나와 거기에 딸린 초대, 소개, 못 보낸 글의 줄을 지운다. 참여자의 이름은 지난 글에 필요하므로 남긴다. */
     fun removeConnection(member: Long) {
@@ -575,6 +588,9 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
         /** 내가 방에 들인 참여자마다 적는다: 그 사람이 1대1 대화로 다시 보낸 초대를 마지막으로 받은 때. 하루에 한 번만 받는다. */
         const val ROOM_RETRIED = "room-retried"
+
+        /** 방에서 사라진 참여자마다 적는다: 다시 보낸 초대를 받은 횟수(1바이트)와 그 사람을 뺀 기록을 다 보냈는지(1바이트). 연결을 지워도 남고 방을 지울 때 지운다. */
+        const val ROOM_PARTED = "room-parted"
 
         /** 방의 연결마다 적는다: 답을 받아 연결됐다. 보낼 것이 없어도 한 번은 보내서, 상대가 답을 다시 넣지 않게 한다. */
         const val ROOM_GREET = "room-greet"

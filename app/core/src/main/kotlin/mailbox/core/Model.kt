@@ -225,6 +225,11 @@ class Room(
     val onlyInviter: Boolean = false,
     /** 초대를 받아 들어온 지 하루가 지났는데 나를 들인 사람과도 연결되지 않았다. 그 사람과 연결돼야 방의 기록과 다른 사람을 알게 된다. */
     val noOne: Boolean = false,
+    /**
+     * 이어 만든 방으로 옮겨 온 지 하루가 지났는데 연결된 사람이 없다. 옮기기 전에 이 방에서 내보내졌거나 방이 없어졌는데,
+     * 그것을 알려 줄 사람과 연결되지 못했을 수 있다. 까닭은 알 수 없다.
+     */
+    val cutOff: Boolean = false,
 )
 
 class RoomPerson(

@@ -488,17 +488,30 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         if (!admitted(view, number(first), joined)) return null
         var room = first
         var member = joined
+        var gone = false
         while (view(room.id)?.state?.closed != null) {
             val next = store.successor(room.id) ?: break
-            val there = view(next.id)?.takeIf { !it.state.dead } ?: break
-            member = store.roomMembers(next.id).find { it.number == joined.number && it.number in there.audience && it.identity?.contentEquals(key) == true } ?: break
+            val there = view(next.id) ?: break
+            // 번호와 신원 키가 같은 그 사람이 그 방의 기록에 있었으면 따라간다. 지금 참여자가 아니면 거기서 멈춘다.
+            // 그 방의 그 사람 앞으로 연결을 달아야 사라진 사람에게 기록을 보내는 길이 돌아, 내보내진 것을 알린다.
+            // 없어지거나 깨진 방이어도 참여자면 그 방 앞으로 단다. 그 연결로 없어졌다는 기록이 간다.
+            member = store.roomMembers(next.id).find { it.number == joined.number && it.identity?.contentEquals(key) == true } ?: break
             room = next
+            if (member.number !in there.audience) {
+                gone = true
+                break
+            }
         }
+        // 사라진 사람에게는 알렸으면 더 받지 않고, 알리지 못했어도 [MAX_PARTED]번까지만 받는다.
+        // "이 방에 있다"를 끝내 알리지 않는 사람이 7일마다 다시 보내 우편함 둘을 계속 듣게 만들지 못한다.
+        val parted = store.parted(member.id)
+        if (gone && (parted.told || parted.count >= MAX_PARTED)) return null
         val stamp = "${LocalStore.ROOM_RETRIED}-${member.id}"
         val now = clock()
         if (store.meta(stamp)?.let { now - ByteReader(it).i64() < Engine.DAY_MS } == true) return null
         if (!take(room, member, identity, note.secret, note.time)) return null
         store.setMeta(stamp, ByteWriter().i64(now).done())
+        if (gone) store.setParted(member.id, count = parted.count + 1)
         return room.id
     }
 
@@ -568,7 +581,9 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     private fun arrived(p: Peer, room: Id, here: Boolean) {
         val key = "${LocalStore.ROOM_HERE}-${p.id}"
         // 내가 이미 떠난 방에 있다는 말은 적지 않는다. 적으면 지금 방의 표시가 지워진다.
-        if (!here || store.roomByNumber(room)?.let { !current(it) } == true) return
+        // 그 방에서 사라진 사람의 줄에 달린 연결은 그 방의 것만 오가므로 적는다. 적어야 그 사람을 뺀 기록을 보낸다([syncFor]).
+        val mine = store.roomByNumber(room)
+        if (!here || (mine != null && !current(mine) && p.roomMember?.let(store::roomMember)?.room != mine.id)) return
         if (store.meta(key)?.contentEquals(room.bytes) != true) store.setMeta(key, room.bytes)
     }
 
@@ -587,6 +602,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val view = view(room.id)
         val known = store.knownRecords(c.id)
         val me = number(room)
+        if (view != null && member.number !in view.audience) return parting(c, member, room, view, known)
         val people = store.roomMembers(room.id)
         var size = 0
         val records = ArrayList<Deed>()
@@ -646,6 +662,67 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             w.raw(about.bytes).raw(people.first { it.id == i.target }.number.bytes).raw(i.sealed).raw(i.proof)
         }
         return SyncOut(w.done(), c.id, wires.map { it.first }, intros, again, room.id.takeIf { tell }, greet)
+    }
+
+    /**
+     * 이 방에서 [member]를 뺀 기록. 방장이나 부방장의 내보내기 가운데 인정된 것과 본인의 나가기다. 여럿일 수 있다.
+     * 들이는 기록이 정원이나 갈라진 줄에 밀려 인정되지 않은 사람은 뺀 기록이 없다.
+     */
+    private fun removals(view: View, member: Id): List<Deed> = view.records.values.filter { r ->
+        when (val act = r.act) {
+            is Leave -> r.writer == member
+            is Kick -> act.target == member && (r.line == Line.OWNER && r.writer == view.state.owner || r.hash in view.state.accepted)
+            else -> false
+        }
+    }
+
+    /**
+     * 방에서 사라진 사람에게 보낼 것. 그 사람을 뺀 기록과, 그것을 읽는 데 필요한 앞 기록들뿐이다. 명함과 소개는 붙이지 않는다.
+     * 그 뒤의 기록까지 보내면 내보내진 사람이 그 뒤에 들어온 사람의 이름과 신원 키, 방의 변화를 받아 본다.
+     * 앞머리에도 뺀 기록만 싣는다. 내가 아는 마지막 기록을 다 실으면 상대는 뒤처졌다고 보고 다시 달라고 한다.
+     * 다시 온 초대로 맺은 연결이면([retry]) 그 사람이 이 방으로 옮겨 왔다고 알린 뒤에만 보낸다. 그 사람은 이 방을 아직 모르고, 모르는 방의 기록은 받아도 버린다.
+     * 원래 있던 연결로는 기다리지 않고 바로 보낸다. 그 연결은 다 보내면 지워지므로, 기다리면 알리지 못한 채 지운다.
+     * 뺀 기록이 없는 사람도 있다. 들인 기록이 인정되지 않았거나 정원에 밀린 사람이다. 그런 사람에게는 명함과 소개만 빼고 기록을 다 보낸다.
+     * 그래야 자기가 명단에 없다는 것을 계산한다.
+     */
+    private fun parting(c: Peer, member: RoomMember, room: RoomRow, view: View, known: Set<Id>): SyncOut? {
+        val greet = store.meta("${LocalStore.ROOM_GREET}-${c.id}") != null
+        val out = removals(view, member.number).map { it.hash }.sortedWith { a, b -> compareBytes(a.bytes, b.bytes) }
+        val wires = ArrayList<Pair<Id, ByteArray>>()
+        if (store.meta("${LocalStore.ROOM_RETRIED}-${member.id}") == null || here(c, room)) {
+            val needed = if (out.isEmpty()) view.records.keys else view.closure(out)
+            var size = 0
+            for (r in inOrder(view, known).filter { it.hash in needed }) {
+                val wire = store.roomRecord(room.id, r.hash)!!
+                if (wires.isNotEmpty() && size + wire.size + 4 > SYNC_ROOM) break
+                size += wire.size + 4
+                wires += r.hash to wire
+            }
+            // 이 방이 이은 방에서 넘어온 본인의 나가기.
+            for ((hash, wire) in store.carried(room.id).filter { it.first !in known && RecordFormat.open(it.second).writer == member.number }) {
+                if (wires.isNotEmpty() && size + wire.size + 4 > SYNC_ROOM) break
+                size += wire.size + 4
+                wires += hash to wire
+            }
+        }
+        if (wires.isEmpty() && !greet) return null
+        val w = header(room.number, out.ifEmpty { view.heads }.take(MAX_HEADS), if (current(room)) HERE else 0).u16(wires.size)
+        wires.forEach { w.blob(it.second) }
+        w.u16(0).u16(0)
+        return SyncOut(w.done(), c.id, wires.map { it.first }, emptyList(), false, greeted = greet)
+    }
+
+    /**
+     * 사라진 사람 [member]에게 그 사람을 뺀 기록을 다 보냈으면 그렇게 적는다. 적은 뒤에는 그 사람이 다시 보낸 초대를 받지 않는다([retry]).
+     * 내보내진 사람이 초대를 거듭 보내 연결을 되살리고 기록을 처음부터 다시 받지 못한다. 다시 달라는 청으로도 지워지지 않는다.
+     */
+    fun partingDone(c: Peer, member: RoomMember, room: RoomRow) {
+        val view = view(room.id) ?: return
+        val out = removals(view, member.number)
+        if (out.isEmpty() || member.number in view.audience) return
+        val known = store.knownRecords(c.id)
+        if (out.any { it.hash !in known }) return
+        db.tx { store.setParted(member.id, told = true) }
     }
 
     /** 닫기는 받았는데 이어지는 방의 첫 기록이 없다. 가진 사람에게 다시 달라고 한다. */
@@ -1547,6 +1624,9 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
         /** 초대 하나의 소개를 맡기는 사람의 수. 처음 맡긴 사람까지 센다. */
         const val MAX_RELAYS = 3
+
+        /** 방에서 사라진 사람이 다시 보낸 초대를 받는 횟수. 그 방의 그 사람마다 센다. */
+        const val MAX_PARTED = 3
 
         /** 듣는 우편함이 이만큼 넘게 되면 새 방에 들어가지 않는다. */
         const val JOIN_LIMIT = 360
