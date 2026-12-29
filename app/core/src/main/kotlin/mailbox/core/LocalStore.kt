@@ -280,7 +280,18 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("DELETE FROM outgoing WHERE invite = ?", id)
     }
 
+    /**
+     * 방의 참여자에게 주려던 초대가 쓰이지 않고 끝났다. 맡겼던 사람들을 적어 두고 지운다. 다음 초대는 다른 사람에게 먼저 맡긴다.
+     * 맡은 사람이 인사를 지워 막았을 수 있고, 같은 사람이 매번 먼저 받으면 그 짝을 영영 막을 수 있다.
+     */
+    fun retireInvite(row: InviteRow) {
+        val asked = meta("$INVITE_RELAYS-${row.id}")
+        if (row.roomMember != null && asked != null && asked.size > 8) setMeta("$ROOM_RELAYED-${row.roomMember}", asked.copyOfRange(8, asked.size))
+        removeInvite(row.id)
+    }
+
     fun removeInvite(id: Long) {
+        setMeta("$INVITE_RELAYS-$id", null)
         db.run("DELETE FROM invite WHERE id = ?", id)
         db.run("DELETE FROM outgoing WHERE invite = ?", id)
     }
@@ -343,6 +354,10 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("UPDATE room_intro SET room = ?, about = ? WHERE about = ?", room, to, from)
         db.run("UPDATE room_intro SET room = ?, target = ? WHERE target = ?", room, to, from)
         db.run("UPDATE room_spare SET room = ?, member = ? WHERE member = ?", room, to, from)
+        meta("$ROOM_RELAYED-$from")?.let {
+            setMeta("$ROOM_RELAYED-$to", it)
+            setMeta("$ROOM_RELAYED-$from", null)
+        }
     }
 
     /** 옮겨 온 소개 가운데 새 방에 오지 않은 사람이 걸린 것을 지운다. */
@@ -389,6 +404,7 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     fun removeConnection(member: Long) {
         connection(member)?.let { removePeer(it.id) }
         for (row in invites().filter { it.roomMember == member }) removeInvite(row.id)
+        setMeta("$ROOM_RELAYED-$member", null)
         db.run("DELETE FROM room_intro WHERE to_member = ? OR about = ? OR target = ?", member, member, member)
         db.run("DELETE FROM room_spare WHERE member = ?", member)
         db.run("DELETE FROM room_waiting WHERE member = ?", member)
@@ -474,6 +490,9 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("DELETE FROM room_intro WHERE room = ? AND proof IS NULL", room)
     }
 
+    /** 내가 [target]에게 주려고 만든 초대의 소개를 지운다. 아직 전해 줄 사람에게 보내지 않은 것이다. */
+    fun removeMyIntros(target: Long) = db.run("DELETE FROM room_intro WHERE about = 0 AND target = ?", target)
+
     fun removeIntro(i: Intro) = db.run("DELETE FROM room_intro WHERE to_member = ? AND about = ? AND target = ?", i.to, i.about, i.target)
 
     /** 오늘 이 방에서, 그리고 모든 방에서 받아 보관함에 쓴 바이트. */
@@ -553,6 +572,12 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
         /** 연결마다 적는다: 상대가 자기가 있다고 알려 온 방의 번호. 뒤에 연결의 번호를 붙인다. */
         const val ROOM_HERE = "room-here"
+
+        /** 방에서 만든 초대마다 적는다: 소개를 마지막으로 맡긴 때와, 지금까지 맡긴 참여자들의 번호. 뒤에 초대의 번호를 붙인다. */
+        const val INVITE_RELAYS = "invite-relays"
+
+        /** 참여자마다 적는다: 그 사람에게 줄 초대가 쓰이지 않고 거둬졌을 때, 그 초대를 맡겼던 참여자들의 번호. */
+        const val ROOM_RELAYED = "room-relayed"
 
         /** 연결마다 적는다: 내가 이 방으로 옮겼다고 상대에게 알린 방. */
         const val ROOM_TOLD = "room-told"

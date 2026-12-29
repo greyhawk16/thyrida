@@ -785,8 +785,10 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
                 changed = true
             } else if (about.id == member.id) {
                 // 보낸 사람이 자기 초대를 다른 사람에게 전해 달라고 했다. 남의 초대는 전하지 않는다. 본인의 서명이 있어야 받는 쪽이 믿는다.
-                val target = people.find { it.number == i.target } ?: continue
-                if (store.connection(target.id)?.mailbox == null || i.proof == null || rooms.none { signed(it, about.number, i.secret, target.number, i.proof, clock()) }) continue
+                // 받을 사람과 아직 연결되지 않았어도 버리지 않고 쥔다. 연결되고 그 사람이 이 방에 온 것이 확인되면 보낸다([syncFor]).
+                // 버리면 만든 쪽은 모르는 채로 초대가 끝나는 7일을 기다린다. 쥐는 것은 (만든 사람, 받을 사람)마다 하나다.
+                val target = people.find { it.number == i.target }?.takeIf { it.number in view.audience } ?: continue
+                if (i.proof == null || rooms.none { signed(it, about.number, i.secret, target.number, i.proof, clock()) }) continue
                 store.addIntro(Intro(room.id, target.id, about.id, target.id, i.secret, i.proof))
                 changed = true
             }
@@ -1166,15 +1168,68 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
                 else now - m.learned >= if (unused < apart.size || strangers) GRACE_MS else Engine.RESEND_MS
                 if (compareBytes(me.bytes, m.number.bytes) < 0 || !waited || relays.isEmpty() || spare() < 2) continue
                 val secret = randomBytes(32)
-                val via = relays[random.nextInt(relays.size)]
+                val via = pick(room, m, relays, emptyList())
                 db.tx {
                     invites.host(secret, room.id, m.id)
                     store.addIntro(Intro(room.id, via.id, 0, m.id, secret, sign(room, secret, m.number, now)))
+                    val row = store.invites().first { it.secret.contentEquals(secret) }
+                    store.setMeta("${LocalStore.INVITE_RELAYS}-${row.id}", ByteWriter().i64(now).raw(via.number.bytes).done())
+                }
+                made = true
+            }
+            // 맡긴 사람이 받을 사람과 연결돼 있지 않으면 소개를 버린다. 나는 그것을 알 수 없고, 인사가 오지 않는다는 것만 안다.
+            // 한 시간이 지나도 인사가 없으면 같은 초대를 아직 맡기지 않은 사람에게 맡긴다. 모두 [MAX_RELAYS]명까지다.
+            // 처음부터 여럿에게 맡기지 않는 것은, 초대의 비밀을 아는 사람은 그 우편함에 든 인사를 지울 수 있기 때문이다.
+            // 받을 사람이 꺼져 있기만 해도 인사는 오지 않으므로, 오래 꺼져 있으면 결국 [MAX_RELAYS]명이 비밀을 안다.
+            for (row in rows) {
+                val target = row.roomMember ?: continue
+                if (row.state != InviteState.OFFERED) continue
+                val m = people.find { it.id == target }?.takeIf { store.connection(it.id) == null } ?: continue
+                val key = "${LocalStore.INVITE_RELAYS}-${row.id}"
+                val r = store.meta(key)?.let(::ByteReader) ?: continue
+                val last = r.i64()
+                val asked = List(r.remaining / RecordFormat.MEMBER) { Id(r.raw(RecordFormat.MEMBER)) }
+                val proof = sign(room, row.secret, m.number, row.created)
+                if (asked.size >= MAX_RELAYS || now - last < GRACE_MS || !alive(proof, now)) continue
+                val left = relays.filter { it.number !in asked }
+                if (left.isEmpty()) continue
+                val via = pick(room, m, left, asked)
+                db.tx {
+                    store.addIntro(Intro(room.id, via.id, 0, m.id, row.secret, proof))
+                    val w = ByteWriter().i64(now)
+                    (asked + via.number).forEach { w.raw(it.bytes) }
+                    store.setMeta(key, w.done())
                 }
                 made = true
             }
         }
         return made
+    }
+
+    /**
+     * [m]에게 줄 초대를 맡길 사람을 [among]에서 고른다. [among]은 비어 있지 않다.
+     * 먼저 [m]을 방에 들인 사람, 다음은 나를 들인 사람, 그다음은 아무나다. 들인 사람은 그 사람과 반드시 연결돼 있고,
+     * 들어올 때 이미 그 사람의 초대를 맡았던 사람이라 새로 얻는 힘이 없다. 방장이나 부방장을 앞세우지 않는다.
+     * 정해진 사람이 늘 먼저 받으면, 그 사람이 인사를 지워 두 사람을 기록도 없이 영영 끊어 놓을 수 있다.
+     * 같은 까닭으로, 지난번 초대가 쓰이지 않고 끝났으면 그때 맡겼던 사람들은 다른 사람이 있는 한 고르지 않는다.
+     */
+    private fun pick(room: RoomRow, m: RoomMember, among: List<RoomMember>, asked: List<Id>): RoomMember {
+        val before = store.meta("${LocalStore.ROOM_RELAYED}-${m.id}")?.let(::ByteReader)?.let { r -> List(r.remaining / RecordFormat.MEMBER) { Id(r.raw(RecordFormat.MEMBER)) } }.orEmpty()
+        val fresh = among.filter { it.number !in before && it.number !in asked }.ifEmpty { among }
+        for (first in listOf(admitter(room, m.number), admitter(room, number(room)))) fresh.find { it.number == first }?.let { return it }
+        return fresh[random.nextInt(fresh.size)]
+    }
+
+    /**
+     * [who]를 실제로 방에 들인 사람. 이어 만든 방의 첫 명단은 새 방장이 썼을 뿐이므로, 이 방이 이은 방들을 거슬러
+     * 그 사람을 들이는 기록을 쓴 사람을 찾는다. 예전 방이 이 폰에 없거나 처음 방의 첫 명단에 있던 사람이면 모른다.
+     */
+    private fun admitter(room: RoomRow, who: Id): Id? {
+        for (r in lineage(room.id)) {
+            val record = view(r.id)?.state?.members?.get(who) ?: return null
+            if (record.act is Add) return record.writer
+        }
+        return null
     }
 
     /** 답이 없는 초대를 7일 뒤에 거둔다. */
@@ -1335,6 +1390,9 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
 
         /** 초대를 받지 못한 채 명함만 알게 됐을 때, 초대가 뒤따라오는지 기다리는 시간. */
         const val GRACE_MS = 3_600_000L
+
+        /** 초대 하나의 소개를 맡기는 사람의 수. 처음 맡긴 사람까지 센다. */
+        const val MAX_RELAYS = 3
 
         /** 듣는 우편함이 이만큼 넘게 되면 새 방에 들어가지 않는다. */
         const val JOIN_LIMIT = 360

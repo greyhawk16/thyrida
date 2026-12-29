@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Test
 import org.signal.libsignal.protocol.ecc.ECPrivateKey
 
@@ -108,6 +109,153 @@ class GroupSpeedTest {
         println("밀린 글 ${(people - 1) * 10}개 받기: ${ms(t)} ms")
         assertEquals(21 + (people - 1) * 10, got)
         assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    private fun Phone.count(sql: String): Long = JdbcDb(world.dir.resolve("$name.db"), durable = false).use { db -> db.query(sql) { it.long(0) }.single() }
+
+    /** 이 앱이 서버에서 듣는 우편함의 수: 연락처, 방의 연결, 끝나지 않은 초대. 서버는 400개까지 들어 준다. */
+    private fun Phone.listens(): Long = count("SELECT (SELECT count(*) FROM contact) + (SELECT count(*) FROM invite WHERE state != 'DONE')")
+
+    /** 연결되지 않은 참여자에게 주려고 새로 만든 초대. */
+    private fun Phone.made(): Long = count("SELECT count(*) FROM invite WHERE room_member IS NOT NULL AND state = 'OFFERED'")
+
+    private fun Phone.links(): Long = count("SELECT count(*) FROM contact WHERE room_member IS NOT NULL AND mailbox IS NOT NULL")
+
+    /** 방의 연결로 받은 양. 받을 때마다 는다. */
+    private fun Phone.received(): String = JdbcDb(world.dir.resolve("$name.db"), durable = false).use { db ->
+        db.query("SELECT k, hex(v) FROM meta WHERE k LIKE 'sync-%' ORDER BY k") { it.text(0) + "=" + it.text(1) }.joinToString()
+    }
+
+    @Test
+    @DisplayName("20명이 모두 연결된 방을 이으면 옮겼다는 알림만 한 번씩 오가고, 초대를 새로 만들지 않는다")
+    fun twentyPeopleContinued() = runBlocking {
+        val people = Rules.MAX_CAP
+        val a = Phone(world, "p0")
+        val guests = List(people - 1) { Phone(world, "p${it + 1}") }
+        val phones = listOf(a) + guests
+        phones.forEach { it.connect() }
+        val ra = a.engine.createRoom("큰 방", "P0", true)
+        val joined = ArrayList<Phone>().apply { add(a) }
+        for (g in guests) {
+            link(a, g)
+            a.engine.inviteToRoom(ra, a.id(g.name))
+            g.engine.sync()
+            g.engine.acceptRoomInvite(g.engine.roomInvites().single().id, "큰 방", g.name.uppercase())
+            joined += g
+            repeat(3) { joined.forEach { it.engine.sync() } }
+        }
+        repeat(3) { phones.forEach { it.engine.sync() } }
+        for (p in phones) assertEquals(people - 1L, p.links(), p.name)
+        println("20명 방, 잇기 전: 듣는 우편함 가장 많은 앱 ${phones.maxOf { it.listens() }}개, 쓰이지 않은 초대 가장 많은 앱 ${phones.maxOf { it.count("SELECT count(*) FROM invite WHERE room_member IS NULL AND room IS NOT NULL AND state = 'OFFERED'") }}개")
+
+        val frames = phones.sumOf { it.wire.frames }
+        val t = System.nanoTime()
+        a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "P1" }.id, false)
+        repeat(4) { phones.forEach { it.engine.sync() } }
+        println("20명 방 잇기: ${ms(t)} ms, 오간 것 ${(phones.sumOf { it.wire.frames } - frames) / 2}쌍")
+        for (p in phones) {
+            assertEquals(1L, p.count("SELECT count(*) FROM room WHERE previous IS NOT NULL"), "${p.name}: 옮기지 않았다")
+            assertEquals(people - 1L, p.links(), p.name)
+            // 옮겼다는 것을 연결마다 한 번 알렸고, 모두에게서 들었다.
+            assertEquals(people - 1L, p.count("SELECT count(*) FROM meta WHERE k LIKE 'room-told-%'"), "${p.name}: 알린 연결")
+            assertEquals(people - 1L, p.count("SELECT count(*) FROM meta WHERE k LIKE 'room-here-%'"), "${p.name}: 알림을 받은 연결")
+        }
+        // 그 뒤로는 방의 연결로 오가는 것이 없다.
+        val before = phones.map { it.received() }
+        repeat(3) { phones.forEach { it.engine.sync() } }
+        assertEquals(before, phones.map { it.received() }, "알림이 되풀이된다")
+        // 한 시간 뒤에도 초대를 새로 만들지 않는다. 모두 이미 연결돼 있다.
+        world.now += 70 * 60_000L
+        repeat(2) { phones.forEach { it.engine.sync() } }
+        assertEquals(0L, phones.sumOf { it.made() })
+        println("20명 방, 이은 뒤: 듣는 우편함 가장 많은 앱 ${phones.maxOf { it.listens() }}개")
+        assertTrue(phones.maxOf { it.listens() } <= 400)
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    /** 참여자를 방 번호가 작은 순서로 늘어놓고, 저마다 누구와 연결되지 않았는지와 쓰이지 않은 초대를 누구에게 차례로 맡겼는지 적는다. */
+    private fun layout(phones: List<Phone>): String {
+        fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+        val rows = phones.map { p ->
+            JdbcDb(world.dir.resolve("${p.name}.db"), durable = false).use { db ->
+                val me = hex(ECPrivateKey(db.query("SELECT my_key FROM room ORDER BY id DESC LIMIT 1") { it.blob(0) }.single()).getPublicKey().serialize())
+                val apart = db.query(
+                    "SELECT name FROM room_member WHERE room = (SELECT max(id) FROM room) AND id NOT IN (SELECT room_member FROM contact WHERE room_member IS NOT NULL AND mailbox IS NOT NULL)",
+                ) { it.text(0) }
+                val asked = db.query(
+                    "SELECT (SELECT name FROM room_member WHERE id = i.room_member), m.v FROM invite i JOIN meta m ON m.k = 'invite-relays-' || i.id WHERE i.state = 'OFFERED'",
+                ) { it.text(0) to it.blob(1) }.map { (to, v) -> to to List((v.size - 8) / 33) { n -> hex(v.copyOfRange(8 + n * 33, 41 + n * 33)) } }
+                Triple(p.name, me, apart to asked)
+            }
+        }.sortedBy { it.second }
+        val names = rows.associate { it.second to it.first }
+        return rows.joinToString("\n", "번호가 작은 순서:\n") { (name, _, rest) ->
+            "$name 연결 안 됨 ${rest.first}, 맡긴 것 ${rest.second.map { (to, via) -> "$to <- ${via.map { names[it] ?: "?" }}" }}"
+        }
+    }
+
+    @RepeatedTest(3)
+    @DisplayName("20명 방에서 서로 연결되지 않은 사람이 많은 채로 이어도, 한 앱이 만드는 초대는 19개를 넘지 않고 모두 이어진다")
+    fun twentyPeopleApart() = runBlocking {
+        val people = Rules.MAX_CAP
+        val a = Phone(world, "p0")
+        val guests = List(people - 1) { Phone(world, "p${it + 1}") }
+        val phones = listOf(a) + guests
+        phones.forEach { it.connect() }
+        val ra = a.engine.createRoom("큰 방", "P0", true)
+        val joined = ArrayList<Phone>().apply { add(a) }
+        // 먼저 열 명이 들어와 서로 연결된다. 그 가운데 다섯이 꺼진 동안 부방장이 열 명을 더 들인다.
+        // 꺼졌던 사람은 돌아와서 방장의 닫기를 부방장이 건넨 소개보다 먼저 받을 수 있고, 그러면 그 소개를 쓰지 못한다.
+        val asleep = guests.subList(4, 9)
+        val vice = guests[0]
+        var rv = 0L
+        for ((i, g) in guests.withIndex()) {
+            if (i == 9) {
+                a.engine.setVice(ra, a.engine.rooms().single().members.single { it.name == "P1" }.id, true)
+                repeat(2) { joined.forEach { it.engine.sync() } }
+                rv = vice.engine.rooms().single().id
+                asleep.forEach { it.engine.disconnect() }
+            }
+            val host = if (i < 9) a else vice
+            link(host, g)
+            host.engine.inviteToRoom(if (i < 9) ra else rv, host.id(g.name))
+            g.engine.sync()
+            g.engine.acceptRoomInvite(g.engine.roomInvites().single().id, "큰 방", g.name.uppercase())
+            joined += g
+            repeat(3) { joined.forEach { if (i < 9 || it !in asleep) it.engine.sync() } }
+        }
+        val awake = phones - asleep.toSet()
+        repeat(3) { awake.forEach { it.engine.sync() } }
+        val t = System.nanoTime()
+        val frames = phones.sumOf { it.wire.frames }
+        a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "P2" }.id, false)
+        repeat(4) { awake.forEach { it.engine.sync() } }
+        asleep.forEach { it.connect() }
+        repeat(4) { phones.forEach { it.engine.sync() } }
+        val apart = phones.sumOf { people - 1 - it.links() } / 2
+        println("20명 방, 꺼졌던 다섯이 돌아온 직후: 연결되지 않은 짝 ${apart}개")
+        // 번호가 큰 쪽이 옮긴 지 한 시간 뒤에 초대를 만든다. 맡긴 사람이 전하지 못한 것은 한 시간 뒤에 다른 사람에게 맡긴다.
+        var most = 0L
+        repeat(4) {
+            world.now += 70 * 60_000L
+            repeat(4) { phones.forEach { p -> p.engine.sync() } }
+            most = maxOf(most, phones.maxOf { p -> p.made() })
+            val left = phones.sumOf { p -> people - 1 - p.links() } / 2
+            println("20명 방, ${(it + 1) * 70}분 뒤 남은 짝: ${left}개")
+            // 받을 사람을 들인 사람에게 먼저 맡기므로 처음 맡긴 것이 닿는다. 3시간 안에 모두 이어져야 한다.
+            if (it >= 1 && left != 0L) {
+                // 방 번호는 그때그때 만든 키라서 같은 판을 다시 만들 수 없다. 다시 따져 볼 수 있게 적어 둔다.
+                println(layout(phones))
+                assertEquals(0L, left, "${(it + 1) * 70}분 뒤에도 연결되지 않은 짝이 남았다")
+            }
+        }
+        println("20명 방, 다시 잇기: ${ms(t)} ms, 오간 것 ${(phones.sumOf { it.wire.frames } - frames) / 2}쌍, 한 앱이 한꺼번에 만든 초대 가장 많을 때 ${most}개, 듣는 우편함 가장 많은 앱 ${phones.maxOf { it.listens() }}개")
+        assertTrue(most <= people - 1L, "한 앱이 만든 초대: $most")
+        assertTrue(phones.maxOf { it.listens() } <= 400)
+        println("20명 방, 4시간 40분 뒤에도 연결되지 않은 짝: ${phones.sumOf { people - 1 - it.links() } / 2}개")
+        for (p in phones) assertEquals(people - 1L, p.links(), "${p.name}: 연결되지 않은 사람이 남았다")
+        assertEquals(0, phones.sumOf { it.undecryptable })
+        assertEquals(0, phones.sumOf { it.conflicts })
     }
 
     @Test
