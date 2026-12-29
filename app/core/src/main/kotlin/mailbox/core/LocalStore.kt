@@ -81,11 +81,8 @@ internal class Spare(val id: Long, val member: Long, val secret: ByteArray, val 
 internal class Note(val id: Id, val contact: Long, val kind: Int, val plain: ByteArray, val sentAt: Long?)
 
 /**
- * [to]에게 보낼 소개: [about]이 만든 1회용 초대이고, [target]이 그것으로 [about]과 연결한다.
- * [to]와 [target]이 같으면 받은 사람이 바로 쓰고, 다르면 [to]가 [target]에게 전한다. [about]이 0이면 내가 만든 초대다.
- */
-/**
  * [to]에게 보낼 소개: [about]이 만든 초대의 비밀을 [target]이 쓰라는 것이다. [about]이 0이면 내가 만든 초대다.
+ * [to]와 [target]이 같으면 받은 사람이 바로 쓰고, 다르면 [to]가 [target]에게 전한다.
  * [proof]는 [about]이 이 비밀을 [target]에게 준다고 자기 방 열쇠로 한 서명이다. 내가 들인 사람의 초대를 내가 직접 건넬 때는 없다.
  */
 internal class Intro(val room: Long, val to: Long, val about: Long, val target: Long, val secret: ByteArray, val proof: ByteArray? = null)
