@@ -1608,4 +1608,61 @@ class GroupRejoinTest {
         retryNote(b, a, world.now, 0x39)
         assertEquals(emptyList<String>(), held())
     }
+
+    @RepeatedTest(3)
+    @DisplayName("모두와 연결돼 있던 사람이 꺼져 있는 사이 방이 이어지고 새 방에서 내보내지면, 돌아와서 내보내진 것으로 본다")
+    fun offlineKicked() = runBlocking {
+        listOf(a, b, c, e).forEach { it.connect() }
+        offline += listOf(d, f)
+        for (p in listOf(b, c, e)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        admit(a, ra, b)
+        admit(a, ra, c)
+        admit(a, ra, e)
+        settle()
+        b.leave()
+        a.engine.handOverRoom(ra, a.engine.rooms().single().members.single { it.name == "C" }.id, false)
+        settle(8)
+        c.engine.removeFromRoom(c.top(), c.who(c.top(), "B"))
+        settle(8)
+        pass(1, TimeUnit.DAYS)
+        b.back()
+        settle(8)
+        pass(70, TimeUnit.MINUTES)
+        assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
+        assertEquals(false, b.room(b.top()).joined, "내보내진 것으로 보이지 않는다")
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @RepeatedTest(3)
+    @DisplayName("꺼져 있던 부방장이 들인 사람은, 그사이 부방장이 내려져 들임이 인정되지 않으면 방에 없는 것으로 본다")
+    fun demotedAdd() = runBlocking {
+        listOf(a, b, c, d).forEach { it.connect() }
+        offline += listOf(e, f)
+        for (p in listOf(b, c)) link(a, p)
+        link(b, d)
+        ra = a.engine.createRoom("모임", "A", true)
+        rb = admit(a, ra, b)
+        admit(a, ra, c)
+        a.engine.setVice(ra, a.who(ra, "B"), true)
+        settle()
+        // a와 c가 꺼져 있는 동안 b가 d를 들인다. a는 그것을 보기 전에 b를 내린다.
+        b.engine.inviteToRoom(rb, b.id("d"))
+        a.leave()
+        c.leave()
+        d.engine.sync()
+        d.engine.acceptRoomInvite(d.engine.roomInvites().single().id, "방", "D")
+        repeat(3) {
+            d.engine.sync()
+            b.engine.sync()
+        }
+        assertEquals(true, d.engine.rooms().single().joined)
+        a.engine.setVice(ra, a.who(ra, "B"), false)
+        a.back()
+        c.back()
+        settle(8)
+        repeat(3) { pass(1, TimeUnit.DAYS) }
+        assertEquals(false, d.engine.rooms().single().joined, "방에 없는 것으로 보이지 않는다")
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
 }

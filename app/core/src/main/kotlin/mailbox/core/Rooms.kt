@@ -680,15 +680,17 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
      * 방에서 사라진 사람에게 보낼 것. 그 사람을 뺀 기록과, 그것을 읽는 데 필요한 앞 기록들뿐이다. 명함과 소개는 붙이지 않는다.
      * 그 뒤의 기록까지 보내면 내보내진 사람이 그 뒤에 들어온 사람의 이름과 신원 키, 방의 변화를 받아 본다.
      * 앞머리에도 뺀 기록만 싣는다. 내가 아는 마지막 기록을 다 실으면 상대는 뒤처졌다고 보고 다시 달라고 한다.
-     * 이어 만든 방이면 그 사람이 이 방으로 옮겨 왔다고 알린 뒤에만 보낸다. 모르는 방의 기록은 받아도 버린다.
-     * 뺀 기록이 없으면 보낼 것이 없다.
+     * 다시 온 초대로 맺은 연결이면([retry]) 그 사람이 이 방으로 옮겨 왔다고 알린 뒤에만 보낸다. 그 사람은 이 방을 아직 모르고, 모르는 방의 기록은 받아도 버린다.
+     * 원래 있던 연결로는 기다리지 않고 바로 보낸다. 그 연결은 다 보내면 지워지므로, 기다리면 알리지 못한 채 지운다.
+     * 뺀 기록이 없는 사람도 있다. 들인 기록이 인정되지 않았거나 정원에 밀린 사람이다. 그런 사람에게는 명함과 소개만 빼고 기록을 다 보낸다.
+     * 그래야 자기가 명단에 없다는 것을 계산한다.
      */
     private fun parting(c: Peer, member: RoomMember, room: RoomRow, view: View, known: Set<Id>): SyncOut? {
         val greet = store.meta("${LocalStore.ROOM_GREET}-${c.id}") != null
         val out = removals(view, member.number).map { it.hash }.sortedWith { a, b -> compareBytes(a.bytes, b.bytes) }
         val wires = ArrayList<Pair<Id, ByteArray>>()
-        if (out.isNotEmpty() && here(c, room)) {
-            val needed = view.closure(out)
+        if (store.meta("${LocalStore.ROOM_RETRIED}-${member.id}") == null || here(c, room)) {
+            val needed = if (out.isEmpty()) view.records.keys else view.closure(out)
             var size = 0
             for (r in inOrder(view, known).filter { it.hash in needed }) {
                 val wire = store.roomRecord(room.id, r.hash)!!
@@ -704,7 +706,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             }
         }
         if (wires.isEmpty() && !greet) return null
-        val w = header(room.number, out.take(MAX_HEADS), if (current(room)) HERE else 0).u16(wires.size)
+        val w = header(room.number, out.ifEmpty { view.heads }.take(MAX_HEADS), if (current(room)) HERE else 0).u16(wires.size)
         wires.forEach { w.blob(it.second) }
         w.u16(0).u16(0)
         return SyncOut(w.done(), c.id, wires.map { it.first }, emptyList(), false, greeted = greet)
