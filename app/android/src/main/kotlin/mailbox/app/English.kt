@@ -671,6 +671,38 @@ internal val ENGLISH_TEXTS = mapOf(
         "A day has passed and you are not connected to anyone yet. It will connect once the person who invited you is online.",
     "이 방으로 옮겨 온 지 하루가 지났는데 아무와도 연결되지 않았어요. 방에서 내보내졌거나 방이 없어졌을 수 있어요." to
         "A day has passed since you moved to this room and you are not connected to anyone. You may have been removed, or the room may be gone.",
+    "다시 들어오려면 ① 먼저 이 방을 나가세요. ② 방장이나 부방장에게 다른 방법으로 연락해, 나를 내보낸 뒤 다시 초대해 달라고 하세요. 그 사람과 1대1 연락처가 아니면 먼저 1대1로 연결해야 해요." to
+        "To come back: ① leave this room first. ② Reach the owner or a vice owner some other way and ask them to remove you and invite you again. If they are not one of your contacts, connect with them first.",
+    "나를 초대한 사람이 이 방에 없어 연결해 줄 수 없다고 알려 왔어요." to
+        "The person who invited you says they are not in this room and cannot connect you.",
+    "나를 초대한 사람이 이 방은 더 쓸 수 없다고 알려 왔어요." to
+        "The person who invited you says this room can no longer be used.",
+    "나를 초대한 사람이 더 연결해 줄 수 없다고 알려 왔어요." to
+        "The person who invited you says they can no longer connect you.",
+    "나를 초대한 사람이 내가 이 방에서 나가졌다고 알려 왔어요." to
+        "The person who invited you says you are no longer in this room.",
+    "그래도 없앨까요?" to
+        "Delete it anyway?",
+    "그래도 나갈까요?" to
+        "Leave anyway?",
+    "내가 초대했는데 아직 연결되지 않은 {0}님에게 알리지 못했어요. 이대로 하면 그 사람은 까닭을 모른 채 방에 들어오지 못할 수 있어요." to
+        "{0}, whom you invited and who is not connected yet, could not be told. If you go on, they may be unable to get into the room without knowing why.",
+    "이 사람에게 더 연결해 줄 수 없다고 알리지 못했어요. 지우면 이 사람은 까닭을 모른 채 방에 들어오지 못할 수 있어요." to
+        "This person could not be told that you can no longer connect them. If you delete them, they may be unable to get into the room without knowing why.",
+    "이 연락처는 '{0}' 방으로 가는 유일한 길이에요. 지우면 그 방과 끊겨요." to
+        "This contact is your only way into the room '{0}'. If you delete them, you are cut off from that room.",
+    "이 사람은 '{0}' 방에 아직 연결되지 않았어요. 지우면 이 사람은 방에 들어오지 못할 수 있어요." to
+        "This person is not connected to the room '{0}' yet. If you delete them, they may be unable to get into the room.",
+    "그래도 지울까요?" to
+        "Delete anyway?",
+    "지우기 전에 확인해 주세요" to
+        "Check before deleting",
+    "그래도 지우기" to
+        "Delete anyway",
+    "지우고 방에서도 나가기" to
+        "Delete and leave the room",
+    "지우기만" to
+        "Delete only",
     "하루가 지났는데 나를 초대한 사람하고만 연결돼 있어요. 다른 참여자와는 아직 글을 주고받을 수 없어요." to
         "A day has passed and you are connected only to the person who invited you. You cannot exchange messages with the other members yet.",
     "이 방에서 더 바꿀 수 있는 횟수가 얼마 남지 않았어요. 곧 방을 닫고 새 방으로 이어야 해요." to

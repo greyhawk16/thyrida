@@ -26,6 +26,7 @@ import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
 import mailbox.protocol.Limits
 import mailbox.protocol.MalformedException
+import mailbox.protocol.hex
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.InvalidKeyException
 import org.signal.libsignal.protocol.ecc.ECKeyPair
@@ -373,6 +374,9 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         class Retry(val room: Id, val secret: ByteArray, val time: Long) : Note
         class Decline(val room: Id) : Note
 
+        /** 들인 사람이 들어온 사람에게: 그 방에서 연결해 줄 수 없다. [reason]은 [WHY_ABSENT]부터 [WHY_OUT]까지다. */
+        class State(val room: Id, val reason: Int) : Note
+
         /** 방장이 다음 방장에게: 이 내용으로 이어지는 방의 첫 기록을 만들어 달라. */
         class Handover(val room: Id, val first: Genesis) : Note
 
@@ -387,6 +391,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             NOTE_ACCEPT -> Note.Accept(Id(r.raw(RecordFormat.HASH)), Id(r.raw(RecordFormat.MEMBER)), r.text(), r.raw(32))
             NOTE_RETRY -> Note.Retry(Id(r.raw(RecordFormat.HASH)), r.raw(32), r.i64())
             NOTE_DECLINE -> Note.Decline(Id(r.raw(RecordFormat.HASH)))
+            NOTE_STATE -> Note.State(Id(r.raw(RecordFormat.HASH)), r.u8())
             NOTE_RENEW -> Note.Invite(Id(r.raw(RecordFormat.HASH)), r.u16(), Id(r.raw(RecordFormat.MEMBER)), r.text(), r.text(), r.flag())
             NOTE_HANDOVER -> {
                 val room = Id(r.raw(RecordFormat.HASH))
@@ -408,7 +413,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     }
 
     /** 무엇이 바뀌었는지. */
-    class Applied(val room: Long? = null, val offer: Boolean = false)
+    class Applied(val room: Long? = null, val offer: Boolean = false, val shown: Long? = null)
 
     /** 반드시 [Db.tx] 안에서 부른다. */
     fun apply(p: Peer, note: Note): Applied = when (note) {
@@ -417,6 +422,13 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             val waiting = store.roomOffers().filter { it.contact == p.id }
             // 방의 연결로는 그 방을 대신할 방의 초대만, 연락처의 연결로는 보통의 초대만 받는다.
             if (store.roomByNumber(note.room) != null || (note.renew == null) != (p.roomMember == null)) {
+                // 끊긴 사람을 내보내고 다시 초대했는데 그 사람이 아직 그 방을 지우지 않았다. 말없이 버리면 초대한 쪽은 7일 동안 다시 초대하지 못한다.
+                // 거절을 돌려주면 그 줄이 지워진다. 그 사람이 방을 나간 뒤에 바로 다시 초대할 수 있다.
+                // 같은 거절이 아직 보낼 줄에 있으면 더 넣지 않는다. 같은 초대를 연달아 보내 줄을 쌓지 못한다.
+                val decline = ByteWriter().u8(NOTE_DECLINE).raw(note.room.bytes).done()
+                if (note.renew == null && p.roomMember == null && store.notes(p.id).none { it.plain.contentEquals(decline) }) {
+                    store.addNote(p.id, Kind.ROOM_NOTE.code, decline)
+                }
                 Applied()
             } else if (note.renew != null) {
                 // 한 사람이 한 방에서 걸어 둘 수 있는 것은 하나다. 새것이 오면 바꾼다.
@@ -434,6 +446,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         is Note.Successor -> Applied(room = close(p, note))
         is Note.Accept -> Applied(room = admit(p, note))
         is Note.Retry -> Applied(room = retry(p, note))
+        is Note.State -> Applied(shown = told(p, note))
         is Note.Decline -> {
             store.roomByNumber(note.room)?.let { store.removeAsked(it.id, p.id) }
             Applied()
@@ -481,11 +494,26 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     private fun retry(p: Peer, note: Note.Retry): Long? {
         val first = store.roomByNumber(note.room) ?: return null
         val view = view(first.id) ?: return null
-        if (view.state.dead) return null
         val identity = store.peerIdentity(p.id) ?: return null
         val key = identity.serialize()
         val joined = store.roomMembers(first.id).find { it.number in view.audience && it.identity?.contentEquals(key) == true } ?: return null
         if (!admitted(view, number(first), joined)) return null
+        // 기록으로 알릴 길이 없는 것은 1대1 대화로 까닭을 알린다([Note.State]). 이것도 하루에 한 번이다.
+        val why = when {
+            view.state.dead || view.state.frozen -> WHY_BROKEN
+            // 이어진 방의 첫 명단에 그 사람은 있고 나는 없다. 내가 아직 옮기지 않은 것과는 다르다.
+            else -> view.state.closed?.let { store.nextRoom(first.id, it) }?.let { RecordFormat.open(it).act as? Genesis }?.roster?.map { it.member }
+                ?.takeIf { joined.number in it && number(first) !in it }?.let { WHY_ABSENT }
+        }
+        val now = clock()
+        fun recent(stamp: String) = store.meta(stamp)?.let { now - ByteReader(it).i64() < Engine.DAY_MS } == true
+        val gate = "${LocalStore.ROOM_RETRIED}-${joined.id}"
+        val noted = why != null && !recent(gate)
+        if (why != null && noted) {
+            store.addNote(p.id, Kind.ROOM_NOTE.code, state(first.number, why))
+            store.setMeta(gate, ByteWriter().i64(now).done())
+        }
+        if (view.state.dead) return null
         var room = first
         var member = joined
         var gone = false
@@ -507,13 +535,78 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val parted = store.parted(member.id)
         if (gone && (parted.told || parted.count >= MAX_PARTED)) return null
         val stamp = "${LocalStore.ROOM_RETRIED}-${member.id}"
-        val now = clock()
-        if (store.meta(stamp)?.let { now - ByteReader(it).i64() < Engine.DAY_MS } == true) return null
+        if (recent(stamp) && !(noted && stamp == gate)) return null
         if (!take(room, member, identity, note.secret, note.time)) return null
         store.setMeta(stamp, ByteWriter().i64(now).done())
         if (gone) store.setParted(member.id, count = parted.count + 1)
         return room.id
     }
+
+    private fun state(room: Id, why: Int): ByteArray = ByteWriter().u8(NOTE_STATE).raw(room.bytes).u8(why).done()
+
+    /**
+     * 나를 들인 사람이 그 방에서 연결해 줄 수 없다고 알려 왔다. 그 방에 나를 들인 연락처가 보낸 것만 받는다.
+     * 방의 상태는 바꾸지 않는다. 기록으로 증명된 것이 아니라 그 사람의 말이다. 화면에 띄울 까닭만 적어 둔다. 돌려주는 것은 안내가 뜰 방이다.
+     * 반드시 [Db.tx] 안에서 부른다.
+     */
+    private fun told(p: Peer, note: Note.State): Long? {
+        if (p.roomMember != null || note.reason !in WHY_ABSENT..WHY_OUT) return null
+        val room = store.roomByNumber(note.room) ?: return null
+        if (inviter(room)?.first != p.id) return null
+        store.setMeta("${LocalStore.ROOM_WHY}-${room.id}", byteArrayOf(note.reason.toByte()))
+        return generateSequence(room) { store.successor(it.id) }.last().id
+    }
+
+    /** 이 방이나 이 방이 이은 방에 대해 나를 들인 사람이 알려 온 까닭. 없으면 0. 지금 있는 방에만 띄운다. */
+    fun why(room: RoomRow): Int =
+        if (!current(room)) 0 else lineage(room.id).firstNotNullOfOrNull { store.meta("${LocalStore.ROOM_WHY}-${it.id}") }?.get(0)?.toInt() ?: 0
+
+    /** 방을 지우기 전에 1대1 대화로 알릴 것 하나. [room]은 그 사람이 있는 방 가운데 내가 가진 가장 새 방이다. */
+    class Farewell(val contact: Long, val name: String, val room: RoomRow, val plain: ByteArray)
+
+    /**
+     * [rows]의 방에 내가 들였는데 아직 나와 방의 연결이 없는 사람들. 연락처로 남아 있는 사람만이다. [only]를 주면 그 연락처만 본다.
+     * 이 방들을 지우면 그 사람이 초대를 다시 보내도 나는 그 방을 몰라 답하지 못한다. 그래서 지우기 전에 알린다.
+     * 지금도 방에 있는 사람에게는 "더 연결해 줄 수 없다", 이미 방에 없는 사람에게는 "당신은 이 방에 없다"만이다.
+     * 나갔거나 내보내진 것을 이미 기록으로 안 사람과, 다른 번호로 다시 들어와 있는 사람에게는 알리지 않는다.
+     */
+    fun farewells(rows: List<RoomRow>, only: Long? = null): List<Farewell> {
+        val peers = store.peers().filter { it.mailbox != null && (only == null || it.id == only) }
+            .mapNotNull { p -> store.peerIdentity(p.id)?.let { it.serialize().hex() to p } }.toMap()
+        if (peers.isEmpty()) return emptyList()
+        val out = ArrayList<Farewell>()
+        val seen = HashSet<Pair<Long, Id>>()
+        for (row in rows) {
+            val view = view(row.id) ?: continue
+            val me = number(row)
+            val mine = view.records.values.filter { it.writer == me }.mapNotNull { (it.act as? Add)?.target }.toSet()
+            for (m in store.roomMembers(row.id)) {
+                val p = peers[m.identity?.hex()] ?: continue
+                if (m.number !in mine || (p.id to row.number) in seen) continue
+                // 그 사람을 이어진 방들로 따라간다. 어느 방에서든 연결돼 있으면 기록으로 안다.
+                val trail = generateSequence(row to m) { (r, _) ->
+                    store.successor(r.id)?.let { next -> store.roomMembers(next.id).find { it.number == m.number && it.identity?.contentEquals(m.identity) == true }?.let { next to it } }
+                }.toList()
+                if (trail.any { (_, x) -> store.connection(x.id)?.mailbox != null }) continue
+                val (last, there) = trail.last()
+                val present = view(last.id)?.audience?.contains(there.number) == true
+                if (!present && (store.parted(there.id).told || inside(last, p.id))) continue
+                seen += p.id to row.number
+                out += Farewell(p.id, m.name, last, state(row.number, if (present) WHY_GONE else WHY_OUT))
+            }
+        }
+        return out
+    }
+
+    /**
+     * 이 연락처가 유일한 길인 방들: 이 연락처가 나를 들였고, 그 방(이어졌으면 지금 있는 방)에서 내가 아직 아무와도 연결되지 않았다.
+     * 연락처를 지우면 초대를 다시 보낼 길도, 까닭을 들을 길도 없어진다.
+     * 그 사람과 방에서 이미 연결돼 있으면 세지 않는다. 방의 연결은 연락처와 따로라서 연락처를 지워도 남는다.
+     */
+    fun relying(contact: Long): List<RoomRow> = store.rooms().filter { inviter(it)?.first == contact }.mapNotNull { row ->
+        val last = generateSequence(row) { store.successor(it.id) }.last()
+        last.takeIf { store.roomMembers(last.id).none { store.connection(it.id)?.mailbox != null } }
+    }.distinctBy { it.id }
 
     /** [m]을 이 방에 들이는 기록을 [me]가 썼는지. 이어 만든 방의 첫 명단에 있는 사람은 아무도 들이지 않은 것으로 본다. */
     private fun admitted(view: View, me: Id, m: RoomMember): Boolean = view.state.members[m.number]?.let { it.act is Add && it.writer == me } == true
@@ -1528,6 +1621,13 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         private const val NOTE_ACCEPT = 2
         private const val NOTE_RETRY = 7
         private const val NOTE_DECLINE = 3
+        private const val NOTE_STATE = 8
+
+        /** [Note.State]의 까닭: 이어진 방에 나는 없다, 방을 더 쓸 수 없다, 내가 더 연결해 줄 수 없다, 당신은 이 방에 없다. */
+        const val WHY_ABSENT = 1
+        const val WHY_BROKEN = 2
+        const val WHY_GONE = 3
+        const val WHY_OUT = 4
         private const val NOTE_RENEW = 4
         private const val NOTE_HANDOVER = 5
         private const val NOTE_SUCCESSOR = 6

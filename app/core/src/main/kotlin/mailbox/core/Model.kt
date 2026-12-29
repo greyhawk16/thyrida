@@ -172,6 +172,31 @@ enum class RoomRole { OWNER, VICE, MEMBER }
 /** 지금은 할 수 없는 일이다. 권한이 없거나, 방이 깨졌거나 닫혔거나, 이미 그 상태다. */
 class NotAllowed : Exception("not allowed in this room")
 
+/** 방을 나가거나 없애기 전에, 내가 들였는데 아직 연결되지 않은 사람에게 알리지 못했다. [names]는 그 사람들이다. 그래도 하려면 anyway로 다시 부른다. */
+class NotTold(val names: List<String>) : Exception("could not tell the people I admitted")
+
+/** 나를 들인 사람이 1대1 대화로 알려 온, 그 방에서 연결해 줄 수 없는 까닭. 기록으로 증명된 것이 아니라 그 사람의 말이다. */
+enum class RoomWhy {
+    NONE,
+
+    /** 방이 이어졌는데 들인 사람은 새 방에 없다. */
+    INVITER_ABSENT,
+
+    /** 방이 깨졌거나 없어졌다. */
+    UNUSABLE,
+
+    /** 들인 사람이 방을 나가거나 지워서 더 연결해 줄 수 없다. */
+    INVITER_GONE,
+
+    /** 나는 이 방에 없다. */
+    OUT,
+}
+
+class RoomRef(val id: Long, val name: String)
+
+/** [Engine.contactRooms]. */
+class ContactRooms(val only: List<RoomRef>, val pending: List<RoomRef>)
+
 /** 여러 사람이 함께 쓰는 방. */
 class Room(
     val id: Long,
@@ -230,6 +255,8 @@ class Room(
      * 그것을 알려 줄 사람과 연결되지 못했을 수 있다. 까닭은 알 수 없다.
      */
     val cutOff: Boolean = false,
+    /** 연결된 사람이 없고, 나를 들인 사람이 까닭을 알려 왔다. 다시 들어오는 방법을 함께 보여 준다. */
+    val why: RoomWhy = RoomWhy.NONE,
 )
 
 class RoomPerson(
