@@ -109,6 +109,29 @@ sign no --base "$BASE" 0.1.11 same "Control characters."
 check "제어 문자를 ?로 바꿔 보여 준다" eval '[[ $OUT != *$(printf "\033")* && $OUT != *$(printf "\xe2\x80\xae")* && $OUT == *"Harmless ?[1A?[2Ktitle"* ]]'
 check "한글은 그대로 보여 준다" says "한글 제목"
 
+# UTF-8이 아닌 바이트와 글이 아닌 파일(jar)이 바뀌어도 멈추지 않는다. jar는 해시를 보여 준다.
+reset
+mkdir -p "$R/gradle/wrapper"
+printf 'PK\000\001\377\376jar' >"$R/gradle/wrapper/gradle-wrapper.jar"; printf 'latin \351 \342\200\213zero\n' >>"$R/build.gradle.kts"
+git_ add -A; git_ commit -qm "Wrapper"
+JAR=$(shasum -a 256 "$R/gradle/wrapper/gradle-wrapper.jar" 2>/dev/null | cut -d' ' -f1 || sha256sum "$R/gradle/wrapper/gradle-wrapper.jar" | cut -d' ' -f1)
+sign yes --base "$BASE" 0.1.11 same "Binary file."
+check "글이 아닌 파일이 바뀌어도 서명할 수 있다" [ "$CODE" = 0 ]
+check "글이 아닌 파일은 해시를 보여 준다" eval 'says "Not text: gradle/wrapper/gradle-wrapper.jar" && says "sha256 before: (no file)" && says "sha256 after:  $JAR"'
+check "UTF-8이 아닌 바이트와 보이지 않는 글자는 ?로 보여 준다" says "+latin ? ?zero"
+check "읽은 스크립트를 열쇠 옆에 남긴다" cmp -s "$R/infra/sign-server-release.sh" "$T/keys/good-sign-server-release.sh"
+
+# 저장 형식 번호를 두기 전의 커밋은 1로 본다. 기준 커밋 앞에 형식 번호 파일이 없는 커밋을 하나 끼워 넣고 그것을 기준으로 삼는다.
+reset
+git_ rm -q --cached server/src/main/kotlin/mailbox/server/Format.kt
+OLD=$(git_ commit-tree -m "Before the format number" "$(git_ write-tree)")
+git_ reset -q --hard
+B2=$(git_ commit-tree -m "Base" -p "$OLD" "$BASE^{tree}")
+BUILT2=$(git_ commit-tree -m "Version 0.1.12" -p "$B2" "$BUILT^{tree}")
+git_ reset -q --hard "$(git_ commit-tree -m "Install 0.1.12" -p "$BUILT2" "HEAD^{tree}")"
+sign yes --base "$OLD" 0.1.11 same "Format number is new."
+check "형식 번호 파일이 없던 커밋은 1로 보고 same으로 서명한다" [ "$CODE" = 0 ]
+
 # .gitattributes로 파일을 binary라고 해도 바뀐 줄을 그대로 보여 준다.
 reset
 echo "infra/* binary" >"$R/.gitattributes"; echo "# hidden change" >>"$R/infra/msgctl"; git_ add -A; git_ commit -qm "Hide a change"
