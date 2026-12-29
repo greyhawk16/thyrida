@@ -225,11 +225,20 @@ class ScreenTest {
         }
     }
 
+    /** 연결이 없을 때 화면을 덮는 가림막이 걷히기를 기다린다. 가림막에는 이 글이 있다. */
+    private fun uncovered() = await("가림막 없음", 10_000) { compose.onAllNodesWithText("30초 안에 연결되지 않으면", substring = true).fetchSemanticsNodes().isEmpty() }
+
     private fun see(text: String) = await(text, 10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     private fun gone(text: String) = await("$text 없음", 5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
 
-    /** 느린 컴퓨터에서는 앞의 누르기로 바뀐 화면이 아직 나오지 않았을 수 있다. */
+    /**
+     * 느린 컴퓨터에서는 앞의 누르기로 바뀐 화면이 아직 나오지 않았을 수 있다.
+     *
+     * 서버에 연결되기 전에는 "연결하는 중" 가림막이 화면을 덮고 누르기를 받아 버린다. 가려진 화면의 글도 찾을 수는 있어서,
+     * 연결이 느린 컴퓨터에서는 가림막 밑의 버튼을 눌러 놓고 다음 화면을 기다리다 끝났다. 가림막이 걷힌 뒤에 누른다.
+     */
     private fun tap(text: String): SemanticsNodeInteraction {
+        uncovered()
         await(text, 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         return compose.onAllNodesWithText(text).onFirst().performClick()
     }
@@ -254,6 +263,8 @@ class ScreenTest {
         picture("2-password")
         compose.onNodeWithText("가입하기").performScrollTo().performClick()
         see("아직 연결한 상대가 없어요")
+        // 그 글은 가림막 밑에서도 찾아진다. 연결되어 가림막이 걷혀야 누를 수 있다.
+        uncovered()
     }
 
     private fun meetFriend() {
