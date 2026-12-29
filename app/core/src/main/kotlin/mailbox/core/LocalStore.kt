@@ -598,12 +598,15 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         /** 내가 초대를 받아 들어온 방마다 적는다: 나를 들인 연락처(8바이트)와 그 사람의 방 번호. 그 사람과의 첫 연결이 안 되면 1대1 대화로 초대를 다시 보낸다. 이어 만든 방으로는 옮기지 않는다. */
         const val ROOM_INVITER = "room-inviter"
 
+        /** 내가 초대를 받아 들어온 방마다 적는다: 나를 들인 사람이 1대1 대화로 알려 온, 연결해 줄 수 없는 까닭(1바이트). */
+        const val ROOM_WHY = "room-why"
+
         /** 연결마다 적는다: 내가 이 방으로 옮겼다고 상대에게 알린 방. */
         const val ROOM_TOLD = "room-told"
 
         /** 지금까지 매긴 가장 큰 방 번호. */
         private const val LAST_ROOM = "last-room"
-        private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW, ROOM_MOVED, ROOM_INVITER)
+        private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW, ROOM_MOVED, ROOM_INVITER, ROOM_WHY)
         fun day(ms: Long) = TimeUnit.MILLISECONDS.toDays(ms)
 
         private val SCHEMA = listOf(

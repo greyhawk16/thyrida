@@ -1125,6 +1125,8 @@ class Engine(
                 cutOff = row.previous != null && view != null && me in view.audience && view.state.closed == null && !view.state.dead && people.isNotEmpty() &&
                     people.none { connections[it]?.mailbox != null } &&
                     store.meta("${LocalStore.ROOM_MOVED}-${row.id}")?.let { clock() - ByteReader(it).i64() > DAY_MS } == true,
+                // 실제로 연결되면 안내를 띄우지 않는다.
+                why = if (people.none { connections[it]?.mailbox != null }) RoomWhy.entries[rooms.why(row)] else RoomWhy.NONE,
             )
         }
     }
@@ -1268,8 +1270,10 @@ class Engine(
      * 방장이 방을 없앤다. 넘길 사람이 없을 때 쓴다. 남은 사람들에게는 방이 없어졌다고 보이고, 이 폰에서는 알린 뒤 지워진다.
      * @throws NotAllowed 방장이 아니거나 방이 깨졌거나 닫혔으면
      */
-    suspend fun dissolveRoom(room: Long) = lock.withLock {
+    suspend fun dissolveRoom(room: Long, anyway: Boolean = false) = lock.withLock {
         val row = store.room(room) ?: error("no such room")
+        if (rooms.view(room)?.state?.owner != rooms.number(row)) throw NotAllowed()
+        farewell(rooms.lineage(room), anyway)
         if (!rooms.dissolve(row)) throw NotAllowed()
         probe.at(Step.ROOM_RECORD_SAVED)
         events.onRoomChanged(room)
@@ -1304,10 +1308,17 @@ class Engine(
      *
      * 새 방으로 이어진 이전 방이면 그 방과 더 오래된 방들만 지운다. 새 방에는 그대로 남는다.
      */
-    suspend fun leaveRoom(room: Long) {
+    suspend fun leaveRoom(room: Long, anyway: Boolean = false) {
         val left = online {
             val row = store.room(room) ?: return@online true
             val view = rooms.view(room)
+            if (view != null && store.successor(room) == null && view.state.owner == rooms.number(row) && rooms.number(row) in view.audience &&
+                !view.state.frozen && !view.state.dead && view.state.closed == null
+            ) {
+                return@online false
+            }
+            // 지우기 전에 알린다. 지운 뒤에는 이 방을 몰라 답하지 못한다.
+            if (!rooms.leaving(room)) farewell(rooms.lineage(room), anyway)
             // 이어진 방이 있으면 나가기 기록을 쓰지 않는다. 그 기록은 새 방의 명단에서도 나를 뺀다.
             if (view != null && store.successor(room) == null) {
                 val me = rooms.number(row)
@@ -1323,6 +1334,49 @@ class Engine(
             true
         }
         if (!left) throw NotAllowed()
+    }
+
+    /**
+     * [rows]의 방을 지우기 전에, 내가 들였는데 아직 연결되지 않은 사람에게 1대1 대화로 알린다([Rooms.farewells]). [only]를 주면 그 연락처에게만이다.
+     * 쪽지는 보낼 줄에 두지 않고 바로 보낸다. 서버가 받지 않았으면 폰에 남는 것이 없다. 지운 방의 번호가 쪽지로 남으면 안 된다.
+     * 못 보낸 사람이 있으면 [NotTold]. [anyway]면 보낼 수 있는 만큼만 보내고 넘어간다.
+     */
+    private suspend fun farewell(rows: List<RoomRow>, anyway: Boolean, only: Long? = null) {
+        val missed = ArrayList<String>()
+        for (f in rooms.farewells(rows, only)) {
+            val sent = link != null && try {
+                transmit(f.contact, Kind.ROOM_NOTE, randomId(Envelope.ID_SIZE), f.plain)
+            } catch (e: LinkLost) {
+                if (!anyway) throw e
+                false
+            }
+            if (!sent) missed += f.name
+        }
+        if (missed.isNotEmpty() && !anyway) throw NotTold(missed)
+    }
+
+    /**
+     * 연락처를 지우기 전에 볼 것: 이 연락처가 유일한 길인 방([ContactRooms.only])과, 내가 이 사람을 들였는데 아직 연결되지 않은 방([ContactRooms.pending]).
+     * 둘 다 비어 있으면 알릴 것이 없다.
+     */
+    suspend fun contactRooms(contact: Long): ContactRooms = lock.withLock {
+        ContactRooms(
+            rooms.relying(contact).map { RoomRef(it.id, it.name) },
+            rooms.farewells(store.rooms(), contact).map { RoomRef(it.room.id, it.room.name) }.distinctBy { it.id },
+        )
+    }
+
+    /**
+     * 내가 들였는데 아직 연결되지 않은 이 연락처에게, 지우기 전에 더 연결해 줄 수 없다고 알린다. 서버가 받았으면 true.
+     * 연락처를 지우면 그 앞으로 보낼 쪽지도 지워지므로, 받은 것을 확인한 뒤에 [removeContact]를 부른다.
+     */
+    suspend fun tellContact(contact: Long): Boolean = online {
+        try {
+            farewell(store.rooms(), anyway = false, only = contact)
+            true
+        } catch (_: NotTold) {
+            false
+        }
     }
 
     /**
@@ -1479,7 +1533,11 @@ class Engine(
         val since = store.meta("${LocalStore.ROOM_CLOSED}-${row.id}")?.let { ByteReader(it).i64() } ?: now
         val late = now - since > RESEND_MS
         if (rooms.leaving(row.id)) {
-            if (told || late) removeRoom(row.id)
+            if (told || late) {
+                // 넘기고 나갔거나 없앤 방을 뒤에서 지운다. 물어볼 사람이 없으므로 보낼 수 있는 만큼만 알린다.
+                farewell(rooms.lineage(row.id), anyway = true)
+                removeRoom(row.id)
+            }
         } else if (late) {
             for (m in store.roomMembers(row.id)) {
                 // 닫힌 뒤에 다시 온 초대로 맺은 연결은 그때부터 7일을 둔다. 그 사람에게 방이 닫힌 것을 알리는 길이다.
@@ -1543,6 +1601,7 @@ class Engine(
             probe.at(Step.ROOM_NOTE_APPLIED)
             if (rooms.moves != moves) probe.at(Step.ROOM_MOVED)
             if (applied.offer) events.onRoomInvite()
+            applied.shown?.let { events.onRoomChanged(it) }
             applied.room?.let { moved(it) }
         }
         acknowledge(p, mail, env)

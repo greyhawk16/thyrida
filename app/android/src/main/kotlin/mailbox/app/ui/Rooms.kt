@@ -52,6 +52,7 @@ import mailbox.core.RoomEvent
 import mailbox.core.RoomPerson
 import mailbox.core.RoomRole
 import mailbox.core.RoomText
+import mailbox.core.RoomWhy
 import mailbox.core.group.Rules
 import mailbox.core.Status
 import mailbox.core.cleanName
@@ -285,6 +286,15 @@ fun RoomInfoPage(view: View, session: Session, id: Long) {
                 else if (room.closed) ErrorNote(tr("방장이 이 방을 닫았어요. 새 방의 명단에 내가 없거나, 새 방을 아직 받지 못했어요."))
                 if (room.forked) ErrorNote(tr("이전 방의 방장이 방을 두 번 닫았어요. 다른 사람들은 다른 방으로 옮겨 갔을 수 있어요."))
                 room.previous?.let { previous -> InlineButton(tr("이전 방 보기")) { session.go(Page.RoomChat(previous)) } }
+                // 나를 초대한 사람이 1대1 대화로 알려 온 까닭. 방의 기록으로 확인된 것은 아니다.
+                val back = tr("다시 들어오려면 ① 먼저 이 방을 나가세요. ② 방장이나 부방장에게 다른 방법으로 연락해, 나를 내보낸 뒤 다시 초대해 달라고 하세요. 그 사람과 1대1 연락처가 아니면 먼저 1대1로 연결해야 해요.")
+                when (room.why) {
+                    RoomWhy.NONE -> {}
+                    RoomWhy.INVITER_ABSENT -> ErrorNote(tr("나를 초대한 사람이 이 방에 없어 연결해 줄 수 없다고 알려 왔어요.") + " " + back)
+                    RoomWhy.UNUSABLE -> ErrorNote(tr("나를 초대한 사람이 이 방은 더 쓸 수 없다고 알려 왔어요."))
+                    RoomWhy.INVITER_GONE -> ErrorNote(tr("나를 초대한 사람이 더 연결해 줄 수 없다고 알려 왔어요.") + " " + back)
+                    RoomWhy.OUT -> ErrorNote(tr("나를 초대한 사람이 내가 이 방에서 나가졌다고 알려 왔어요."))
+                }
                 if (room.noOne) ErrorNote(tr("하루가 지났는데 아직 아무와도 연결되지 않았어요. 나를 초대한 사람이 접속해야 이어져요."))
                 if (room.cutOff) ErrorNote(tr("이 방으로 옮겨 온 지 하루가 지났는데 아무와도 연결되지 않았어요. 방에서 내보내졌거나 방이 없어졌을 수 있어요."))
                 if (room.onlyInviter) ErrorNote(tr("하루가 지났는데 나를 초대한 사람하고만 연결돼 있어요. 다른 참여자와는 아직 글을 주고받을 수 없어요."))
@@ -387,6 +397,13 @@ fun RoomInfoPage(view: View, session: Session, id: Long) {
             else tr("남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요.") + if (room.previous != null) " " + tr("이어진 이전 방의 글도 함께 지워져요.") else "",
             if (gone) tr("지우기") else tr("나가기"), { leaving = false },
         ) { session.leaveRoom(id) }
+    }
+    view.notTold?.takeIf { it.room == id }?.let { ask ->
+        Confirm(
+            if (ask.dissolve) tr("그래도 없앨까요?") else tr("그래도 나갈까요?"),
+            tr("내가 초대했는데 아직 연결되지 않은 {0}님에게 알리지 못했어요. 이대로 하면 그 사람은 까닭을 모른 채 방에 들어오지 못할 수 있어요.", ask.names.joinToString(", ")),
+            if (ask.dissolve) tr("없애기") else tr("나가기"), session::dismissNotTold,
+        ) { if (ask.dissolve) session.dissolveRoom(id, anyway = true) else session.leaveRoom(id, anyway = true) }
     }
 }
 

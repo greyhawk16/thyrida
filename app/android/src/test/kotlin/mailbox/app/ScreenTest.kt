@@ -1327,6 +1327,30 @@ class ScreenTest {
     }
 
     @Test
+    fun removingOnlyWayToRoomAsksFirst() {
+        joinAndOpen()
+        meetFriend()
+        runBlocking { friend.createRoom("산악회", "지우개", true).also { friend.inviteToRoom(it, friend.contacts().single().id) } }
+        see("님이 보낸 방 초대")
+        tap("산악회")
+        field("방에서 쓸 내 이름").performTextInput("나무")
+        tap("들어가기")
+        compose.waitUntil(10_000) { friendRoom().members.singleOrNull()?.connected == true }
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        tap("지우")
+        tap("상대 확인")
+        compose.onNodeWithText("상대 지우기").performScrollTo().performClick()
+        see("지우님을 지울까요?")
+        tap("지우기")
+        // 이 방에서 나는 나를 초대한 지우하고만 연결돼 있다.
+        see("이 연락처는 '산악회' 방으로 가는 유일한 길이에요")
+        tap("지우고 방에서도 나가기")
+        see("상대와 대화를 지웠어요")
+        gone("산악회")
+        compose.onNodeWithText("지우").assertDoesNotExist()
+    }
+
+    @Test
     fun ownRoomIsManaged() {
         joinAndOpen()
         meetFriend()

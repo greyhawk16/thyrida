@@ -50,6 +50,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import mailbox.app.AlertService
 import mailbox.app.BuildConfig
+import mailbox.app.ContactAsk
 import mailbox.app.Language
 import mailbox.app.Page
 import mailbox.app.Person
@@ -357,9 +358,43 @@ fun PersonPage(view: View, session: Session, id: Long) {
     }
     if (removing) {
         Confirm(tr("{0}님을 지울까요?", c.name), tr("대화와 이름, 연결에 쓰는 열쇠를 모두 지워요. 되돌릴 수 없고, 다시 대화하려면 새로 연결해야 해요. 상대에게는 알리지 않아서, 상대가 보내는 메시지는 나에게 오지 않아요."), tr("지우기"), { removing = false }) {
-            session.removeContact(id)
+            session.removeContactChecked(id)
         }
     }
+    view.contactAsk?.takeIf { it.contact == id }?.let { ask -> ContactRooms(ask, session) }
+}
+
+/** 지우려는 연락처에 기대고 있는 방을 보여 주고 다시 묻는다. */
+@Composable
+private fun ContactRooms(ask: ContactAsk, session: Session) {
+    val text = if (ask.failed) {
+        tr("이 사람에게 더 연결해 줄 수 없다고 알리지 못했어요. 지우면 이 사람은 까닭을 모른 채 방에 들어오지 못할 수 있어요.")
+    } else {
+        (
+            ask.only.map { tr("이 연락처는 '{0}' 방으로 가는 유일한 길이에요. 지우면 그 방과 끊겨요.", it.name) } +
+                ask.pending.map { tr("이 사람은 '{0}' 방에 아직 연결되지 않았어요. 지우면 이 사람은 방에 들어오지 못할 수 있어요.", it.name) }
+            ).joinToString("\n\n")
+    }
+    AlertDialog(
+        onDismissRequest = session::dismissContactAsk,
+        title = { Text(if (ask.failed) tr("그래도 지울까요?") else tr("지우기 전에 확인해 주세요")) },
+        text = { Text(text) },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (ask.failed) {
+                    TextButton({ session.removeContactAsked(ask.leave, anyway = true) }) { Text(tr("그래도 지우기"), color = MaterialTheme.colorScheme.error) }
+                } else {
+                    if (ask.only.isNotEmpty()) {
+                        TextButton({ session.removeContactAsked(leave = true) }) { Text(tr("지우고 방에서도 나가기"), color = MaterialTheme.colorScheme.error) }
+                    }
+                    TextButton({ session.removeContactAsked(leave = false) }) {
+                        Text(if (ask.only.isNotEmpty()) tr("지우기만") else tr("지우기"), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(session::dismissContactAsk) { Text(tr("취소")) }
+            }
+        },
+    )
 }
 
 @Composable

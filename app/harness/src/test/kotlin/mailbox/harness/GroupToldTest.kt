@@ -1,0 +1,485 @@
+package mailbox.harness
+
+import kotlinx.coroutines.runBlocking
+import mailbox.core.Db
+import mailbox.core.LinkLost
+import mailbox.core.NotTold
+import mailbox.core.RoomWhy
+import mailbox.protocol.ByteWriter
+import mailbox.protocol.Id
+import mailbox.protocol.Request
+import mailbox.protocol.Response
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.RepeatedTest
+import org.junit.jupiter.api.Test
+import org.signal.libsignal.protocol.kdf.HKDF
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.exists
+import kotlin.io.path.readBytes
+
+/**
+ * 방에 막 들어온 사람에게는 방으로 가는 길이 자기를 들인 사람 하나뿐이다. 그 길이 끊겼을 때 들인 사람이 1대1 대화로 까닭을 알리는 것,
+ * 들인 사람이 방을 나가거나 지우기 전에 미리 알리는 것, 연락처를 지우기 전에 보여 줄 것, 그리고 끊긴 사람이 다시 들어오는 길.
+ */
+class GroupToldTest {
+    private val world = World(tempDir())
+    private val a = Phone(world, "a")
+    private val b = Phone(world, "b")
+    private val c = Phone(world, "c")
+    private val d = Phone(world, "d")
+    private val phones = listOf(a, b, c, d)
+    private val offline = HashSet<Phone>()
+    private var ra = 0L
+
+    @AfterEach
+    fun close() = world.close()
+
+    private suspend fun settle(rounds: Int = 6) = repeat(rounds) { phones.forEach { if (it !in offline) it.engine.sync() } }
+
+    private suspend fun pass(time: Long, unit: TimeUnit) {
+        world.now += unit.toMillis(time)
+        settle(8)
+    }
+
+    private suspend fun Phone.leave() {
+        engine.disconnect()
+        offline += this
+    }
+
+    private suspend fun Phone.back() {
+        offline -= this
+        connect()
+    }
+
+    private suspend fun Phone.hack(change: (Db) -> Unit) {
+        restart(offline = change)
+        connect()
+    }
+
+    private fun <T> Phone.rows(sql: String, read: (mailbox.core.Row) -> T): List<T> = JdbcDb(world.dir.resolve("$name.db"), durable = false).use { it.query(sql, row = read) }
+    private fun Phone.count(sql: String): Long = rows(sql) { it.long(0) }.single()
+    private fun Phone.links(): Long = count("SELECT count(*) FROM contact WHERE room_member IS NOT NULL AND mailbox IS NOT NULL")
+    private fun Phone.moved(): Long = count("SELECT count(*) FROM room WHERE previous IS NOT NULL")
+    private fun Phone.top(): Long = count("SELECT max(id) FROM room")
+    private suspend fun Phone.room(id: Long) = engine.rooms().single { it.id == id }
+    private suspend fun Phone.who(room: Long, name: String): Long = room(room).members.single { it.name == name }.id
+    private suspend fun Phone.why(): RoomWhy = room(top()).why
+
+    /** 들인 사람이 알려 온 까닭을 적어 둔 수. 화면에 띄우는지와 상관없이 센다. */
+    private fun Phone.whys(): Long = count("SELECT count(*) FROM meta WHERE k LIKE 'room-why-%'")
+    private fun Phone.number(): ByteArray = rows("SELECT number FROM room ORDER BY id LIMIT 1") { it.blob(0) }.single()
+
+    private suspend fun admit(host: Phone, room: Long, guest: Phone): Long {
+        host.engine.inviteToRoom(room, host.id(guest.name))
+        guest.engine.sync()
+        return guest.engine.acceptRoomInvite(guest.engine.roomInvites().first().id, "방", guest.name.uppercase()).also { settle() }
+    }
+
+    /** 초대의 비밀에서 나오는, 만든 쪽이 인사를 받는 우편함. */
+    private fun toHost(secret: ByteArray) = Id(HKDF.deriveSecrets(secret, "mailbox-invite-v1".toByteArray(), 128).copyOfRange(32, 64))
+
+    /** 서버에서 우편함 [box]에 든 것을 모두 꺼내 지운다. 보관 기간이 지나 사라진 것과 같다. */
+    private suspend fun lose(box: Id) {
+        val x = Phone(world, "x${world.now}${box.bytes[0]}")
+        x.connect()
+        x.wire.request(Request.Listen(listOf(box)))
+        val mails = (x.wire.request(Request.Fetch(box, emptyList())) as Response.Mails).mails
+        for (m in mails) x.wire.request(Request.Delete(box, m.id))
+        x.engine.disconnect()
+    }
+
+    /** [host]가 b를 방에 들였지만 b와의 첫 인사는 서버에서 사라졌다. b는 방의 기록도 연결도 없다. */
+    private suspend fun strandB(host: Phone, room: Long) {
+        host.engine.inviteToRoom(room, host.id("b"))
+        b.engine.sync()
+        b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "방", "B")
+        b.engine.sync()
+        host.engine.sync()
+        lose(toHost(b.rows("SELECT secret FROM invite WHERE state != 'DONE' AND room_member IS NOT NULL") { it.blob(0) }.single()))
+        settle()
+        assertEquals(0L, b.links())
+        assertFalse(b.room(b.top()).joined)
+    }
+
+    /** 방장 a가 c를 들이고 b도 들였지만 b는 끊겼다. */
+    private suspend fun lost() {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += d
+        for (p in listOf(b, c)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        admit(a, ra, c)
+        strandB(a, ra)
+    }
+
+    /** 방장 c가 a를 들여 부방장으로 삼고, a가 b를 들였지만 b는 끊겼다. */
+    private suspend fun lostByVice() {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += d
+        link(c, a)
+        link(a, b)
+        val rc = c.engine.createRoom("모임", "C", true)
+        admit(c, rc, a)
+        c.engine.setVice(rc, c.who(rc, "A"), true)
+        settle()
+        ra = a.top()
+        strandB(a, ra)
+    }
+
+    /** b의 초대가 7일째에 끝나 b가 다시 보내고, 그 뒤 몇 시간이 지난다. */
+    private suspend fun resent(days: Int = 7) {
+        repeat(days) { pass(1, TimeUnit.DAYS) }
+        repeat(3) { pass(70, TimeUnit.MINUTES) }
+    }
+
+    /** 고친 앱이 보내는 방 상태 쪽지. 8은 방의 쪽지 가운데 "방 상태", 12는 방의 쪽지라는 종류다. */
+    private suspend fun stateNote(from: Phone, to: Phone, room: ByteArray, reason: Int) {
+        val contact = from.id(to.name)
+        from.hack { db -> db.run("INSERT INTO note(id, contact, kind, plain) VALUES(randomblob(16), ?, ?, ?)", contact, 12L, ByteWriter().u8(8).raw(room).u8(reason).done()) }
+        repeat(2) { listOf(from, to).forEach { it.engine.sync() } }
+    }
+
+    /** 고친 앱이 보내는 "다시 연결해 달라". 7은 그 쪽지의 번호다. */
+    private suspend fun retryNote(from: Phone, to: Phone, fill: Int) {
+        val contact = from.id(to.name)
+        val room = from.number()
+        from.hack { db ->
+            db.run("INSERT INTO note(id, contact, kind, plain) VALUES(randomblob(16), ?, ?, ?)", contact, 12L, ByteWriter().u8(7).raw(room).raw(ByteArray(32) { fill.toByte() }).i64(world.now).done())
+        }
+        repeat(2) { listOf(from, to).forEach { it.engine.sync() } }
+    }
+
+    /** DB 파일과 그 옆의 WAL, 색인 파일을 통째로 읽는다. */
+    private fun Phone.disk(): String = listOf("", "-wal", "-shm").map { world.dir.resolve("$name.db$it") }.filter { it.exists() }
+        .joinToString("") { String(it.readBytes(), Charsets.ISO_8859_1) }
+
+    /** 방 번호를 8바이트씩 자른 조각 가운데 이 폰의 파일에 남은 수. 앱이 켜져 있을 때와 끈 뒤를 모두 본다. */
+    private suspend fun Phone.traces(number: ByteArray): Int {
+        val pieces = (0..number.size - 8 step 8).map { String(number.copyOfRange(it, it + 8), Charsets.ISO_8859_1) }
+        val running = disk()
+        restart(offline = {})
+        val stopped = disk()
+        connect()
+        return pieces.count { it in running || it in stopped }
+    }
+
+    // 1. 들어줄 수 없을 때의 쪽지
+
+    @RepeatedTest(2)
+    @DisplayName("방이 이어졌는데 들인 사람은 새 방에 없으면, 들어온 사람은 새 방으로 옮긴 뒤 그 까닭을 본다. 방의 상태는 바뀌지 않는다")
+    fun inviterAbsent() = runBlocking {
+        lost()
+        pass(3, TimeUnit.DAYS)
+        a.engine.handOverRoom(ra, a.who(ra, "C"), true)
+        settle(8)
+        assertEquals(0L, b.moved())
+        assertEquals(0L, b.whys())
+        resent(4)
+        assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
+        val room = b.room(b.top())
+        assertEquals(RoomWhy.INVITER_ABSENT, room.why)
+        assertTrue(room.joined && !room.closed && !room.dissolved && !room.broken)
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @Test
+    @DisplayName("들인 사람이 새 방의 명단에 있으면 그 쪽지는 나가지 않는다")
+    fun inviterPresent() = runBlocking {
+        lost()
+        pass(3, TimeUnit.DAYS)
+        a.engine.handOverRoom(ra, a.who(ra, "C"), false)
+        settle(8)
+        resent(4)
+        assertEquals(1L, b.moved())
+        assertEquals(0L, b.whys())
+        assertEquals(RoomWhy.NONE, b.why())
+    }
+
+    @Test
+    @DisplayName("들인 사람이 아닌 연락처가 보낸 쪽지, 모르는 방 번호, 모르는 까닭 번호는 버린다")
+    fun noteChecked() = runBlocking {
+        lost()
+        link(b, c)
+        val number = b.number()
+        stateNote(c, b, number, 3)
+        assertEquals(0L, b.whys(), "들인 사람이 아닌 연락처의 것을 받았다")
+        stateNote(a, b, ByteArray(number.size) { 9 }, 3)
+        assertEquals(0L, b.whys(), "모르는 방의 것을 받았다")
+        for (reason in listOf(0, 5, 255)) stateNote(a, b, number, reason)
+        assertEquals(0L, b.whys(), "모르는 까닭을 받았다")
+        assertEquals(RoomWhy.NONE, b.why())
+        stateNote(a, b, number, 3)
+        assertEquals(RoomWhy.INVITER_GONE, b.why())
+        assertFalse(b.room(b.top()).joined)
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @Test
+    @DisplayName("들어온 방이 깨졌으면 방을 더 쓸 수 없다고 알리고, 연결해서 기록으로도 알린다")
+    fun brokenFirst() = runBlocking {
+        lost()
+        a.engine.muteInRoom(ra, a.who(ra, "C"), true)
+        settle()
+        // 고친 앱: 방장이 방금 쓴 기록을 지우고 같은 순번에 다른 기록을 쓴다.
+        a.hack { db ->
+            db.run("DELETE FROM room_record WHERE rowid = (SELECT max(rowid) FROM room_record)")
+            db.run("DELETE FROM room_known")
+        }
+        a.engine.muteRoom(ra, true)
+        a.engine.openRoom(ra)
+        a.engine.sendToRoom(ra, "깨진 줄 모르고 쓴 글")
+        settle()
+        assertTrue(a.room(ra).broken)
+        assertEquals(0L, b.whys())
+        resent()
+        assertEquals(1L, b.whys(), "까닭을 받지 못했다")
+        // 깨진 방에서도 다시 온 초대는 받는다. 그 연결로 기록이 가서 들어온 사람도 방이 깨진 것을 기록으로 안다.
+        assertEquals(1L, b.links())
+        assertTrue(b.room(b.top()).broken)
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @Test
+    @DisplayName("까닭은 내가 들인 사람의 청에만, 하루에 한 번만 알린다")
+    fun noteLimited() = runBlocking {
+        lostByVice()
+        link(b, c)
+        val sent = "SELECT count(*) FROM note WHERE hex(substr(plain, 1, 1)) = '08'"
+        // 방장 c가 방을 없앤다. a의 폰에는 없어진 방이 남아 있다.
+        c.engine.dissolveRoom(c.top(), anyway = true)
+        settle()
+        assertTrue(a.room(ra).dissolved)
+        assertEquals(0L, b.whys())
+        // 고친 앱: b가 자기를 들이지 않은 c에게 청한다. c는 답하지 않는다.
+        suspend fun ask(to: Phone, fill: Int) {
+            val contact = b.id(to.name)
+            val room = b.number()
+            b.hack { db ->
+                db.run("INSERT INTO note(id, contact, kind, plain) VALUES(randomblob(16), ?, ?, ?)", contact, 12L, ByteWriter().u8(7).raw(room).raw(ByteArray(32) { fill.toByte() }).i64(world.now).done())
+            }
+            b.engine.sync()
+            to.engine.sync()
+        }
+        ask(c, 1)
+        assertEquals(0L, c.count(sent), "들이지 않은 사람의 청에 답했다")
+        ask(a, 2)
+        assertEquals(1L, a.count(sent))
+        settle()
+        assertEquals(RoomWhy.UNUSABLE, b.why())
+        assertEquals(0L, a.count(sent))
+        // 같은 날 다시 청하면 답하지 않는다.
+        ask(a, 3)
+        assertEquals(0L, a.count(sent), "하루에 두 번 답했다")
+        world.now += TimeUnit.HOURS.toMillis(25)
+        ask(a, 4)
+        assertEquals(1L, a.count(sent))
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    // 2. 나가거나 지울 때 미리 알림
+
+    @Test
+    @DisplayName("들인 사람이 방을 나가면 아직 연결되지 않은 사람에게 알린다. 그 사람 앞으로 된 초대 줄과 연결 줄이 없어도 알린다. 연결된 사람에게는 보내지 않는다")
+    fun toldOnLeave() = runBlocking {
+        lostByVice()
+        val number = a.number()
+        b.leave()
+        repeat(8) { pass(1, TimeUnit.DAYS) }
+        // a의 폰에 b 앞으로 된 초대 줄과 연결 줄이 하나도 없어도 알린다. 누구를 들였는지는 방의 기록으로 안다.
+        a.hack { db ->
+            db.run("DELETE FROM invite")
+            db.run("DELETE FROM session WHERE contact IN (SELECT id FROM contact WHERE room_member IN (SELECT id FROM room_member WHERE name = 'B'))")
+            db.run("DELETE FROM contact WHERE room_member IN (SELECT id FROM room_member WHERE name = 'B')")
+        }
+        a.engine.leaveRoom(ra)
+        assertEquals(0L, a.count("SELECT count(*) FROM room"))
+        assertEquals(0L, a.count("SELECT count(*) FROM note"))
+        assertEquals(0, a.traces(number), "지운 방의 번호가 파일에 남았다")
+        b.back()
+        settle()
+        assertEquals(RoomWhy.INVITER_GONE, b.why())
+        assertEquals(0L, c.whys())
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @Test
+    @DisplayName("방장이 방을 없애면 아직 연결되지 않은 사람에게 알린다. 이미 내보낸 사람에게는 방에 없다는 것만 알린다")
+    fun toldOnDissolve() = runBlocking {
+        lost()
+        link(a, d.also { offline -= it; it.connect() })
+        a.engine.inviteToRoom(ra, a.id("d"))
+        d.engine.sync()
+        d.engine.acceptRoomInvite(d.engine.roomInvites().single().id, "방", "D")
+        d.engine.sync()
+        a.engine.sync()
+        lose(toHost(d.rows("SELECT secret FROM invite WHERE state != 'DONE' AND room_member IS NOT NULL") { it.blob(0) }.single()))
+        settle()
+        a.engine.removeFromRoom(ra, a.who(ra, "D"))
+        settle()
+        val number = a.number()
+        a.engine.dissolveRoom(ra)
+        settle()
+        assertEquals(RoomWhy.INVITER_GONE, b.why())
+        assertEquals(RoomWhy.OUT, d.why())
+        assertEquals(0L, c.whys())
+        // 알리지 못한 사람이 있으면 방을 7일 뒤에 지운다. 그사이 b가 초대를 다시 보내면 방을 더 쓸 수 없다고 답한다.
+        repeat(8) { pass(1, TimeUnit.DAYS) }
+        assertTrue(b.why() in listOf(RoomWhy.INVITER_GONE, RoomWhy.UNUSABLE))
+        assertEquals(RoomWhy.OUT, d.why())
+        assertEquals(0L, a.count("SELECT count(*) FROM room"))
+        assertEquals(0, a.traces(number), "지운 방의 번호가 파일에 남았다")
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @Test
+    @DisplayName("새 방에는 남은 채 닫힌 예전 방만 지울 때도 알린다")
+    fun toldOnDroppingOld() = runBlocking {
+        lost()
+        a.engine.handOverRoom(ra, a.who(ra, "C"), false)
+        settle(8)
+        assertEquals(1L, a.moved())
+        a.engine.leaveRoom(ra)
+        assertEquals(1L, a.count("SELECT count(*) FROM room"))
+        settle()
+        assertEquals(RoomWhy.INVITER_GONE, b.why())
+        assertEquals(0L, c.whys())
+    }
+
+    @Test
+    @DisplayName("알리지 못했으면 지우지 않고 묻는다. 그래도 하겠다고 하면 지우고, 폰에 방의 번호가 남지 않는다")
+    fun notToldAsks() = runBlocking {
+        lost()
+        val number = a.number()
+        a.leave()
+        val asked = try {
+            a.engine.dissolveRoom(ra)
+            null
+        } catch (e: NotTold) {
+            e.names
+        }
+        assertEquals(listOf("B"), asked)
+        assertFalse(a.room(ra).dissolved)
+        a.engine.dissolveRoom(ra, anyway = true)
+        a.back()
+        settle()
+        assertEquals(0L, b.whys())
+        repeat(8) { pass(1, TimeUnit.DAYS) }
+        assertEquals(0L, a.count("SELECT count(*) FROM room"))
+        assertEquals(0, a.traces(number), "지운 방의 번호가 파일에 남았다")
+    }
+
+    @Test
+    @DisplayName("안내가 떠 있어도 들어온 사람은 초대를 다시 보내고, 실제로 연결되면 안내가 사라진다")
+    fun clearedWhenLinked() = runBlocking {
+        lost()
+        assertTrue(a.engine.tellContact(a.id("b")))
+        settle()
+        assertEquals(RoomWhy.INVITER_GONE, b.why())
+        resent()
+        assertEquals(2L, b.links())
+        assertEquals(RoomWhy.NONE, b.why())
+    }
+
+    // 3. 연락처를 지우기 전에 알림
+
+    @Test
+    @DisplayName("연락처를 지우기 전에, 그 연락처가 유일한 길인 방과 내가 들였는데 아직 연결되지 않은 방을 알려 준다")
+    fun contactRooms() = runBlocking {
+        lost()
+        link(b, c)
+        val mine = b.engine.contactRooms(b.id("a"))
+        assertEquals(listOf(b.top()), mine.only.map { it.id })
+        assertEquals(emptyList<Long>(), mine.pending.map { it.id })
+        val theirs = a.engine.contactRooms(a.id("b"))
+        assertEquals(emptyList<Long>(), theirs.only.map { it.id })
+        assertEquals(listOf(ra), theirs.pending.map { it.id })
+        // 기대는 방이 없는 연락처.
+        for (rooms in listOf(a.engine.contactRooms(a.id("c")), b.engine.contactRooms(b.id("c")))) {
+            assertEquals(0, rooms.only.size + rooms.pending.size)
+        }
+        // 들인 쪽이 지울 때: 서버가 쪽지를 받은 뒤에 지운다.
+        assertTrue(a.engine.tellContact(a.id("b")))
+        a.engine.removeContact(a.id("b"))
+        settle()
+        assertEquals(RoomWhy.INVITER_GONE, b.why())
+        // 들어온 쪽이 "지우고 방에서도 나가기"를 고른다.
+        b.engine.leaveRoom(b.top())
+        b.engine.removeContact(b.id("a"))
+        assertEquals(0L, b.count("SELECT count(*) FROM room"))
+        assertEquals(1L, b.count("SELECT count(*) FROM contact"))
+    }
+
+    @Test
+    @DisplayName("연결이 끊겨 알리지 못하면 연락처를 지우기 전에 그렇게 알려 준다")
+    fun contactNotTold() = runBlocking {
+        lost()
+        a.leave()
+        val failed = try {
+            a.engine.tellContact(a.id("b"))
+            false
+        } catch (_: LinkLost) {
+            true
+        }
+        assertTrue(failed)
+        assertEquals(0L, a.count("SELECT count(*) FROM note"))
+    }
+
+    // 4. 다시 들어오는 길
+
+    @RepeatedTest(2)
+    @DisplayName("끊긴 사람이 방을 나가고, 방장이 내보낸 뒤 다시 초대하면 방장과도 다른 사람과도 연결된다")
+    fun wayBack() = runBlocking {
+        lost()
+        pass(1, TimeUnit.DAYS)
+        // 연결이 없으므로 방은 그 자리에서 지워진다.
+        b.engine.leaveRoom(b.top())
+        assertEquals(0L, b.count("SELECT count(*) FROM room"))
+        a.engine.removeFromRoom(ra, a.who(ra, "B"))
+        settle()
+        a.engine.inviteToRoom(ra, a.id("b"))
+        settle()
+        b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "방", "B")
+        settle(8)
+        repeat(3) { pass(70, TimeUnit.MINUTES) }
+        // 방장 쪽에 b의 줄이 둘이다. 예전 줄에 남은 것이 새 연결을 막지 않는다.
+        assertEquals(2L, a.count("SELECT count(*) FROM room_member WHERE name = 'B'"))
+        assertTrue(b.room(b.top()).joined)
+        assertEquals(2L, b.links(), "방장과 다른 사람 둘 다와 연결되지 않았다")
+        val toB = "SELECT count(*) FROM contact WHERE mailbox IS NOT NULL AND room_member IN (SELECT id FROM room_member WHERE name = 'B')"
+        assertEquals(1L, a.count(toB))
+        assertEquals(1L, c.count(toB))
+        b.engine.openRoom(b.top())
+        b.engine.sendToRoom(b.top(), "돌아왔다")
+        settle()
+        for (p in listOf(a, c)) assertEquals(1, p.roomMessages.count { it.text == "돌아왔다" })
+        // 다시 들어온 사람에게는 예전 번호로 "방에 없다"고 알리지 않는다.
+        assertEquals(emptyList<Long>(), a.engine.contactRooms(a.id("b")).pending.map { it.id })
+        assertEquals(0, phones.sumOf { it.undecryptable })
+        assertEquals(0, phones.sumOf { it.conflicts })
+    }
+
+    @Test
+    @DisplayName("끊긴 사람이 방을 나가기 전에 새 초대가 먼저 오면 거절을 돌려주어, 나간 뒤에 방장이 바로 다시 초대할 수 있다")
+    fun inviteFirst() = runBlocking {
+        lost()
+        a.engine.removeFromRoom(ra, a.who(ra, "B"))
+        settle()
+        a.engine.inviteToRoom(ra, a.id("b"))
+        assertFalse(a.id("b") in a.engine.roomCandidates(ra))
+        settle()
+        assertEquals(0, b.engine.roomInvites().size)
+        assertTrue(a.id("b") in a.engine.roomCandidates(ra), "7일 동안 다시 초대하지 못한다")
+        b.engine.leaveRoom(b.top())
+        a.engine.inviteToRoom(ra, a.id("b"))
+        settle()
+        b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "방", "B")
+        settle(8)
+        repeat(3) { pass(70, TimeUnit.MINUTES) }
+        assertTrue(b.room(b.top()).joined)
+        assertEquals(2L, b.links())
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+}

@@ -33,11 +33,13 @@ import mailbox.core.LinkLost
 import mailbox.core.Message
 import mailbox.core.NoRoom
 import mailbox.core.NotAllowed
+import mailbox.core.NotTold
 import mailbox.core.OutboxFull
 import mailbox.core.PasswordChange
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
 import mailbox.core.Room
+import mailbox.core.RoomRef
 import mailbox.core.RoomInvite
 import mailbox.core.RoomText
 import mailbox.core.RoomsFull
@@ -92,6 +94,14 @@ class UnsureFile(val contact: Long, val name: String, val data: ByteArray)
 class Person(val contact: Contact, val lastTime: Long?, val unread: Int)
 
 /** 잠금이 풀린 동안의 화면 내용. 메모리에만 있다. */
+class NotToldAsk(val room: Long, val names: List<String>, val dissolve: Boolean)
+
+/**
+ * [only]는 이 연락처가 유일한 길인 방, [pending]은 내가 이 사람을 들였는데 아직 연결되지 않은 방이다.
+ * [failed]면 그 사람에게 알리지 못했다. [leave]는 그때 고른 것이다.
+ */
+data class ContactAsk(val contact: Long, val only: List<RoomRef>, val pending: List<RoomRef>, val failed: Boolean = false, val leave: Boolean = false)
+
 data class View(
     val online: Boolean = false,
     /** 처음 연결해 목록을 받기 전에는 비어 있는 것과 구별한다. */
@@ -127,6 +137,10 @@ data class View(
     val roomTexts: List<RoomText> = emptyList(),
     /** 지금 보는 방에 초대할 수 있는 연락처. */
     val candidates: List<Long> = emptyList(),
+    /** 방을 나가거나 없애려는데, 내가 들였고 아직 연결되지 않은 사람에게 알리지 못했다. 그래도 할지 묻는다. */
+    val notTold: NotToldAsk? = null,
+    /** 지우려는 연락처에 기대고 있는 방이 있다. 지우기 전에 보여 준다. */
+    val contactAsk: ContactAsk? = null,
 ) {
     val page: Page get() = pages.last()
     fun room(id: Long): Room? = rooms.find { it.id == id }
@@ -425,7 +439,15 @@ class Session(
     fun allowVices(room: Long, on: Boolean) = manage { engine.allowVices(room, on) }
     fun handOverRoom(room: Long, member: Long, leave: Boolean) = manage { engine.handOverRoom(room, member, leave) }
     fun cancelHandOver(room: Long) = manage { engine.cancelHandOver(room) }
-    fun dissolveRoom(room: Long) = manage { engine.dissolveRoom(room) }
+    fun dissolveRoom(room: Long, anyway: Boolean = false) = manage {
+        try {
+            engine.dissolveRoom(room, anyway)
+        } catch (e: NotTold) {
+            state.update { it.copy(notTold = NotToldAsk(room, e.names, dissolve = true)) }
+        }
+    }
+
+    fun dismissNotTold() = state.update { it.copy(notTold = null) }
     fun dismissRoomNotice(room: Long) = act { engine.dismissRoomNotice(room) }
 
     /** 이 방에 남은 사람들을 새 방에 초대하고 그 방을 연다. */
@@ -436,13 +458,15 @@ class Session(
     }
 
     /** 방에서 나가고 이 폰과 보관함에서 지운다. 이미 나온 방이면 지우기만 한다. */
-    fun leaveRoom(room: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")) {
+    fun leaveRoom(room: Long, anyway: Boolean = false) = act(tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")) {
         try {
-            engine.leaveRoom(room)
+            engine.leaveRoom(room, anyway)
             state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomChat(room) && it != Page.RoomInfo(room) && it != Page.RoomAdd(room) }, roomTexts = emptyList()) }
             followPage()
         } catch (_: NotAllowed) {
             notify(tr("방장은 그냥 나갈 수 없어요. 방장을 넘기거나 방을 없애야 해요."))
+        } catch (e: NotTold) {
+            state.update { it.copy(notTold = NotToldAsk(room, e.names, dissolve = false)) }
         }
     }
 
@@ -566,6 +590,45 @@ class Session(
     fun deleteConversation(contact: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 이어서 지워요.")) {
         engine.deleteConversation(contact)
         notify(tr("서버에서 삭제됨"))
+    }
+
+    /** 연락처를 지운다. 이 연락처에 기대고 있는 방이 있으면 지우지 않고 먼저 보여 준다([View.contactAsk]). */
+    fun removeContactChecked(contact: Long) = act {
+        val rooms = engine.contactRooms(contact)
+        if (rooms.only.isEmpty() && rooms.pending.isEmpty()) removeContact(contact)
+        else state.update { it.copy(contactAsk = ContactAsk(contact, rooms.only, rooms.pending)) }
+    }
+
+    fun dismissContactAsk() = state.update { it.copy(contactAsk = null) }
+
+    /**
+     * 보여 준 것을 보고도 지우기로 했다. 내가 들인 사람이면 더 연결해 줄 수 없다고 먼저 알리고, 서버가 받은 뒤에 지운다.
+     * 알리지 못했으면 지우지 않고 그렇게 말한다. [anyway]면 알리지 않고 지운다. [leave]면 이 연락처가 유일한 길인 방에서도 나간다.
+     */
+    fun removeContactAsked(leave: Boolean, anyway: Boolean = false) = act(null) {
+        val ask = state.value.contactAsk ?: return@act
+        if (ask.pending.isNotEmpty() && !anyway) {
+            val told = try {
+                engine.tellContact(ask.contact)
+            } catch (_: LinkLost) {
+                false
+            }
+            if (!told) {
+                state.update { it.copy(contactAsk = ask.copy(failed = true, leave = leave)) }
+                return@act
+            }
+        }
+        state.update { it.copy(contactAsk = null) }
+        if (leave) {
+            for (room in ask.only) {
+                try {
+                    engine.leaveRoom(room.id, anyway = true)
+                } catch (_: NotAllowed) {
+                    // 방장인 방은 나갈 수 없다. 그대로 둔다.
+                }
+            }
+        }
+        removeContact(ask.contact)
     }
 
     fun removeContact(contact: Long) {
