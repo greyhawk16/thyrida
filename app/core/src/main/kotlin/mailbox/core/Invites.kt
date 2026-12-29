@@ -110,12 +110,13 @@ internal class Invites(
     )
 
     /**
-     * 인사만 보내고 답을 받지 못한 초대를, 같은 참여자가 더 나중에 서명한 초대로 바꾼다. 만든 쪽은 답이 없는 초대를 7일 뒤에 거두고
-     * 새로 만들므로, 예전 것을 붙들고 있으면 새것을 영영 받지 못한다. 반쯤 만든 연결도 함께 지운다. 반드시 [Db.tx] 안에서 부른다.
+     * 소개만 받았거나 인사만 보내고 답을 받지 못한 초대를, 같은 참여자가 더 나중에 서명한 초대로 바꾼다. 만든 쪽은 답이 없는 초대를
+     * 7일 뒤에 거두고 새로 만들므로, 예전 것을 붙들고 있으면 새것을 영영 받지 못한다. 인사를 보냈으면 반쯤 만든 연결도 함께 지운다.
+     * 반드시 [Db.tx] 안에서 부른다.
      */
     fun replace(old: InviteRow, invite: Invite, name: String, signedAt: Long) {
-        check(old.state == InviteState.GREETED && old.room != null)
-        store.removePeer(old.contact!!)
+        check((old.state == InviteState.WAITING || old.state == InviteState.GREETED) && old.room != null)
+        if (old.state == InviteState.GREETED) store.removePeer(old.contact!!)
         store.removeInvite(old.id)
         guest(invite, name, old.room, old.roomMember, signedAt)
     }
@@ -299,7 +300,9 @@ internal class Invites(
     private fun roomGuest(row: InviteRow, identity: IdentityKey?): RoomMember? {
         val key = identity?.serialize() ?: return null
         val room = store.room(row.room!!) ?: return null
-        val member = store.roomMembers(room.id).find { it.identity?.contentEquals(key) == true }
+        // 내보내졌다가 다시 들어온 사람은 번호만 새것이고 신원 키는 같아서 줄이 둘이다. 이 초대를 준 줄을 고르고, 없으면 나중 줄이다.
+        val same = store.roomMembers(room.id).filter { it.identity?.contentEquals(key) == true }
+        val member = same.find { it.id == row.roomMember } ?: same.lastOrNull()
             ?: return RoomMember(0, room.id, Id(ByteArray(0)), null, "")
         if (row.roomMember != null && row.roomMember != member.id) return null
         val existing = store.connection(member.id) ?: return member
@@ -319,6 +322,11 @@ internal class Invites(
             store.setPeerAddress(contact, theirs.first, theirs.second)
             store.finishInvite(row.id, sha256(row.secret))
             if (row.roomMember != null) {
+                // 이 참여자에게 주려고 내가 따로 만들어 둔 초대는 이제 쓸 일이 없다. 두 길로 함께 연결하던 짝에서 생긴다.
+                for (other in store.invites()) {
+                    if (other.id != row.id && other.roomMember == row.roomMember && other.state == InviteState.OFFERED) store.removeInvite(other.id)
+                }
+                store.removeMyIntros(row.roomMember)
                 store.setMeta("${LocalStore.ROOM_RELAYED}-${row.roomMember}", null)
                 // 답을 받았다는 것을 상대가 알아야 답을 다시 넣기를 그만둔다. 방의 연결로 한 번은 보낸다([Rooms.syncFor]).
                 store.setMeta("${LocalStore.ROOM_GREET}-$contact", ByteArray(1))

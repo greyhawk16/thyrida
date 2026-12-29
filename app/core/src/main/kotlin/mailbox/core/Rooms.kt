@@ -462,15 +462,16 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         store.addRoomRecord(room.id, record.hash, wire)
         val added = store.addRoomMember(room.id, note.member, identity.serialize(), note.name, clock())
         // 그가 보낸 초대는 내가 쓴다. 방의 다른 사람과는 명단을 받은 그와 그 사람들이 짝마다 잠긴 초대를 만들어 연결한다([repair]).
-        // 이 짝은 늘 그가 1대1 대화로 보낸 초대로 연결한다. 내가 따로 만들면 서로의 초대를 기다리며 엇갈린다.
+        // 이 짝은 먼저 그가 1대1 대화로 보낸 초대로 연결한다. 7일이 지나도 안 되면 다른 짝처럼 번호가 큰 쪽이 만든다.
         invites.guest(Invite(note.secret, fingerprint(identity)), note.name, room.id, added)
-        store.setMeta("${LocalStore.ROOM_ADMITTED}-$added", ByteArray(1))
         return room.id
     }
 
     /**
      * 내가 들인 사람이 초대를 다시 보냈다. 처음 것으로 한 인사가 서버에서 사라졌거나 내가 그 초대를 쓰기 전에 끝났다.
-     * 연결됐으면 받지 않는다. 인사만 보낸 채면 더 나중 것일 때 바꾸고, 가진 것이 없으면 이것으로 시작한다.
+     * 보낸 연락처의 신원 키가 이 방 참여자의 명함과 같고, 그 사람이 지금 참여자이고, 그 사람을 들이는 기록을 내가 이 방에 썼을 때만 받는다.
+     * 이어 만든 방에는 들이는 기록이 없으므로 받지 않는다. 거기서는 모두 보통 짝이다([repair]).
+     * 받는 것은 하루에 한 번이다. 연달아 보내 그때마다 인사를 다시 하게 만들지 못한다.
      */
     private fun retry(p: Peer, note: Note.Retry): Long? {
         val room = store.roomByNumber(note.room) ?: return null
@@ -479,16 +480,41 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val identity = store.peerIdentity(p.id) ?: return null
         val key = identity.serialize()
         val member = store.roomMembers(room.id).find { it.number in view.audience && it.identity?.contentEquals(key) == true } ?: return null
-        if (store.meta("${LocalStore.ROOM_ADMITTED}-${member.id}") == null || store.connection(member.id)?.mailbox != null) return null
-        val row = store.invites().find { it.room == room.id && it.roomMember == member.id && it.state != InviteState.DONE }
-        val invite = Invite(note.secret, fingerprint(identity))
-        when {
-            row == null && store.connection(member.id) == null -> if (spare() < 2) return null else invites.guest(invite, member.name, room.id, member.id, note.time)
-            row?.state == InviteState.GREETED && !row.secret.contentEquals(note.secret) && note.time > (row.signedAt ?: 0) ->
-                invites.replace(row, invite, member.name, note.time)
-            else -> return null
-        }
+        if (!admitted(view, number(room), member)) return null
+        val stamp = "${LocalStore.ROOM_RETRIED}-${member.id}"
+        val now = clock()
+        if (store.meta(stamp)?.let { now - ByteReader(it).i64() < Engine.DAY_MS } == true) return null
+        if (!take(room, member, identity, note.secret, note.time)) return null
+        store.setMeta(stamp, ByteWriter().i64(now).done())
         return room.id
+    }
+
+    /** [m]을 이 방에 들이는 기록을 [me]가 썼는지. 이어 만든 방의 첫 명단에 있는 사람은 아무도 들이지 않은 것으로 본다. */
+    private fun admitted(view: View, me: Id, m: RoomMember): Boolean = view.state.members[m.number]?.let { it.act is Add && it.writer == me } == true
+
+    /**
+     * 참여자 [about]이 만든 것이 확인된 초대로 연결을 시작하거나, 받아 둔 초대를 더 나중 것으로 바꾼다. 했으면 true.
+     * 누가 누구를 들였는지는 가리지 않는다. 내가 그 사람에게 줄 초대를 따로 만들어 두었어도 받는다.
+     * 둘이 서로의 초대로 동시에 연결하게 되면 번호가 큰 쪽이 만든 것만 남는다([Invites]).
+     * 견주는 것은 이 방에서 그 사람 앞으로 받아 둔 줄뿐이다. 닫힌 방의 줄은 그 방의 것으로 남는다.
+     * 반드시 [Db.tx] 안에서 부른다.
+     */
+    private fun take(room: RoomRow, about: RoomMember, identity: IdentityKey, secret: ByteArray, time: Long): Boolean {
+        if (store.connection(about.id)?.mailbox != null) return false
+        val held = store.invites().find { it.room == room.id && it.roomMember == about.id && (it.state == InviteState.WAITING || it.state == InviteState.GREETED) }
+        val invite = Invite(secret, fingerprint(identity))
+        if (held == null) {
+            // 초대와 그 뒤의 연결이 우편함을 하나씩 듣는다.
+            if (spare() < 2) return false
+            invites.guest(invite, about.name, room.id, about.id, time)
+        } else {
+            // 소개만 받았거나 인사만 보내고 답이 없다. 만든 쪽이 그 초대를 거두고 새로 만들었으면 예전 것으로는 영영 연결되지 않는다.
+            // 같은 초대를 여러 사람이 차례로 전해 온 것이나 더 일찍 서명한 것으로는 바꾸지 않는다.
+            // 두 때는 모두 만든 쪽의 시계로 적힌 것이라 두 폰의 시계를 견주지 않는다.
+            if (held.secret.contentEquals(secret) || time <= (held.signedAt ?: 0)) return false
+            invites.replace(held, invite, about.name, time)
+        }
+        return true
     }
 
     // 기록 주고받기
@@ -515,9 +541,12 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     /**
      * 이 연결의 상대가 이 방으로 옮겨 왔는지. 이어 만든 방에서만 따진다.
      * 옮기지 않은 사람에게 보낸 소개는 버려지므로, 소개는 옮긴 것을 확인한 연결로만 보낸다.
+     * 첫 명단에 없는 사람은 이 방에 초대를 받아 바로 들어온 사람이라 확인할 것이 없다. 그런 사람은 보낼 것이 없으면 아무 말도
+     * 하지 않으므로, 알려 오기를 기다리면 번호가 가장 작은 새 사람은 들인 사람 말고는 누구와도 연결되지 못한다.
      */
     private fun here(c: Peer, room: RoomRow): Boolean =
-        room.previous == null || store.meta("${LocalStore.ROOM_HERE}-${c.id}")?.contentEquals(room.number.bytes) == true
+        room.previous == null || store.meta("${LocalStore.ROOM_HERE}-${c.id}")?.contentEquals(room.number.bytes) == true ||
+            c.roomMember?.let(store::roomMember)?.let { it.room == room.id && it.number !in carriedOver(room) } == true
 
     /**
      * 상대가 방 [room]에 있다고 알려 왔다. 내가 아직 그 방으로 옮기지 않았어도 적어 둔다. 상대는 한 번만 알린다.
@@ -792,28 +821,13 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             if (i.target == me) {
                 val identity = about.identity?.let(::identityKey) ?: continue
                 if (about.number !in view.audience) continue
-                // 내가 들인 사람과는 그가 1대1 대화로 보낸 초대로만 연결한다([retry]).
-                if (store.meta("${LocalStore.ROOM_ADMITTED}-${about.id}") != null) continue
-                val row = store.invites().find { it.room == room.id && it.roomMember == about.id && it.state != InviteState.DONE }
-                if (row == null && store.connection(about.id) != null) continue
-                if (row != null && row.state != InviteState.GREETED) continue
+                if (store.connection(about.id)?.mailbox != null) continue
                 // 소개는 그 사람 본인이 서명한 것만 받는다. 아무 소개나 받으면 방의 누구든 가짜 초대를 먼저 보내,
                 // 진짜 초대가 쓰이지 못하게 두 사람의 연결을 여러 날 막을 수 있다.
                 val signedIn = rooms.firstOrNull { signed(it, about.number, me, i.sealed, i.proof, now) } ?: continue
                 val time = ByteReader(i.proof).i64()
                 val secret = unlock(room, signedIn, about.number, time, i.sealed) ?: continue
-                val invite = Invite(secret, fingerprint(identity))
-                if (row == null) {
-                    // 초대와 그 뒤의 연결이 우편함을 하나씩 듣는다.
-                    if (spare() < 2) continue
-                    invites.guest(invite, about.name, room.id, about.id, time)
-                } else {
-                    // 인사만 보내고 답이 없다. 만든 쪽이 그 초대를 거두고 새로 만들었으면 예전 것으로는 영영 연결되지 않는다.
-                    // 같은 초대를 여러 사람이 차례로 전해 온 것이나 더 일찍 서명한 것으로는 바꾸지 않는다.
-                    // 두 때는 모두 만든 쪽의 시계로 적힌 것이라 두 폰의 시계를 견주지 않는다.
-                    if (row.secret.contentEquals(secret) || time <= (row.signedAt ?: 0)) continue
-                    invites.replace(row, invite, about.name, time)
-                }
+                if (!take(room, about, identity, secret, time)) continue
                 changed = true
             } else if (about.id == member.id) {
                 // 보낸 사람이 자기 초대를 다른 사람에게 전해 달라고 했다. 남의 초대는 전하지 않는다. 본인의 서명이 있어야 받는 쪽이 믿는다.
@@ -1132,7 +1146,6 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             store.moveConnection(m.id, id, made.id)
         }
         store.dropStrayIntros(made.id)
-        store.meta("${LocalStore.ROOM_INVITER}-${room.id}")?.let { store.setMeta("${LocalStore.ROOM_INVITER}-${made.id}", it) }
         store.setMeta("${LocalStore.ROOM_MOVED}-${made.id}", ByteWriter().i64(clock()).done())
         store.setMeta("${LocalStore.ROOM_SHOWN}-${made.id}", ByteArray(1))
         if (record.writer == me) store.setMeta("${LocalStore.ROOM_PROMOTED}-${made.id}", ByteArray(1))
@@ -1171,34 +1184,49 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     // 끊어진 짝 잇기
 
     /**
-     * 아직 연결하지 못한 참여자에게 쓸 초대를 새로 만든다. 번호가 큰 쪽이 만들고, 둘 모두와 연결된 사람이 전해 준다.
-     * 서로 모르는 채로 같이 들어왔거나, 받은 초대가 7일 안에 쓰이지 않았을 때 일어난다. 만든 것이 있으면 true.
+     * 아직 연결하지 못한 참여자에게 쓸 초대를 새로 만든다. 번호가 큰 쪽이 만들어 받을 사람만 열 수 있게 잠그고, 연결된 사람이 전해 준다.
+     * 방에 들어와 명함을 알게 됐거나, 만든 초대가 7일 안에 쓰이지 않았을 때 일어난다. 만든 것이 있으면 true.
+     *
+     * 들인 사람과 들어온 사람의 짝은 먼저 1대1 대화로 보낸 초대로 연결한다([retryInviter]). 들어온 지 7일이 지나도 안 되거나
+     * 들어온 사람이 그 연락처를 지웠으면 이 짝도 번호가 큰 쪽이 만든다. 한쪽이 상대를 연락처에서 지워도 길이 남는다.
+     * 누가 들였는지는 이 방의 들이는 기록으로만 본다. 이어 만든 방에서는 모두 보통 짝이다.
      */
     fun repair(): Boolean {
         val now = clock()
         var made = false
         for (room in store.rooms()) {
             if (retryInviter(room, now)) made = true
-            val state = view(room.id)?.state ?: continue
+            val view = view(room.id) ?: continue
+            val state = view.state
             val me = number(room)
-            if (me !in view(room.id)!!.audience || state.frozen || state.closed != null || state.dead) continue
+            if (me !in view.audience || state.frozen || state.closed != null || state.dead) continue
             val rows = store.invites().filter { it.room == room.id && it.state != InviteState.DONE }
             val people = recipients(room.id)
             // 이어 만든 방에서는 옮겨 온 것을 확인한 사람에게만 전해 달라고 한다. 옮기지 않은 사람은 새 방의 소개를 버린다.
             val relays = people.filter { m -> store.connection(m.id)?.let { it.mailbox != null && here(it, room) } == true }
             val carried = carriedOver(room)
             val moved = store.meta("${LocalStore.ROOM_MOVED}-${room.id}")?.let { ByteReader(it).i64() }
-            val apart = people.filter { store.connection(it.id) == null && rows.none { r -> r.roomMember == it.id } }
-            // 들어올 때 만든 초대가 남은 사람 수만큼 있으면 그것으로 올 수 있으므로 초대가 끝나는 7일 뒤까지 기다린다.
-            // 모자라면 초대를 못 받은 사람이 있다는 뜻이다. 누구인지는 모르므로 모두에게 새로 만든다.
-            val inviter = store.meta("${LocalStore.ROOM_INVITER}-${room.id}")?.let { Id(it.copyOfRange(8, it.size)) }
-            for (m in apart) {
-                // 나를 들인 사람과는 1대1 대화로 보내는 초대로만 연결한다([retryInviter]). 그쪽도 따로 만들지 않는다([admit]).
-                if (m.number == inviter || store.meta("${LocalStore.ROOM_ADMITTED}-${m.id}") != null) continue
+            val inviter = inviter(room)
+            for (m in people) {
+                if (store.connection(m.id)?.mailbox != null) continue
+                val mine = rows.filter { it.roomMember == m.id }
+                val bigger = compareBytes(me.bytes, m.number.bytes) > 0
+                if (m.number == inviter?.second) {
+                    // 나를 들인 사람이다. 1대1 대화가 있고 들어온 지 7일이 안 됐으면 그 길로만 한다.
+                    if (store.peer(inviter.first) != null && now - m.learned < Engine.RESEND_MS) continue
+                    if (mine.isNotEmpty()) continue
+                } else if (admitted(view, me, m)) {
+                    // 내가 들인 사람이다. 그가 1대1 대화로 보낸 초대를 7일 동안 기다린다.
+                    // 그 초대에 인사만 보낸 줄은 저절로 지워지지 않으므로, 7일이 넘은 그런 줄만 있으면 초대가 없는 것으로 친다.
+                    if (now - m.learned < Engine.RESEND_MS) continue
+                    if (mine.any { it.state != InviteState.GREETED || now - it.created < Engine.RESEND_MS }) continue
+                } else if (mine.isNotEmpty()) {
+                    continue
+                }
                 // 명함을 알면 곧바로 만든다. 다른 길로 올 초대가 없으므로 기다릴 것이 없다.
                 // 방을 옮겨 온 짝만 옮긴 때부터 잠깐 기다린다. 옮긴 직후에 모두가 한꺼번에 초대를 만들지 않게 하려는 것이다.
                 val waited = moved == null || me !in carried || m.number !in carried || now - moved >= GRACE_MS
-                if (compareBytes(me.bytes, m.number.bytes) < 0 || !waited || relays.isEmpty() || spare() < 2) continue
+                if (!bigger || !waited || relays.isEmpty() || spare() < 2) continue
                 val secret = randomBytes(32)
                 val via = pick(room, m, relays, emptyList())
                 db.tx {
@@ -1210,14 +1238,13 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
                 }
                 made = true
             }
-            // 맡긴 사람이 받을 사람과 연결돼 있지 않으면 소개를 버린다. 나는 그것을 알 수 없고, 인사가 오지 않는다는 것만 안다.
+            // 맡긴 사람이 받을 사람과 연결돼 있지 않으면 소개를 쥐고만 있다. 나는 그것을 알 수 없고, 인사가 오지 않는다는 것만 안다.
             // 한 시간이 지나도 인사가 없으면 같은 초대를 아직 맡기지 않은 사람에게 맡긴다. 모두 [MAX_RELAYS]명까지다.
-            // 처음부터 여럿에게 맡기지 않는 것은, 초대의 비밀을 아는 사람은 그 우편함에 든 인사를 지울 수 있기 때문이다.
-            // 받을 사람이 꺼져 있기만 해도 인사는 오지 않으므로, 오래 꺼져 있으면 결국 [MAX_RELAYS]명이 비밀을 안다.
+            // 맡은 사람은 초대를 열지 못하지만, 전하지 않고 버릴 수는 있다. 그래서 한 사람에게만 기대지 않는다.
             for (row in rows) {
                 val target = row.roomMember ?: continue
                 if (row.state != InviteState.OFFERED) continue
-                val m = people.find { it.id == target }?.takeIf { store.connection(it.id) == null } ?: continue
+                val m = people.find { it.id == target }?.takeIf { store.connection(it.id)?.mailbox == null } ?: continue
                 val key = "${LocalStore.INVITE_RELAYS}-${row.id}"
                 val r = store.meta(key)?.let(::ByteReader) ?: continue
                 val last = r.i64()
@@ -1240,11 +1267,15 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         return made
     }
 
+    /** 이 방에 나를 들인 연락처와 그 사람의 방 번호. 내가 초대를 받아 들어온 방에만 있다. 이어 만든 방에는 없다. */
+    private fun inviter(room: RoomRow): Pair<Long, Id>? =
+        store.meta("${LocalStore.ROOM_INVITER}-${room.id}")?.let(::ByteReader)?.let { it.i64() to Id(it.raw(RecordFormat.MEMBER)) }
+
     /**
      * [m]에게 줄 초대를 맡길 사람을 [among]에서 고른다. [among]은 비어 있지 않다.
      * 먼저 [m]을 방에 들인 사람, 다음은 나를 들인 사람, 그다음은 아무나다. 들인 사람은 그 사람과 반드시 연결돼 있고,
-     * 들어올 때 이미 그 사람의 초대를 맡았던 사람이라 새로 얻는 힘이 없다. 방장이나 부방장을 앞세우지 않는다.
-     * 정해진 사람이 늘 먼저 받으면, 그 사람이 인사를 지워 두 사람을 기록도 없이 영영 끊어 놓을 수 있다.
+     * 그 사람이 방에 들어올 때 이미 유일한 길이었으므로 새로 얻는 힘이 없다. 방장이나 부방장을 앞세우지 않는다.
+     * 맡은 사람은 초대를 열지 못해도 전하지 않을 수는 있다. 정해진 사람이 늘 먼저 받으면 그 사람이 두 사람을 오래 떼어 놓을 수 있다.
      * 같은 까닭으로, 지난번 초대가 쓰이지 않고 끝났으면 그때 맡겼던 사람들은 다른 사람이 있는 한 고르지 않는다.
      */
     private fun pick(room: RoomRow, m: RoomMember, among: List<RoomMember>, asked: List<Id>): RoomMember {
@@ -1267,22 +1298,25 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
     }
 
     /**
-     * 나를 들인 사람과의 초대는 1대1 대화로 보낸 하나뿐이었다. 그것이 쓰이지 않고 끝났으면 같은 길로 다시 보낸다. 보냈으면 true.
-     * 그와 연결되기 전에는 방의 기록도 없고 전해 줄 사람도 없다. 이 짝은 번호와 상관없이 늘 내가 만든다.
+     * 나를 들인 사람에게 준 초대는 1대1 대화로 보낸 하나뿐이었다. 그것이 쓰이지 않고 끝났으면 같은 길로 다시 보낸다. 보냈으면 true.
+     * 그와 연결되기 전에는 방의 기록도 없고 전해 줄 사람도 없으므로, 번호와 상관없이 내가 만든다.
+     * 들어온 지 7일이 지났고 내 번호가 더 크면 같은 초대를 방의 다른 사람에게도 맡긴다([repair]). 그가 나를 연락처에서 지웠을 수 있다.
      */
     private fun retryInviter(room: RoomRow, now: Long): Boolean {
-        val r = store.meta("${LocalStore.ROOM_INVITER}-${room.id}")?.let(::ByteReader) ?: return false
-        val contact = r.i64()
-        val number = Id(r.raw(RecordFormat.MEMBER))
-        val state = view(room.id)?.state
+        val (contact, number) = inviter(room) ?: return false
+        val view = view(room.id)
+        val state = view?.state
         if (state != null && (state.closed != null || state.dead || state.frozen)) return false
         val m = store.roomMembers(room.id).find { it.number == number } ?: return false
         if (store.connection(m.id) != null || store.invites().any { it.room == room.id && it.roomMember == m.id && it.state != InviteState.DONE }) return false
         if (store.peer(contact)?.mailbox == null || spare() < 2) return false
         val secret = randomBytes(32)
+        val both = view != null && now - m.learned >= Engine.RESEND_MS && compareBytes(number(room).bytes, number.bytes) > 0
         db.tx {
             invites.host(secret, room.id, m.id)
             store.addNote(contact, Kind.ROOM_NOTE.code, ByteWriter().u8(NOTE_RETRY).raw(room.number.bytes).raw(secret).i64(now).done())
+            // 아직 아무에게도 맡기지 않았다고 적어 둔다. 맡길 사람은 [repair]가 고른다.
+            if (both) store.invites().first { it.secret.contentEquals(secret) }.let { store.setMeta("${LocalStore.INVITE_RELAYS}-${it.id}", ByteWriter().i64(0).done()) }
         }
         return true
     }

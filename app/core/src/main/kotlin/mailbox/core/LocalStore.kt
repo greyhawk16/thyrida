@@ -367,9 +367,9 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("UPDATE room_intro SET room = ?, to_member = ? WHERE to_member = ?", room, to, from)
         db.run("UPDATE room_intro SET room = ?, about = ? WHERE about = ?", room, to, from)
         db.run("UPDATE room_intro SET room = ?, target = ? WHERE target = ?", room, to, from)
-        for (key in listOf(ROOM_RELAYED, ROOM_ADMITTED)) meta("$key-$from")?.let {
-            setMeta("$key-$to", it)
-            setMeta("$key-$from", null)
+        meta("$ROOM_RELAYED-$from")?.let {
+            setMeta("$ROOM_RELAYED-$to", it)
+            setMeta("$ROOM_RELAYED-$from", null)
         }
     }
 
@@ -380,8 +380,6 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
              OR (about != 0 AND about NOT IN (SELECT id FROM room_member WHERE room = ?)))""",
         room, room, room, room,
     )
-
-    /** 들어올 때 만들어 두고 아직 아무도 쓰지 않은 초대를 이어지는 방으로 옮긴다. */
 
     /** 닫힌 방을 이을 방의 첫 기록. 닫기 기록이 가리키는 것이 오면 그것으로 옮겨 간다. 넣은 순서로 준다. */
     fun nextRooms(room: Long): List<Id> = db.query("SELECT hash FROM room_next WHERE room = ? ORDER BY rowid", room) { Id(it.blob(0)) }
@@ -420,7 +418,7 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         }
         for (row in invites().filter { it.roomMember == member }) removeInvite(row.id)
         setMeta("$ROOM_RELAYED-$member", null)
-        setMeta("$ROOM_ADMITTED-$member", null)
+        setMeta("$ROOM_RETRIED-$member", null)
         db.run("DELETE FROM room_intro WHERE to_member = ? OR about = ? OR target = ?", member, member, member)
         db.run("DELETE FROM room_waiting WHERE member = ?", member)
     }
@@ -575,13 +573,13 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         /** 참여자마다 적는다: 그 사람에게 줄 초대가 쓰이지 않고 거둬졌을 때, 그 초대를 맡겼던 참여자들의 번호. */
         const val ROOM_RELAYED = "room-relayed"
 
-        /** 내가 방에 들인 참여자마다 적는다. 그 사람과의 첫 연결은 그 사람이 1대1 대화로 보낸 초대로만 한다. */
-        const val ROOM_ADMITTED = "room-admitted"
+        /** 내가 방에 들인 참여자마다 적는다: 그 사람이 1대1 대화로 다시 보낸 초대를 마지막으로 받은 때. 하루에 한 번만 받는다. */
+        const val ROOM_RETRIED = "room-retried"
 
         /** 방의 연결마다 적는다: 답을 받아 연결됐다. 보낼 것이 없어도 한 번은 보내서, 상대가 답을 다시 넣지 않게 한다. */
         const val ROOM_GREET = "room-greet"
 
-        /** 방마다 적는다: 나를 들인 연락처(8바이트)와 그 사람의 방 번호. 그 사람과의 첫 연결이 안 되면 1대1 대화로 초대를 다시 보낸다. */
+        /** 내가 초대를 받아 들어온 방마다 적는다: 나를 들인 연락처(8바이트)와 그 사람의 방 번호. 그 사람과의 첫 연결이 안 되면 1대1 대화로 초대를 다시 보낸다. 이어 만든 방으로는 옮기지 않는다. */
         const val ROOM_INVITER = "room-inviter"
 
         /** 연결마다 적는다: 내가 이 방으로 옮겼다고 상대에게 알린 방. */
