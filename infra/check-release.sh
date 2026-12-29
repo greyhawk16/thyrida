@@ -1,5 +1,5 @@
 #!/bin/bash
-# infra/RELEASE를 실수로 잘못 올리는 것을 막는다. GitHub 검사와 sign-release가 쓴다.
+# infra/RELEASE를 실수로 잘못 올리는 것을 막는다. GitHub 검사와 sign-server-release가 쓴다.
 # 서명이 msgctl에 든 열쇠로 확인되는지, infra/INSTALL과 같은 버전과 해시인지, 저장 형식을 바꾸는 릴리스의 from이 충분히 높은지 본다.
 # 공격을 막지는 못한다. 같은 PR에서 열쇠와 서명을 함께 바꾸면 통과한다.
 set -euo pipefail

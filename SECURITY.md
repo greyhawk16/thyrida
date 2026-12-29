@@ -32,17 +32,17 @@ What the signature does not protect against: a bad commit or workflow that the m
 
 1. Raise `infra/VERSION` in a PR and merge it. GitHub builds the image, pushes it to ghcr.io and records which commit and workflow built it (a build attestation).
 2. Copy `<version>@sha256:<digest>` from the summary of the "Server image" run into `infra/INSTALL` in a second PR and merge it.
-3. Pull `main`. Before running any other script from the repository, take `sign-release` **from the last signed release**, not from the current tree, and run it. It needs the GitHub CLI (`gh`), signed in.
+3. Pull `main`. Before running any other script from the repository, take `sign-server-release.sh` **from the last signed release**, not from the current tree, and run it. It needs the GitHub CLI (`gh`), signed in.
 
    ```
-   git show "$(sed -n 's/^commit: //p' infra/RELEASE)":infra/sign-release >/tmp/sign-release
-   bash /tmp/sign-release <lowest version that can update to this one> <same|changed> "<one line note>"
+   git show "$(sed -n 's/^commit: //p' infra/RELEASE)":infra/sign-server-release.sh >/tmp/sign-server-release.sh
+   bash /tmp/sign-server-release.sh <lowest version that can update to this one> <same|changed> "<one line note>"
    ```
 
    It checks that GitHub says the image was built from that commit, on `main`, by `server-image.yml`, and that the commit comes after the last signed release. Then it shows the commits and changes since the last signed release. **Read them.** Typing `yes` without reading makes the signature worthless. Commit titles and author names can be faked.
 4. Commit the new `infra/RELEASE` and merge it. From then on `msgctl update` offers the version.
 
-For the first signed release there is no earlier `sign-release`. Read `infra/sign-release` once, and pass a commit you checked yourself with `--base <commit>`.
+For the first signed release there is no earlier `sign-server-release.sh`. Read `infra/sign-server-release.sh` once, and pass a commit you checked yourself with `--base <commit>`.
 
 A release that changes how data is stored is marked `changed`. Its lowest version must be at least the one in `infra/STORAGE-CHECK`, the first version that refuses data in a newer format.
 
@@ -66,16 +66,16 @@ SHA256:/V4H4X9wXB49bgQr0iQ4DNDxZyZXz7N/YqGccWwXnNo
 
 1. PR에서 `infra/VERSION`을 올리고 합쳐요. GitHub가 이미지를 만들어 ghcr.io에 올리고, 어느 커밋에서 어느 워크플로로 만들었는지 기록(빌드 증명)을 남겨요.
 2. "Server image" 실행의 요약에 나온 `<버전>@sha256:<해시>`를 두 번째 PR에서 `infra/INSTALL`에 옮겨 적고 합쳐요.
-3. `main`을 받아요. 저장소의 다른 스크립트를 돌리기 전에, 지금 들어 있는 것이 아니라 **지난 서명 릴리스의** `sign-release`를 꺼내 돌려요. GitHub CLI(`gh`)가 깔려 있고 로그인돼 있어야 해요.
+3. `main`을 받아요. 저장소의 다른 스크립트를 돌리기 전에, 지금 들어 있는 것이 아니라 **지난 서명 릴리스의** `sign-server-release.sh`를 꺼내 돌려요. GitHub CLI(`gh`)가 깔려 있고 로그인돼 있어야 해요.
 
    ```
-   git show "$(sed -n 's/^commit: //p' infra/RELEASE)":infra/sign-release >/tmp/sign-release
-   bash /tmp/sign-release <이 버전으로 바로 올 수 있는 가장 낮은 버전> <same|changed> "<한 줄 설명(영어)>"
+   git show "$(sed -n 's/^commit: //p' infra/RELEASE)":infra/sign-server-release.sh >/tmp/sign-server-release.sh
+   bash /tmp/sign-server-release.sh <이 버전으로 바로 올 수 있는 가장 낮은 버전> <same|changed> "<한 줄 설명(영어)>"
    ```
 
    이미지가 그 커밋에서, `main`에서, `server-image.yml`로 만들어졌다고 GitHub가 말하는지, 그 커밋이 지난 서명 릴리스에서 이어지는지 확인해요. 그런 다음 지난 서명 릴리스부터의 커밋과 바뀐 곳을 보여 줘요. **읽어야 해요.** 읽지 않고 `yes`를 치면 서명은 아무것도 막지 못해요. 커밋 제목과 작성자 이름은 꾸밀 수 있어요.
 4. 새 `infra/RELEASE`를 커밋해 합쳐요. 그때부터 `msgctl update`가 그 버전을 알려 줘요.
 
-첫 서명 릴리스에는 지난 `sign-release`가 없어요. `infra/sign-release`를 한 번 읽고, 직접 확인한 커밋을 `--base <커밋>`으로 넘겨요.
+첫 서명 릴리스에는 지난 `sign-server-release.sh`가 없어요. `infra/sign-server-release.sh`를 한 번 읽고, 직접 확인한 커밋을 `--base <커밋>`으로 넘겨요.
 
 저장 방식을 바꾸는 릴리스는 `changed`로 표시해요. 가장 낮은 버전은 `infra/STORAGE-CHECK`에 적힌 버전 이상이어야 해요. 자기보다 새 형식의 데이터를 열지 않는 첫 버전이에요.

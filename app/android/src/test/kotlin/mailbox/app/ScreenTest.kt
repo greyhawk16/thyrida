@@ -18,7 +18,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -203,16 +206,35 @@ class ScreenTest {
         }
     }
 
-    private fun see(text: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    private fun gone(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
+    /**
+     * 기다리다 못 본 채 끝나면 그때 화면에 있던 글과 쌓인 화면을 함께 남긴다.
+     * GitHub에서 가끔만 실패하고 여기서는 되풀이해도 나지 않는 실패의 까닭을 찾기 위해서다.
+     */
+    private fun await(what: String, ms: Long, done: () -> Boolean) {
+        try {
+            compose.waitUntil(ms, done)
+        } catch (e: ComposeTimeoutException) {
+            fun texts(node: SemanticsNode): List<String> = listOfNotNull(
+                node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text },
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")?.let { "[$it]" },
+            ) + node.children.flatMap(::texts)
+            val shown = compose.onAllNodes(isRoot()).fetchSemanticsNodes().flatMap(::texts)
+            val stage = messenger.stage.value
+            val pages = (stage as? Stage.Open)?.session?.view?.value?.pages?.map { it::class.simpleName }
+            throw AssertionError("'$what'을 기다리다 끝났다. 단계: ${stage::class.simpleName}, 쌓인 화면: $pages, 보이는 글: $shown", e)
+        }
+    }
+
+    private fun see(text: String) = await(text, 10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun gone(text: String) = await("$text 없음", 5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
 
     /** 느린 컴퓨터에서는 앞의 누르기로 바뀐 화면이 아직 나오지 않았을 수 있다. */
     private fun tap(text: String): SemanticsNodeInteraction {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        await(text, 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         return compose.onAllNodesWithText(text).onFirst().performClick()
     }
     private fun field(label: String): SemanticsNodeInteraction {
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText(label) and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        await("$label 칸", 10_000) { compose.onAllNodes(hasText(label) and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         return compose.onNode(hasText(label) and hasSetTextAction())
     }
     private fun picture(name: String) {
