@@ -131,7 +131,7 @@ The `Latest:` line of `msgctl status` tells you whether there is a new version. 
 - If, after an update, the changes to `msgctl` come with a **warning that the key is different**, do not accept them. First check whether the project has announced a new key.
 - A version that warns that it changes how data is stored cannot go back to the previous version once it has started. If it does not start, the server stays stopped instead of going back. The server program does not open data in a newer format than its own.
 - If a new version tells you to update to another version first, go through that version.
-- The server writes the highest signed version it has seen to `/etc/mailbox.seen`. If it later receives a lower one, someone may be hiding a newer version, and it warns. It cannot tell if a version was hidden from the start, so look at the date on the `Latest:` line.
+- The server writes the highest signed version it has seen to `/etc/mailbox.seen`. If it later receives a lower one, someone may be hiding a newer version, and it refuses it. If you know why the version went down, delete that file and try again. It cannot tell if a version was hidden from the start, so look at the date on the `Latest:` line.
 
 `msgctl update <version>@sha256:<digest>` does not check a signature. Use it only to go back to an older version, to update a server on 0.1.11 or older for the first time, or to run your own image. Give the digest too, like the line in [`INSTALL`](INSTALL) (`0.1.12@sha256:…`). A version without a digest is refused, because a tag can later be pointed at a different image.
 

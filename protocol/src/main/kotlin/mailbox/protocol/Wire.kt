@@ -239,7 +239,15 @@ object Wire {
         return seq to req
     }
 
-    private fun request(r: ByteReader): Request = when (r.u8()) {
+    /** 보관함 요청 셋. 그 밖의 번호면 null. */
+    private fun vault(code: Int, r: ByteReader): Request? = when (code) {
+        6 -> Request.VaultHead
+        7 -> Request.VaultRead(List(r.u16()) { r.u16() })
+        8 -> Request.VaultWrite(Id(r.raw(Limits.TAG)), Id(r.raw(Limits.TAG)), r.slots())
+        else -> null
+    }
+
+    private fun request(r: ByteReader): Request = when (val code = r.u8()) {
         1 -> Request.Auth(Id(r.raw(Limits.MEMBER_ID)), r.blob())
         2 -> { val alert = r.u8() == 1; Request.Listen(r.ids(Limits.MAILBOX_ID), alert) }
         3 -> {
@@ -250,9 +258,7 @@ object Wire {
         }
         4 -> Request.Fetch(Id(r.raw(Limits.MAILBOX_ID)), r.ids(Limits.MAIL_ID))
         5 -> Request.Delete(Id(r.raw(Limits.MAILBOX_ID)), Id(r.raw(Limits.MAIL_ID)))
-        6 -> Request.VaultHead
-        7 -> Request.VaultRead(List(r.u16()) { r.u16() })
-        8 -> Request.VaultWrite(Id(r.raw(Limits.TAG)), Id(r.raw(Limits.TAG)), r.slots())
+        6, 7, 8 -> vault(code, r)!!
         9 -> Request.Join(r.blob(), r.blob(), r.blob(), r.blob())
         10 -> Request.Unlock(Id(r.raw(Limits.ATTEMPT_ID)), r.blob())
         11 -> Request.Watch(Id(r.raw(Limits.MEMBER_ID)), r.blob())
@@ -265,11 +271,8 @@ object Wire {
         18 -> Request.PhotoKeep(Id(r.raw(Limits.MAILBOX_ID)), r.blob(), List(r.u16()) { r.u16() })
         19 -> Request.PhotoRead(r.u16())
         20 -> Request.PhotoWipe(List(r.u16()) { r.u16() })
-        21 -> {
-            val inner = request(r)
-            if (inner !is Request.VaultHead && inner !is Request.VaultRead && inner !is Request.VaultWrite) throw MalformedException("not a vault request")
-            Request.GroupVault(inner)
-        }
+        // 안에는 보관함 요청 셋만 온다. 안쪽을 아무 요청으로나 읽으면 21을 겹겹이 넣은 요청 하나로 스택을 넘치게 할 수 있다.
+        21 -> Request.GroupVault(vault(r.u8(), r) ?: throw MalformedException("not a vault request"))
         22 -> Request.Versions
         else -> throw MalformedException("unknown request")
     }
