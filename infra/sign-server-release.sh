@@ -55,19 +55,27 @@ plain() {
     perl -MEncode -pe '$_ = Encode::decode("UTF-8", $_); s/[\x00-\x08\x0b-\x1f\x7f-\x9f\x{061c}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}\x{fffd}]/?/g; $_ = Encode::encode("UTF-8", $_)'
 }
 
-# 그 커밋의 그 파일에 0 바이트가 있는지. 그런 파일은 글이 아니다(jar 같은 것). 파일의 속성 표시는 믿지 않고 내용으로 가린다.
+# 글이 아니어도 되는 빌드 파일은 이것 하나다. 바뀌면 앞뒤 해시를 보여 준다. Gradle이 배포하는 해시와 견줘 본다.
+JAR=gradle/wrapper/gradle-wrapper.jar
+
+# 그 커밋의 그 파일에 0 바이트가 있는지. 파일의 속성 표시는 믿지 않고 내용으로 가린다.
+# 스크립트에 0 바이트를 넣으면 bash는 그대로 읽지만 diff는 그 줄을 제대로 보여 주지 못한다. 그런 파일이 있으면 서명하지 않는다.
 has_nul() { git cat-file -e "$1:$2" 2>/dev/null && git show "$1:$2" | perl -e 'undef $/; $_ = <STDIN>; exit((defined && /\x00/) ? 0 : 1)'; }
 sum_at() {
     git cat-file -e "$1:$2" 2>/dev/null || { echo "(no file)"; return; }
     if command -v shasum >/dev/null; then git show "$1:$2" | shasum -a 256 | cut -d' ' -f1; else git show "$1:$2" | sha256sum | cut -d' ' -f1; fi
 }
 
-# build_diff <앞 커밋> <뒤 커밋>: 빌드 파일의 바뀐 곳을 모두 보여 준다. 글이 아닌 파일은 바뀌기 전과 뒤의 해시를 보여 준다.
+# build_diff <앞 커밋> <뒤 커밋>: 빌드 파일의 바뀐 곳을 모두 보여 준다.
 build_diff() {
     local f text=()
     while IFS= read -r -d '' f; do
-        if has_nul "$1" "$f" || has_nul "$2" "$f"; then
+        if [[ $f == "$JAR" ]]; then
             printf 'Not text: %s\n  sha256 before: %s\n  sha256 after:  %s\n' "$f" "$(sum_at "$1" "$f")" "$(sum_at "$2" "$f")"
+        elif has_nul "$2" "$f"; then
+            # 화면에 보여 줄 수 없는 것이 든 파일이다. 아래에서 서명을 거절한다.
+            printf 'NUL BYTE in %s. It cannot be shown.\n' "$f"
+            : >"$hidden"
         else
             text+=(":(literal)$f")
         fi
@@ -133,6 +141,7 @@ fi
 
 # 3. 바뀐 것을 보여 준다.
 echo
+hidden=$(mktemp -u)
 exclude=()
 for path in "${BUILD[@]}"; do exclude+=(":(exclude)$path"); done
 {
@@ -156,6 +165,11 @@ for path in "${BUILD[@]}"; do exclude+=(":(exclude)$path"); done
     build_diff "$commit" HEAD
     echo
 } | plain
+if [[ -e $hidden ]]; then
+    rm -f "$hidden"
+    echo "A build file other than $JAR has a NUL byte in it, so its changes cannot be shown. Not signed."
+    exit 1
+fi
 echo "version: $version"
 echo "image:   $digest"
 echo "commit:  $commit"
