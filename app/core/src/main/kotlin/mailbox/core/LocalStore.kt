@@ -205,12 +205,18 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("DELETE FROM room_asked WHERE contact = ?", id)
         db.run("DELETE FROM room_known WHERE connection = ?", id)
         setMeta("intake-$id", null)
+        setMeta("sync-$id", null)
+        setMeta("regive-$id", null)
         setMeta("photos-$id", null)
     }
 
     /** 오늘 이 상대에게서 받아 보관함에 쓴 바이트. */
     fun intake(contact: Long, now: Long): Long = today("intake-$contact", now)
     fun addIntake(contact: Long, bytes: Int, now: Long) = addToday("intake-$contact", bytes, now)
+
+    /** 오늘 이 연결로 받은 방 기록 묶음의 바이트. */
+    fun syncIntake(connection: Long, now: Long): Long = today("sync-$connection", now)
+    fun addSyncIntake(connection: Long, bytes: Int, now: Long) = addToday("sync-$connection", bytes, now)
 
     /** 오늘 이 상대에게서 받아 내 사진 자리에 둔 칸. */
     fun photoIntake(contact: Long, now: Long): Long = today("photos-$contact", now)
@@ -297,7 +303,10 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     fun successor(room: Long): RoomRow? = selectRooms("WHERE previous = ?", room).firstOrNull()
 
     fun addRoom(number: Id, name: String, key: ByteArray, myName: String, previous: Long? = null): RoomRow {
-        val id = (db.query("SELECT max(id) FROM room") { if (it.isNull(0)) null else it.long(0) }.single() ?: (FIRST_ROOM - 1)) + 1
+        // 지운 방의 번호를 다시 쓰지 않는다. 다시 쓰면 지운 방을 가리키던 것이 상관없는 새 방을 가리키게 된다.
+        val top = db.query("SELECT max(id) FROM room") { if (it.isNull(0)) null else it.long(0) }.single() ?: (FIRST_ROOM - 1)
+        val id = maxOf(top, meta(LAST_ROOM)?.let { ByteReader(it).i64() } ?: 0) + 1
+        setMeta(LAST_ROOM, ByteWriter().i64(id).done())
         db.run("INSERT INTO room(id, number, name, my_key, my_name, previous) VALUES(?, ?, ?, ?, ?, ?)", id, number.bytes, name, key, myName, previous)
         return room(id)!!
     }
@@ -315,6 +324,8 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         db.run("DELETE FROM received WHERE contact = ?", id)
         db.run("DELETE FROM vaulted WHERE contact = ?", id)
         for (key in ROOM_META) setMeta("$key-$id", null)
+        // 이 방을 "대신할 방"으로 적어 둔 것도 지운다.
+        db.run("DELETE FROM meta WHERE k LIKE '$ROOM_RENEW-%' AND v = ?", ByteWriter().i64(id).done())
     }
 
     /**
@@ -455,6 +466,10 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
     /** 이 연결의 상대에게 기록을 처음부터 다시 달라고 한 날. 하루에 한 번만 청한다. */
     fun askedAgain(connection: Long, now: Long): Boolean = today("resync-$connection", now) > 0
+
+    /** 오늘 이 연결의 다시 달라는 청을 들어주었는지. */
+    fun gaveAgain(connection: Long, now: Long): Boolean = today("regive-$connection", now) > 0
+    fun setGaveAgain(connection: Long, now: Long) = addToday("regive-$connection", 1, now)
     fun setAskedAgain(connection: Long, now: Long) = addToday("resync-$connection", 1, now)
 
     fun setInviteRoom(id: Long, room: Long, member: Long?) = db.run("UPDATE invite SET room = ?, room_member = ? WHERE id = ?", room, member, id)
@@ -512,6 +527,9 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         const val ROOM_PROMOTED = "room-promoted"
         const val ROOM_READD = "room-readd"
         const val ROOM_RENEW = "room-renew"
+
+        /** 지금까지 매긴 가장 큰 방 번호. */
+        private const val LAST_ROOM = "last-room"
         private val ROOM_META = listOf("room-intake", ROOM_SHOWN, ROOM_CLOSED, ROOM_LEAVING, ROOM_HANDOVER, ROOM_PROMOTED, ROOM_READD, ROOM_RENEW)
         fun day(ms: Long) = TimeUnit.MILLISECONDS.toDays(ms)
 

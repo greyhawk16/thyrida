@@ -46,6 +46,7 @@ import mailbox.core.Upload
 import mailbox.core.VaultRolledBack
 import mailbox.core.Verification
 import mailbox.core.Versions
+import mailbox.core.cleanName
 import mailbox.core.scrub.Scrub
 import mailbox.protocol.Id
 import mailbox.protocol.MalformedException
@@ -379,7 +380,7 @@ class Session(
     // 방
 
     fun createRoom(name: String, myName: String, vices: Boolean) = act {
-        val room = engine.createRoom(name, myName, vices)
+        val room = engine.createRoom(cleanName(name).trim(), cleanName(myName).trim(), vices)
         state.update { it.copy(pages = it.pages.dropLast(1) + Page.RoomChat(room)) }
         followPage()
     }
@@ -447,7 +448,7 @@ class Session(
 
     fun acceptRoomInvite(id: Long, name: String, myName: String) = act {
         try {
-            val room = engine.acceptRoomInvite(id, name, myName)
+            val room = engine.acceptRoomInvite(id, cleanName(name).trim(), cleanName(myName).trim())
             state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomOffer(id) } + Page.RoomChat(room)) }
             followPage()
         } catch (_: RoomsFull) {

@@ -23,6 +23,7 @@ import mailbox.protocol.MalformedException
 import mailbox.protocol.Version
 import mailbox.protocol.Request
 import mailbox.protocol.Response
+import org.signal.libsignal.protocol.InvalidKeyException
 import org.signal.libsignal.protocol.fingerprint.Fingerprint
 import org.signal.libsignal.protocol.fingerprint.FingerprintParsingException
 import org.signal.libsignal.protocol.fingerprint.FingerprintVersionMismatchException
@@ -376,6 +377,9 @@ class Engine(
             receive(p, mail, env)
         } catch (_: MalformedException) {
             // 상대가 형식에 맞지 않는 것을 보냈다. 지우지 않으면 접속할 때마다 여기서 멈춘다.
+            reject(p, mail)
+        } catch (_: InvalidKeyException) {
+            // 키가 아닌 바이트를 키 자리에 넣어 보냈다. 마찬가지로 지운다.
             reject(p, mail)
         }
     }
@@ -1542,7 +1546,10 @@ class Engine(
         val room = member?.let { store.room(it.room) } ?: return delete(p.myMailbox, mail.id)
         if (!store.isReceived(p.id, env.id)) {
             val work = SignalWork(db, store, p.id)
+            // 기록마다 서명을 확인하므로 받는 데 힘이 든다. 한 사람이 하루에 보낼 수 있는 양을 정해 둔다.
+            if (store.syncIntake(p.id, clock()) >= Rooms.SYNC_INTAKE) return hold(p, mail)
             val plain = decrypt(work, env) ?: return reject(p, mail)
+            db.tx { store.addSyncIntake(p.id, plain.size, clock()) }
             val sync = rooms.parseSync(plain)
             val moves = rooms.moves
             val changed = db.tx {
@@ -1592,7 +1599,7 @@ class Engine(
             val work = SignalWork(db, store, p.id)
             val plain = decrypt(work, Envelope(env.kind, env.id, env.payload.copyOfRange(Rooms.TAG, env.payload.size))) ?: return reject(p, mail)
             probe.at(Step.RECEIVE_DECRYPTED)
-            val t = rooms.parseText(plain)
+            val t = Rooms.parseText(plain)
             if (t.room != room.number) return reject(p, mail)
             val time = minOf(t.time, clock())
             // 참여자가 아니거나 막힌 사람의 글은 버린다. 고친 앱이 내보내지거나 막힌 뒤에도 보내는 경우다.
