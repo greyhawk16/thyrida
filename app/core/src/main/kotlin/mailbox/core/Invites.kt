@@ -99,10 +99,13 @@ internal class Invites(
         return found
     }
 
-    /** 방의 참여자 [member]가 만든 초대로 그와 연결하기 시작한다. 지문은 그의 명함에 있는 신원 키의 것이다. 반드시 [Db.tx] 안에서 부른다. */
-    fun guest(invite: Invite, name: String, room: Long?, member: Long?) = db.run(
-        "INSERT INTO invite(id, state, secret, created, fingerprint, name, room, room_member) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-        (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint ?: ByteArray(0), name, room, member,
+    /**
+     * 방의 참여자 [member]가 만든 초대로 그와 연결하기 시작한다. 지문은 그의 명함에 있는 신원 키의 것이다. [via]는 초대를 전해 준 참여자다.
+     * 반드시 [Db.tx] 안에서 부른다.
+     */
+    fun guest(invite: Invite, name: String, room: Long?, member: Long?, via: Long? = null) = db.run(
+        "INSERT INTO invite(id, state, secret, created, fingerprint, name, room, room_member, via) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (1 + random.nextInt(0xffffff - 1)).toLong(), InviteState.WAITING.name, invite.secret, clock(), invite.fingerprint ?: ByteArray(0), name, room, member, via,
     )
 
     /** 방에서 쓰는 초대는 사용자가 만든 것이 아니므로 보여 주지 않는다. */
@@ -284,6 +287,10 @@ internal class Invites(
             work.save()
             store.setPeerAddress(contact, theirs.first, theirs.second)
             store.finishInvite(row.id, sha256(row.secret))
+            // 같은 참여자에게 함께 써 보던 다른 소개는 이제 필요 없다.
+            if (row.roomMember != null) {
+                for (other in store.invites()) if (other.roomMember == row.roomMember && other.state == InviteState.WAITING) store.removeInvite(other.id)
+            }
         }
         probe.at(Step.WELCOME_ACCEPTED)
         if (row.room == null) events.onContactChanged(contact) else events.onRoomChanged(row.room)

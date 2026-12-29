@@ -338,7 +338,7 @@ class Engine(
 
     /** 날이 바뀌어 다시 받을 수 있으면 우편함에 둔 메시지를 가져오게 한다. */
     private fun release(p: Peer) {
-        if (p.id !in held || full(p)) return
+        if (p.id !in held || full(p) || store.syncIntake(p.id, clock()) >= Rooms.SYNC_INTAKE) return
         skip[p.myMailbox]?.removeAll(held.remove(p.id)!!)
         dirty += p.myMailbox
         changed(p)

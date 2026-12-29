@@ -193,4 +193,40 @@ class GroupReviewTest {
         assertEquals(listOf("A", "B"), c.engine.rooms().single().members.map { it.name }.sorted())
         assertEquals(0, phones.sumOf { it.undecryptable })
     }
+
+    @Test
+    @DisplayName("가짜 소개를 먼저 받아도 진짜 소개로 연결된다")
+    fun fakeIntroduction() = runBlocking {
+        phones.forEach { it.connect() }
+        for (p in listOf(b, c)) link(a, p)
+        link(b, d)
+        ra = a.engine.createRoom("모임", "A", true)
+        val rb = admit(a, ra, b)
+        admit(a, ra, c)
+        a.engine.setVice(ra, a.engine.rooms().single().members.single { it.name == "B" }.id, true)
+        settle()
+        // 부방장 b가 d를 들인다. b의 앱이 d가 만든 초대를 a와 c에게 나눠 보낸다. c는 아직 받지 않았다.
+        b.engine.inviteToRoom(rb, b.id("d"))
+        d.engine.sync()
+        d.engine.acceptRoomInvite(d.engine.roomInvites().single().id, "방", "D")
+        b.engine.sync()
+        a.engine.sync()
+        // a의 앱을 고쳤다: d의 초대라며 아무 값이나 c에게 보낸다. c는 a와 먼저 연결했으므로 이것을 먼저 받는다.
+        a.hack { db ->
+            val room = db.query("SELECT id FROM room") { it.long(0) }.single()
+            val to = db.query("SELECT id FROM room_member WHERE name = 'C'") { it.long(0) }.single()
+            val about = db.query("SELECT id FROM room_member WHERE name = 'D'") { it.long(0) }.single()
+            db.run("INSERT OR REPLACE INTO room_intro VALUES(?, ?, ?, ?, ?)", room, to, about, to, ByteArray(32) { 7 })
+        }
+        a.engine.sync()
+        settle()
+        // c와 d는 서로의 글을 받는다.
+        val rc = c.engine.rooms().single().id
+        c.engine.openRoom(rc)
+        c.engine.sendToRoom(rc, "D 보이나")
+        settle(3)
+        assertTrue(d.fullRoom(d.engine.rooms().single().id).any { it.text == "D 보이나" })
+        // 가짜 소개로 만든 초대는 남지 않는다.
+        assertEquals(0, c.count("SELECT count(*) FROM invite WHERE state = 'WAITING'"))
+    }
 }

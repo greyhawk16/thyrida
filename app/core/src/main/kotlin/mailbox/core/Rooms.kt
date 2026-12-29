@@ -728,10 +728,14 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             val about = people.find { it.number == i.about } ?: continue
             if (i.target == me) {
                 val identity = about.identity?.let(::identityKey) ?: continue
-                val busy = store.connection(about.id) != null || store.invites().any { it.room == room.id && it.roomMember == about.id && it.state != InviteState.DONE }
+                // 소개가 진짜인지는 써 봐야 안다. 하나만 받아 두면 방의 누구든 가짜를 먼저 보내 두 사람의 연결을 7일 동안 막을 수 있다.
+                // 전해 준 사람마다 하나씩, [MAX_TRIES]개까지 함께 써 본다. 먼저 연결된 것만 남는다([Invites]).
+                val tries = store.invites().filter { it.room == room.id && it.roomMember == about.id && it.state != InviteState.DONE }
+                val busy = store.connection(about.id) != null || tries.size >= MAX_TRIES ||
+                    tries.any { it.state != InviteState.WAITING || it.via == member.id || it.via == null || it.secret.contentEquals(i.secret) }
                 // 초대와 그 뒤의 연결이 우편함을 하나씩 듣는다.
                 if (busy || about.number !in view.audience || spare() < 2) continue
-                invites.guest(Invite(i.secret, fingerprint(identity)), about.name, room.id, about.id)
+                invites.guest(Invite(i.secret, fingerprint(identity)), about.name, room.id, about.id, member.id)
                 changed = true
             } else if (about.id == member.id) {
                 // 보낸 사람이 자기 초대를 다른 사람에게 전해 달라고 했다. 남의 초대는 전하지 않는다.
@@ -1223,6 +1227,9 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         /** 한 연락처에게서 받아 두는, 아직 답하지 않은 방 초대. */
         private const val MAX_OFFERS = 20
         private const val MAX_INTROS = 48
+
+        /** 한 사람과 연결하려고 함께 써 보는 소개의 수. */
+        private const val MAX_TRIES = 3
 
         /** 한 봉투에 넣는 기록과 명함의 바이트. */
         private const val SYNC_ROOM = 9_000

@@ -51,6 +51,8 @@ internal class InviteRow(
     val room: Long? = null,
     /** 방의 초대를 받은 쪽에서: 이 초대로 연결할 참여자. */
     val roomMember: Long? = null,
+    /** 방의 초대를 받은 쪽에서: 이 초대를 전해 준 참여자. */
+    val via: Long? = null,
 )
 
 internal class Outgoing(val id: Long, val mailbox: Id, val body: ByteArray)
@@ -104,6 +106,7 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
             for (name in listOf("room_sent", "room_got")) addColumn("contact", name, "INTEGER NOT NULL DEFAULT 0")
             addColumn("invite", "room", "INTEGER")
             addColumn("invite", "room_member", "INTEGER")
+            addColumn("invite", "via", "INTEGER")
             addColumn("room_offer", "renew", "INTEGER")
             if (meta("identity") == null) {
                 setMeta("identity", IdentityKeyPair.generate().serialize())
@@ -248,13 +251,13 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
     // 초대
 
     fun invites(): List<InviteRow> = db.query(
-        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name, phrase, room, room_member FROM invite ORDER BY created, id",
+        "SELECT id, state, secret, created, fingerprint, contact, hello_hash, name, phrase, room, room_member, via FROM invite ORDER BY created, id",
     ) {
         InviteRow(
             it.long(0), InviteState.valueOf(it.text(1)), it.blob(2), it.long(3),
             it.blob(4).takeIf { f -> f.isNotEmpty() }, if (it.isNull(8)) null else it.blob(8),
             if (it.isNull(5)) null else it.long(5), if (it.isNull(6)) null else it.blob(6), it.text(7),
-            if (it.isNull(9)) null else it.long(9), if (it.isNull(10)) null else it.long(10),
+            if (it.isNull(9)) null else it.long(9), if (it.isNull(10)) null else it.long(10), if (it.isNull(11)) null else it.long(11),
         )
     }
 
