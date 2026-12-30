@@ -252,6 +252,7 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
     val typed = remember { TextFieldState() }
     val text = typed.text.toString()
     var sending by remember { mutableStateOf(false) }
+    val sender = rememberSending(typed)
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
     PrivateTyping(typed, multiline = true, system = view.systemKeyboard) {
         OutlinedTextField(
@@ -262,9 +263,10 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
     }
     FilledIconButton({
         sending = true
+        sender.pressed()
         session.sendToRoom(room, text) { stored ->
             sending = false
-            if (stored) typed.clearSent(text)
+            if (stored) sender.stored(text)
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }
