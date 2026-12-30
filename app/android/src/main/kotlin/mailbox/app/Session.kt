@@ -212,8 +212,13 @@ class Session(
 
     // 엔진이 알리는 일. 엔진 잠금 안에서 불리므로 다시 읽을 것이 있다는 표시만 남긴다.
 
+    @Volatile
+    private var linked = false
+
     override fun onLink(connected: Boolean) {
-        state.update { it.copy(online = connected) }
+        linked = connected
+        // 지우다 끊긴 일이 있으면, 다시 접속해도 그 일을 마칠 때까지 화면을 가려 둔다([settleOwed]). 그사이 쓴 글이 저장되면 안 된다.
+        state.update { it.copy(online = connected && owed.isEmpty()) }
         if (connected) {
             deadline?.cancel()
             deadline = null
@@ -635,7 +640,10 @@ class Session(
         try {
             body()
         } catch (e: LinkLost) {
-            if (held.isNotEmpty()) owed += Owed(held, finish)
+            if (held.isNotEmpty()) {
+                owed += Owed(held, finish)
+                engine.watchDeletes(held.filter { !it.first }.map { it.second }, held.filter { it.first }.map { it.second })
+            }
             throw e
         }
     }
@@ -647,10 +655,14 @@ class Session(
     private suspend fun settleOwed() {
         val list = owed.toList()
         if (list.isEmpty()) return
-        val gone = list.filter { o -> o.targets.any { (room, id) -> if (room) !engine.holdsRoom(id) else !engine.holdsConversation(id) } }
-        owed.removeAll(list.toSet())
-        if (gone.isEmpty()) return
+        var locking = false
         try {
+            // 엔진이 새 글을 받기 전에 본 것이다. 끊긴 사이에 상대가 글을 보냈으면 지금의 보관함에는 그 대화가 다시 있다.
+            val (chats, rooms) = engine.takeWiped()
+            owed.removeAll(list.toSet())
+            val gone = list.filter { o -> o.targets.any { (room, id) -> id in if (room) rooms else chats } }
+            if (gone.isEmpty()) return
+            locking = true
             for (o in gone) {
                 try {
                     o.finish()
@@ -659,7 +671,18 @@ class Session(
                 }
             }
         } finally {
-            lockAfterDelete()
+            if (locking) lockAfterDelete() else state.update { it.copy(online = linked) }
+        }
+    }
+
+    /** 연락처를 지우며 함께 나가기로 한 방들에서 나간다. 이미 지워진 방은 그냥 넘어간다. */
+    private suspend fun leaveAll(rooms: List<RoomRef>) {
+        for (room in rooms) {
+            try {
+                engine.leaveRoom(room.id, anyway = true)
+            } catch (_: NotAllowed) {
+                // 방장인 방은 나갈 수 없다. 그대로 둔다.
+            }
         }
     }
 
@@ -698,7 +721,7 @@ class Session(
             try {
                 for (room in ask.only) {
                     try {
-                        deleting(rooms = lineage(room.id), finish = { engine.leaveRoom(room.id, anyway = true); engine.removeContact(ask.contact) }) { engine.leaveRoom(room.id, anyway = true) }
+                        deleting(rooms = lineage(room.id), finish = { leaveAll(ask.only); engine.removeContact(ask.contact) }) { engine.leaveRoom(room.id, anyway = true) }
                     } catch (_: NotAllowed) {
                         // 방장인 방은 나갈 수 없다. 그대로 둔다.
                     }

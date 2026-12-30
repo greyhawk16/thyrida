@@ -1490,14 +1490,51 @@ class ScreenTest {
      * 지우는 도중 [n]번째 요청의 답을 잃는다. 서버는 그 요청을 처리했다. 화면의 호출은 끊겼다고 끝나지만,
      * 다시 접속하면 엔진이 이어서 지운다. 그 뒤에 잠겨야 한다.
      */
-    private fun cutWhile(n: Int, fault: LoopbackLink.Fault = LoopbackLink.Fault.AFTER, delete: (Session) -> Unit): Session {
+    private fun cutWhile(n: Int, fault: LoopbackLink.Fault = LoopbackLink.Fault.AFTER, friendWrites: Boolean = false, delete: (Session) -> Unit): Session {
         val session = (messenger.stage.value as Stage.Open).session
         cutFault = fault
         cutDone = false
         cut.set(n)
         delete(session)
-        compose.waitUntil(5_000) { cutDone }
+        // 끊기자마자 서버를 막아야, 다시 접속하기 전에 상대의 글이 먼저 와 있다.
+        compose.waitUntil(5_000) { cutDone.also { if (it && friendWrites) reachable = false } }
+        if (friendWrites) {
+            Thread.sleep(800)
+            friendSends("끊긴 사이에 온 글")
+            reachable = true
+        }
         return session
+    }
+
+    /** 끊긴 사이에 상대가 글을 보내면 지워진 대화가 그 글로 다시 생긴다. 그래도 옛 글이 지워졌으면 잠가야 한다. */
+    @Test
+    fun conversationDeleteCutLocksEvenIfFriendWrote() {
+        val id = chatWithText()
+        cutWhile(2, friendWrites = true) { it.deleteConversation(id) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun conversationDeleteCutAtThirdReplyLocksEvenIfFriendWrote() {
+        val id = chatWithText()
+        cutWhile(3, friendWrites = true) { it.deleteConversation(id) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun deleteAndTurnOnCutLocksEvenIfFriendWrote() {
+        val id = chatWithText()
+        val session = cutWhile(2, friendWrites = true) { it.setBurn(id, true, deleteFirst = true) }
+        compose.waitUntil(10_000) { exited }
+        assertTrue(runBlocking { engineOf(session).contacts().single().burn })
+    }
+
+    @Test
+    fun contactDeleteCutLocksEvenIfFriendWrote() {
+        val id = chatWithText()
+        val session = cutWhile(2, friendWrites = true) { it.removeContact(id) }
+        compose.waitUntil(10_000) { exited }
+        assertEquals(0, runBlocking { engineOf(session).contacts().size })
     }
 
     /** 화면이 쓰는 엔진. 잠긴 뒤에 폰에 무엇이 남았는지 본다. */
