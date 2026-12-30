@@ -475,7 +475,7 @@ class Session(
     fun leaveRoom(room: Long, anyway: Boolean = false) = act(tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")) {
         val held = engine.heldRooms()
         try {
-            deleting(rooms = lineage(room), finish = { engine.leaveRoom(room, anyway = true) }, failed = { ROOM_NOT_LEFT.takeIf { engine.holdsRoom(room) } }) { engine.leaveRoom(room, anyway) }
+            deleting(rooms = lineage(room), finish = { engine.leaveRoom(room, anyway = true) }, failed = ROOM_NOT_LEFT, undone = { engine.hasRoom(room) }) { engine.leaveRoom(room, anyway) }
             state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomChat(room) && it != Page.RoomInfo(room) && it != Page.RoomAdd(room) }, roomTexts = emptyList()) }
             followPage()
             lockAfterDelete()
@@ -607,14 +607,14 @@ class Session(
     fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act {
         if (!deleteFirst) return@act engine.setBurn(contact, on)
         // 대화는 지워졌는데 설정을 저장하기 전에 끊겼으면, 다시 접속했을 때 설정까지 마치고 잠근다. 꺼진 줄 모르고 쓴 글이 저장되면 안 된다.
-        deleting(chats = listOf(contact), finish = { engine.setBurn(contact, on) }, failed = { BURN_NOT_ON.takeIf { engine.contacts().any { it.id == contact && it.burn != on } } }) { engine.setBurn(contact, on, deleteFirst = true) }
+        deleting(chats = listOf(contact), finish = { engine.setBurn(contact, on) }, failed = BURN_NOT_ON, undone = { engine.contacts().any { it.id == contact && it.burn != on } }) { engine.setBurn(contact, on, deleteFirst = true) }
         lockAfterDelete()
     }
 
     fun confirmBurnStopped(contact: Long) = act { engine.confirmBurnStopped(contact) }
 
     fun deleteConversation(contact: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 이어서 지워요.")) {
-        deleting(chats = listOf(contact), finish = { engine.deleteConversation(contact) }, failed = { CHAT_NOT_DELETED.takeIf { engine.holdsConversation(contact) } }) { engine.deleteConversation(contact) }
+        deleting(chats = listOf(contact), finish = { engine.deleteConversation(contact) }, failed = CHAT_NOT_DELETED, undone = { engine.holdsConversation(contact) }) { engine.deleteConversation(contact) }
         notify(tr("서버에서 삭제됨"))
         lockAfterDelete()
     }
@@ -627,12 +627,13 @@ class Session(
 
     /**
      * 지우다 끊긴 일. [targets]는 지우던 것이고 true면 방의 글, false면 연락처와의 대화다. [finish]는 지운 뒤에 하려던 나머지다.
+     * [finish]가 실패하면 [undone]으로 하려던 일이 정말 안 됐는지 보고, 안 됐으면 [failed]를 사용자에게 보인다.
+     * 끊기기 전에 이미 저장된 것은 실패가 아니다. [undone]이 끊겨서 알 수 없으면 안 된 것으로 친다.
      * 메모리에만 둔다. 그사이 앱이 끝나면 잠근 것과 같으므로 잃어도 된다.
      */
-    /** [failed]는 [finish]가 실패한 뒤에 부른다. 하려던 일이 정말 안 됐으면 사용자에게 보일 말을 주고, 됐으면 null이다. 끊기기 전에 이미 저장된 것은 실패가 아니다. */
-    private class Owed(val targets: List<Pair<Boolean, Long>>, val finish: suspend () -> Unit, val failed: suspend () -> String?)
+    private class Owed(val targets: List<Pair<Boolean, Long>>, val finish: suspend () -> Unit, val failed: String, val undone: suspend () -> Boolean)
 
-    private suspend fun notRemoved(contact: Long) = CONTACT_NOT_REMOVED.takeIf { engine.contacts().any { it.id == contact } }
+    private suspend fun hasContact(contact: Long) = engine.contacts().any { it.id == contact }
 
     /** 마치지 못했다는 말을 사용자가 닫았다. */
     fun lockAfterNotice() = state.update { it.copy(lockNotice = null, lockNow = true) }
@@ -645,14 +646,14 @@ class Session(
      * 잠그라고 할 사람이 없다. 다시 접속했을 때 [settleOwed]가 본다. [finish]는 그때 마저 할 일이고, 보통 [body]를 다시 부르는 것이다.
      */
     private suspend fun deleting(
-        chats: List<Long> = emptyList(), rooms: List<Long> = emptyList(), finish: suspend () -> Unit, failed: suspend () -> String?, body: suspend () -> Unit,
+        chats: List<Long> = emptyList(), rooms: List<Long> = emptyList(), finish: suspend () -> Unit, failed: String, undone: suspend () -> Boolean, body: suspend () -> Unit,
     ) {
         val held = chats.filter { engine.holdsConversation(it) }.map { false to it } + rooms.filter { engine.holdsRoom(it) }.map { true to it }
         try {
             body()
         } catch (e: LinkLost) {
             if (held.isNotEmpty()) {
-                owed += Owed(held, finish, failed)
+                owed += Owed(held, finish, failed, undone)
                 engine.watchDeletes(held.filter { !it.first }.map { it.second }, held.filter { it.first }.map { it.second })
             }
             throw e
@@ -669,6 +670,7 @@ class Session(
         if (list.isEmpty()) return
         var locking = false
         var failed: String? = null
+        var rolledBack = false
         try {
             // 엔진이 새 글을 받기 전에 본 것이다. 끊긴 사이에 상대가 글을 보냈으면 지금의 보관함에는 그 대화가 다시 있다.
             val (chats, rooms) = engine.takeWiped()
@@ -683,13 +685,25 @@ class Session(
                 } catch (_: NotTold) {
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: VaultRolledBack) {
+                    // 보관함이 되돌려졌다는 경고가 먼저다. 잠그기로 덮지 않는다.
+                    rolledBack = true
+                    throw e
                 } catch (_: Exception) {
-                    failed = failed ?: o.failed()
+                    val undone = try {
+                        o.undone()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        true
+                    }
+                    if (undone) failed = failed ?: o.failed
                 }
             }
         } finally {
             val notice = failed
-            if (!locking) state.update { it.copy(online = linked) }
+            if (rolledBack) Unit
+            else if (!locking) state.update { it.copy(online = linked) }
             else if (notice == null) lockAfterDelete()
             else state.update { it.copy(lockNotice = notice) }
         }
@@ -741,7 +755,7 @@ class Session(
             try {
                 for (room in ask.only) {
                     try {
-                        deleting(rooms = lineage(room.id), finish = { leaveAll(ask.only); engine.removeContact(ask.contact) }, failed = { notRemoved(ask.contact) }) {
+                        deleting(rooms = lineage(room.id), finish = { leaveAll(ask.only); engine.removeContact(ask.contact) }, failed = CONTACT_NOT_REMOVED, undone = { hasContact(ask.contact) }) {
                             engine.leaveRoom(room.id, anyway = true)
                         }
                     } catch (_: NotAllowed) {
@@ -766,7 +780,7 @@ class Session(
         act(tr("연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요.")) {
             var removed = false
             try {
-                deleting(chats = listOf(contact), finish = { engine.removeContact(contact) }, failed = { notRemoved(contact) }) { engine.removeContact(contact) }
+                deleting(chats = listOf(contact), finish = { engine.removeContact(contact) }, failed = CONTACT_NOT_REMOVED, undone = { hasContact(contact) }) { engine.removeContact(contact) }
                 removed = true
                 notify(tr("상대와 대화를 지웠어요."))
             } finally {
