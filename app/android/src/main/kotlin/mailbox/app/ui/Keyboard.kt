@@ -60,6 +60,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -103,6 +104,10 @@ class KeyboardHost {
     internal var resting by mutableStateOf(false)
         private set
 
+    /** 사용자가 글을 치거나, 지우거나, 자판 섞기를 켜고 끄거나, 칸을 옮길 때마다 는다. 보내기를 누른 뒤에 그런 일이 있었는지 본다. */
+    internal var touched = 0
+        private set
+
     /** 지금 판. 자리마다 어느 글쇠가 오는지 적는다. 지난 판은 두지 않고 이 배열에 덮어쓴다. */
     private var order = IntArray(0)
     private val random = SecureRandom()
@@ -118,6 +123,7 @@ class KeyboardHost {
 
     /** [next]에 글을 받는다. 자판 섞기는 그 칸이 정한 대로 시작한다. 비밀번호 칸은 늘 섞는다. */
     internal fun focus(next: Target?) {
+        touched++
         target = next
         mix(next != null && (next.mixed || next.secret))
     }
@@ -131,6 +137,20 @@ class KeyboardHost {
             resting = false
             board++
         }
+    }
+
+    /** 사용자가 단추로 켜고 끈다. */
+    internal fun switch(on: Boolean) {
+        touched++
+        mix(on)
+    }
+
+    /**
+     * 보낸 글이 저장되어 칸이 비워졌을 때 부른다. [mark]는 보내기를 누를 때의 [touched]다.
+     * 그 뒤에 사용자가 다시 켰거나 새로 치기 시작했으면 건드리지 않는다. 보내지 못해 글이 남았을 때는 부르지 않으므로 켜진 채다.
+     */
+    internal fun sent(mark: Int) {
+        if (mark == touched) mix(false)
     }
 
     /** 섞은 뒤 [SETTLE]이 지나면 화면이 부른다. */
@@ -186,6 +206,7 @@ class KeyboardHost {
 
     internal fun type(c: Char) {
         val state = target?.state ?: return
+        touched++
         val limit = target!!.limit
         state.edit {
             val from = selection.min
@@ -204,6 +225,7 @@ class KeyboardHost {
 
     internal fun erase() {
         val state = target?.state ?: return
+        touched++
         state.edit {
             val to = selection.max
             if (!selection.collapsed) {
@@ -258,11 +280,23 @@ fun KeyboardArea(content: @Composable () -> Unit) {
     }
 }
 
-/** 보내기를 누를 때 화면 스레드에서 부르면 자판 섞기를 끈다. 보낸 답을 기다렸다가 끄면 그사이 다시 켠 것이 꺼진다. */
+/**
+ * 글을 보내면 자판 섞기를 끈다. 보내기를 누를 때 [mark]를 받아 두고, 글이 저장되어 칸을 비운 뒤에 [sent]에 넘긴다.
+ * 보낸 답은 다른 스레드에서 늦게 올 수 있으므로 화면 스레드로 옮겨서 끄고, 그사이 사용자가 자판을 만졌으면 그대로 둔다.
+ */
+class Mixing internal constructor(private val host: KeyboardHost, private val scope: CoroutineScope) {
+    fun mark() = host.touched
+
+    fun sent(mark: Int) {
+        scope.launch { host.sent(mark) }
+    }
+}
+
 @Composable
-fun mixingOff(): () -> Unit {
+fun rememberMixing(): Mixing {
     val host = LocalKeyboard.current
-    return { host.mix(false) }
+    val scope = rememberCoroutineScope()
+    return remember(host, scope) { Mixing(host, scope) }
 }
 
 /**
@@ -346,7 +380,7 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         }
     }
     // 비밀번호 칸은 늘 섞으므로 단추가 없다.
-    if (target.secret) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed) { host.mix(!mixed) }
+    if (target.secret) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed) { host.switch(!mixed) }
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }

@@ -272,4 +272,42 @@ class KeyboardTest {
         host.type(0, 0, host.board)
         assertEquals(2, typed().length)
     }
+
+    @Test
+    fun sendingTurnsItOffOnlyIfUntouchedSince() {
+        on(Layer.LATIN)
+        host.type(0, 0, host.board)
+        rested()
+        // 보내기를 누르고, 아무것도 만지지 않은 채 답이 온다.
+        var mark = host.touched
+        host.sent(mark)
+        assertFalse(host.mixed)
+
+        // 답이 오기 전에 다음 글을 위해 다시 켰다.
+        host.switch(true)
+        rested()
+        mark = host.touched
+        host.switch(false)
+        host.switch(true)
+        host.sent(mark)
+        assertTrue(host.mixed)
+
+        // 답이 오기 전에 새로 치기 시작했거나 지웠다.
+        rested()
+        mark = host.touched
+        host.type(0, 0, host.board)
+        host.sent(mark)
+        assertTrue(host.mixed)
+        mark = host.touched
+        host.erase()
+        host.sent(mark)
+        assertTrue(host.mixed)
+
+        // 다른 칸으로 옮겨 켰다. 앞 칸의 답은 이 칸의 것을 끄지 않는다.
+        mark = host.touched
+        host.focus(KeyboardHost.Target(TextFieldState(), Int.MAX_VALUE, multiline = true) {})
+        host.switch(true)
+        host.sent(mark)
+        assertTrue(host.mixed)
+    }
 }

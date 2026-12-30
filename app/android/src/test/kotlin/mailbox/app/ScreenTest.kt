@@ -771,14 +771,35 @@ class ScreenTest {
         compose.onNode(hasSetTextAction()).assertTextContains("가", substring = true)
     }
 
+    /** 한 번 쓰는 비밀을 넣는 칸은 자판을 섞은 채로 열리고, 끌 수 있다. */
     @Test
-    fun serverPhraseOpensShuffled() {
+    fun secretFieldsOpenShuffled() {
         start()
         tap("불러 준 문구로 가입하기")
         compose.onNode(hasSetTextAction()).performClick()
         see(shuffling)
         shuffledKeys("ㄱ", "ㅏ", "띄어쓰기", "ㄴ")
         compose.onNode(hasSetTextAction()).assertTextContains("가 ㄴ", substring = true)
+        tap("자판 섞기")
+        gone(shuffling)
+        compose.runOnIdle { back.onBackPressed() }
+
+        tap("코드를 직접 넣기")
+        field("초대 코드").performClick()
+        see(shuffling)
+        shuffledKeys("a", "윗글자", "B")
+        field("초대 코드").assertTextContains("aB", substring = true)
+        tap("자판 섞기")
+        gone(shuffling)
+    }
+
+    @Test
+    fun contactPhraseOpensShuffled() {
+        joinAndOpen()
+        tap("상대 추가하기")
+        tap("들은 문구 입력하기")
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performClick()
+        see(shuffling)
         tap("자판 섞기")
         gone(shuffling)
     }

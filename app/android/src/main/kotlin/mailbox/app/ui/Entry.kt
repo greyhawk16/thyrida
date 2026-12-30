@@ -61,7 +61,8 @@ fun JoinPage(stage: Stage.Join, onLanguage: (Language) -> Unit, onInvite: (Strin
     val code = remember { TextFieldState() }
     var typing by remember { mutableStateOf(false) }
     if (typing) {
-        PrivateTyping(code, latin = true) {
+        // 코드에 든 한 번 쓰는 비밀이 좌표로 되살아나지 않게 자판을 섞은 채로 연다.
+        PrivateTyping(code, latin = true, mixed = true) {
             OutlinedTextField(code, it.fillMaxWidth(), label = { Text(tr("초대 코드")) }, lineLimits = TextFieldLineLimits.SingleLine)
         }
         WideButton(tr("이 코드로 가입하기"), code.text.isNotBlank()) { onInvite(code.text.toString()) }
