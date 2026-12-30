@@ -197,6 +197,8 @@ class KeyboardHost {
             selection = TextRange(start + text.length)
             composing = if (Hangul.isJamo(c)) state to start + text.length else null
         }
+        // 섞는 동안에는 윗글자가 풀려 글쇠의 그림이 바뀔 때도 판 번호를 올린다. 옛 그림을 보고 누른 글쇠가 아랫글자를 넣지 않게 한다.
+        if (shift && mixed) board++
         shift = false
     }
 

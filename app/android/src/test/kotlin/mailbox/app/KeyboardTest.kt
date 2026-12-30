@@ -259,4 +259,17 @@ class KeyboardTest {
         host.focus(plain)
         assertFalse(host.mixed)
     }
+
+    @Test
+    fun pressAfterShiftFellBackTypesNothing() {
+        on(Layer.LATIN)
+        host.shift = true
+        val drawn = host.board
+        // 쉼표는 판을 섞지 않지만 윗글자를 푼다. 대문자가 그려진 채로 누른 글쇠는 소문자를 넣으면 안 된다.
+        host.type(',')
+        host.type(0, 0, drawn)
+        assertEquals(",", typed())
+        host.type(0, 0, host.board)
+        assertEquals(2, typed().length)
+    }
 }
