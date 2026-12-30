@@ -617,8 +617,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Could not join",
     "이 방에 들어가지 못했어요. 방 정보에서 까닭을 볼 수 있어요." to
         "You could not join this room. Room info shows why.",
-    "지운 글이 메모리에도 남지 않게, 지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요." to
-        "The app locks right after deleting, so the deleted messages do not stay in memory. You need your password to open it again.",
+    "지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요." to
+        "The app locks right after deleting. You need your password to open it again.",
     "들어가는 중" to
         "Joining",
     "초대한 사람과 연결되면 방에 들어가요. 그때까지는 글을 쓸 수 없어요." to
