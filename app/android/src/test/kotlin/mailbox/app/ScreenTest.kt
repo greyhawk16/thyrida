@@ -360,8 +360,11 @@ class ScreenTest {
         picture("16-remove")
         compose.onNodeWithText("상대 지우기").performClick()
         see("지우님을 지울까요?")
+        see("지운 뒤 앱을 잠가요")
+        assertFalse(exited)
         tap("지우기")
         see("상대와 대화를 지웠어요")
+        compose.waitUntil(5_000) { exited }
         gone("같은 사람")
         compose.onNodeWithText("지우 새것").assertExists()
         compose.onNodeWithText("지우").assertDoesNotExist()
@@ -1325,9 +1328,13 @@ class ScreenTest {
         see("모두 안녕")
         tap("방 정보")
         tap("이 방 지우기")
+        // 지운 글이 메모리에 남지 않게, 지운 뒤 앱을 잠근다고 미리 알린다.
+        see("지운 뒤 앱을 잠가요")
+        assertFalse(exited)
         tap("지우기")
         gone("산악회")
         see("지우")
+        compose.waitUntil(5_000) { exited }
     }
 
     @Test
@@ -1358,8 +1365,12 @@ class ScreenTest {
         see("지우님을 지울까요?")
         tap("지우기")
         see("이 연락처는 '산악회' 방으로 가는 유일한 길이에요")
+        // 묻는 동안에는 아무것도 지우지 않았으므로 잠그지 않는다.
+        see("지운 뒤 앱을 잠가요")
+        assertFalse(exited)
         tap("지우고 방에서도 나가기")
         see("상대와 대화를 지웠어요")
+        compose.waitUntil(5_000) { exited }
         gone("산악회")
         compose.onNodeWithText("지우").assertDoesNotExist()
     }
@@ -1411,6 +1422,39 @@ class ScreenTest {
         // 내보낸 사람의 이름은 표시에 남는다.
         see("지우개 (지우)님이 나갔어요")
         compose.onNodeWithText("나간 사람", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun deletingConversationLocks() {
+        joinAndOpen()
+        meetFriend()
+        friendSends("지워질 글")
+        tap("지우")
+        see("지워질 글")
+        tap("상대 확인")
+        see("전화로 비교했고 번호가 같아요")
+        compose.onNodeWithText("지난 대화 지우기").performScrollTo()
+        compose.waitForIdle()
+        compose.onNodeWithText("지난 대화 지우기").performClick()
+        see("지난 대화를 지울까요?")
+        see("지운 뒤 앱을 잠가요")
+        assertFalse(exited)
+        tap("지우기")
+        compose.waitUntil(5_000) { exited }
+        assertEquals(0, runBlocking { (messenger.stage.value as Stage.Open).session.view.value.messages.size })
+    }
+
+    @Test
+    fun deletingThatDidNotFinishDoesNotLock() {
+        joinFriendsRoom()
+        val session = (messenger.stage.value as Stage.Open).session
+        val room = session.view.value.rooms.single().id
+        reachable = false
+        links.forEach { it.close() }
+        session.leaveRoom(room)
+        see("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")
+        assertEquals(1, session.view.value.rooms.size)
+        assertFalse(exited)
     }
 
     /** 친구가 만든 방 "산악회"에 "나무"로 들어간다. 돌려주는 것은 친구 폰에서의 방이다. */
@@ -1486,6 +1530,8 @@ class ScreenTest {
         // 친구의 앱이 답하면 방이 닫히고 친구가 새 방의 방장이 된다. 내 폰에서는 방이 사라진다.
         compose.waitUntil(10_000) { runBlocking { friend.rooms().any { it.role == mailbox.core.RoomRole.OWNER && it.members.isEmpty() } } }
         gone("가족")
+        // 넘기고 나간 방은 뒤에서 지워진다. 쓰는 중에 앱이 갑자기 닫히지 않는다.
+        assertFalse(exited)
     }
 
     @Test

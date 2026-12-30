@@ -394,9 +394,9 @@ fun RoomInfoPage(view: View, session: Session, id: Long) {
         val gone = !room.joined || ended
         Confirm(
             if (gone) tr("이 방을 지울까요?") else tr("방에서 나갈까요?"),
-            if (room.next != null) tr("이 폰과 보관함에서 이 방과 더 오래된 이전 방의 글이 지워져요. 새 방에는 그대로 남아요. 되돌릴 수 없어요.")
+            (if (room.next != null) tr("이 폰과 보관함에서 이 방과 더 오래된 이전 방의 글이 지워져요. 새 방에는 그대로 남아요. 되돌릴 수 없어요.")
             else if (gone) tr("이 폰과 보관함에서 방과 글이 지워져요. 되돌릴 수 없어요.")
-            else tr("남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요.") + if (room.previous != null) " " + tr("이어진 이전 방의 글도 함께 지워져요.") else "",
+            else tr("남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요.") + if (room.previous != null) " " + tr("이어진 이전 방의 글도 함께 지워져요.") else "") + "\n\n" + lockNote(),
             if (gone) tr("지우기") else tr("나가기"), { leaving = false },
         ) { session.leaveRoom(id) }
     }

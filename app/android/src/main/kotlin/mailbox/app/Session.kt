@@ -141,6 +141,11 @@ data class View(
     val notTold: NotToldAsk? = null,
     /** 지우려는 연락처에 기대고 있는 방이 있다. 지우기 전에 보여 준다. */
     val contactAsk: ContactAsk? = null,
+    /**
+     * 방이나 대화, 연락처를 지웠다. 지운 글이 메모리에도 남지 않게 화면이 앱을 잠가야 한다.
+     * 화면이 꺼질 때와 같은 길로 잠근다. 글을 그린 쪽의 사본은 앱이 켜져 있는 동안에는 지울 방법이 없다.
+     */
+    val lockNow: Boolean = false,
 ) {
     val page: Page get() = pages.last()
     fun room(id: Long): Room? = rooms.find { it.id == id }
@@ -459,10 +464,16 @@ class Session(
 
     /** 방에서 나가고 이 폰과 보관함에서 지운다. 이미 나온 방이면 지우기만 한다. */
     fun leaveRoom(room: Long, anyway: Boolean = false) = act(tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")) {
+        val held = engine.heldRooms()
         try {
             engine.leaveRoom(room, anyway)
             state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomChat(room) && it != Page.RoomInfo(room) && it != Page.RoomAdd(room) }, roomTexts = emptyList()) }
             followPage()
+            lockAfterDelete()
+        } catch (e: LinkLost) {
+            // 이은 방을 하나씩 지우다 끊겼다. 하나라도 지워졌으면 잠근다. 나머지는 다음에 열어 다시 지운다.
+            if (engine.heldRooms() < held) lockAfterDelete()
+            throw e
         } catch (_: NotAllowed) {
             notify(tr("방장은 그냥 나갈 수 없어요. 방장을 넘기거나 방을 없애야 해요."))
         } catch (e: NotTold) {
@@ -590,7 +601,14 @@ class Session(
     fun deleteConversation(contact: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 이어서 지워요.")) {
         engine.deleteConversation(contact)
         notify(tr("서버에서 삭제됨"))
+        lockAfterDelete()
     }
+
+    /**
+     * 지우기가 끝까지 된 뒤에 부른다. 묻는 창이 떠 있거나 지우지 못했으면 부르지 않는다.
+     * 방장이 넘기고 나갔거나 없앤 방은 뒤에서 지워지므로 여기로 오지 않는다. 쓰는 중에 앱이 갑자기 닫히면 안 된다.
+     */
+    private fun lockAfterDelete() = state.update { it.copy(lockNow = true) }
 
     /** 연락처를 지운다. 이 연락처에 기대고 있는 방이 있으면 지우지 않고 먼저 보여 준다([View.contactAsk]). */
     fun removeContactChecked(contact: Long) = act {
@@ -620,27 +638,39 @@ class Session(
         }
         state.update { it.copy(contactAsk = null) }
         if (leave) {
-            for (room in ask.only) {
-                try {
-                    engine.leaveRoom(room.id, anyway = true)
-                } catch (_: NotAllowed) {
-                    // 방장인 방은 나갈 수 없다. 그대로 둔다.
+            val held = engine.heldRooms()
+            try {
+                for (room in ask.only) {
+                    try {
+                        engine.leaveRoom(room.id, anyway = true)
+                    } catch (_: NotAllowed) {
+                        // 방장인 방은 나갈 수 없다. 그대로 둔다.
+                    }
                 }
+            } catch (e: LinkLost) {
+                if (engine.heldRooms() < held) lockAfterDelete()
+                throw e
             }
+            // 연락처를 지우다 끊겨도 방은 이미 지워졌다.
+            if (engine.heldRooms() < held) return@act removeContact(ask.contact, lockAnyway = true)
         }
         removeContact(ask.contact)
     }
 
-    fun removeContact(contact: Long) {
+    /** [lockAnyway]면 이 연락처를 다 지우지 못했어도 잠근다. 앞에서 방을 이미 지웠을 때다. */
+    fun removeContact(contact: Long, lockAnyway: Boolean = false) {
         removing += contact
         home()
         state.update { v -> v.copy(people = v.people.filter { it.contact.id != contact }) }
         act(tr("연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요.")) {
+            var removed = false
             try {
                 engine.removeContact(contact)
+                removed = true
                 notify(tr("상대와 대화를 지웠어요."))
             } finally {
                 removing -= contact
+                if (removed || lockAnyway) lockAfterDelete()
             }
         }
     }
