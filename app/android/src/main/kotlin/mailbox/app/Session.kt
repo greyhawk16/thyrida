@@ -594,7 +594,11 @@ class Session(
 
     fun setPhotoWeek(contact: Long, on: Boolean) = act { engine.setPhotoWeek(contact, on) }
 
-    fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act { engine.setBurn(contact, on, deleteFirst) }
+    /** [deleteFirst]면 지난 대화를 지우고 켠다. 대화를 지운 것이므로, 설정까지 저장된 뒤에 앱을 잠근다. */
+    fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act {
+        engine.setBurn(contact, on, deleteFirst)
+        if (deleteFirst) lockAfterDelete()
+    }
 
     fun confirmBurnStopped(contact: Long) = act { engine.confirmBurnStopped(contact) }
 

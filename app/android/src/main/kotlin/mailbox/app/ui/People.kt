@@ -404,7 +404,7 @@ private fun ContactRooms(ask: ContactAsk, session: Session) {
 private fun TurnOnBurn(onDismiss: () -> Unit, onChoose: (deleteFirst: Boolean) -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(tr("지난 대화도 지울까요?")) },
-    text = { Text(tr("사라지는 메시지는 지금부터 주고받는 것에만 적용돼요. 이미 저장된 대화는 지우지 않으면 내 보관함에 남아요.")) },
+    text = { Text(tr("사라지는 메시지는 지금부터 주고받는 것에만 적용돼요. 이미 저장된 대화는 지우지 않으면 내 보관함에 남아요.") + "\n\n" + tr("'지우고 켜기'를 고르면 지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요.")) },
     confirmButton = {
         TextButton({ onDismiss(); onChoose(true) }) { Text(tr("지우고 켜기"), color = MaterialTheme.colorScheme.error) }
     },

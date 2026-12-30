@@ -1445,6 +1445,36 @@ class ScreenTest {
     }
 
     @Test
+    fun deletingBeforeDisappearingMessagesLocks() {
+        joinAndOpen()
+        meetFriend()
+        friendSends("지워질 글")
+        tap("지우")
+        see("지워질 글")
+        tap("상대 확인")
+        compose.onNodeWithText("사라지는 메시지").assertExists()
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        see("'지우고 켜기'를 고르면 지운 뒤 앱을 잠가요")
+        assertFalse(exited)
+        tap("지우고 켜기")
+        compose.waitUntil(5_000) { exited }
+        // 설정이 저장된 뒤에 잠근다. 다시 열면 켜져 있다.
+        assertTrue((messenger.stage.value as Stage.Open).session.view.value.people.single().contact.burn)
+    }
+
+    @Test
+    fun keepingBeforeDisappearingMessagesDoesNotLock() {
+        joinAndOpen()
+        meetFriend()
+        tap("지우")
+        tap("상대 확인")
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        tap("남겨 두고 켜기")
+        compose.waitUntil(5_000) { (messenger.stage.value as Stage.Open).session.view.value.people.single().contact.burn }
+        assertFalse(exited)
+    }
+
+    @Test
     fun deletingThatDidNotFinishDoesNotLock() {
         joinFriendsRoom()
         val session = (messenger.stage.value as Stage.Open).session
