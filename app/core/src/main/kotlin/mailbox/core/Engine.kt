@@ -1353,6 +1353,9 @@ class Engine(
     /** 이 폰에 있는 방의 수. 이은 이전 방과 뒤에서 지워질 방도 센다. 지우기가 도중에 끊겼을 때 하나라도 지워졌는지 보는 데 쓴다. */
     suspend fun heldRooms(): Int = lock.withLock { store.rooms().size }
 
+    /** 이 폰에 이 방의 줄이 남아 있는지. 글이 보관함에서 지워졌어도 나가지 못했으면 남아 있다. 연결이 없어도 볼 수 있다. */
+    suspend fun hasRoom(room: Long): Boolean = lock.withLock { store.room(room) != null }
+
     /** 방장이 되었다는 알림과 다시 초대할 사람의 알림을 보았다. */
     suspend fun dismissRoomNotice(room: Long) = lock.withLock {
         db.tx {

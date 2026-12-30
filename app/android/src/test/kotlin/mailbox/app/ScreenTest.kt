@@ -1574,31 +1574,57 @@ class ScreenTest {
         assertTrue(runBlocking { engineOf(session).contacts().single().burn })
     }
 
-    /** 다시 접속해 나머지를 하다가 또 끊기면, 못 했다는 말을 먼저 보이고 닫은 뒤에 잠근다. 바로 잠그면 켜진 줄 알고 계속 쓴다. */
-    @Test
-    fun deleteAndTurnOnCutTwiceTellsBeforeLocking() {
-        val id = chatWithText()
+    /**
+     * 지우다 [n]째 답에서 끊기고, 다시 접속한 뒤 [m]째 요청이 또 닿지 못한다. 나머지를 못 했으면 [notice]를 먼저 보이고 닫은 뒤에 잠근다.
+     * 바로 잠그면 그 말이 사라져, 다 된 줄 알고 계속 쓴다. 끊기는 때가 조금 다르면 나머지가 먼저 끝나기도 한다. 말없이 잠겼으면 [done]이어야 한다.
+     * @return 창이 떴는지
+     */
+    private fun cutTwice(n: Int, m: Int, notice: String, done: (Session) -> Boolean, delete: (Session) -> Unit): Boolean {
         val session = (messenger.stage.value as Stage.Open).session
         cutFault = LoopbackLink.Fault.AFTER
         cutDone = false
-        // 다시 접속하자마자 또 끊겨서, 설정을 저장하러 갈 때 연결이 없다.
-        cutThen = 1 to LoopbackLink.Fault.BEFORE
-        cut.set(2)
-        session.setBurn(id, true, deleteFirst = true)
-        val notice = "사라지는 메시지는 켜지 못했어요"
+        cutThen = m to LoopbackLink.Fault.BEFORE
+        cut.set(n)
+        delete(session)
         fun told() = compose.onAllNodesWithText(notice, substring = true).fetchSemanticsNodes().isNotEmpty()
         compose.waitUntil(15_000) { exited || told() }
-        val on = runBlocking { engineOf(session).contacts().single().burn }
-        println("told=${told()} on=$on")
         if (!told()) {
-            // 끊기는 때가 조금 다르면 설정이 먼저 저장된다. 말없이 잠겼으면 켜져 있어야 한다.
-            assertTrue(on)
-            return
+            assertTrue(done(session))
+            return false
         }
         assertFalse(exited)
-        assertFalse(on)
+        assertFalse(done(session))
+        // 닫기 전에는 잠그지 않는다.
+        Thread.sleep(500)
+        assertFalse(exited)
         tap("닫고 잠그기")
         compose.waitUntil(10_000) { exited }
+        return true
+    }
+
+    @Test
+    fun deleteAndTurnOnCutTwiceTellsBeforeLocking() {
+        val id = chatWithText()
+        // 설정은 요청 없이 먼저 저장되므로 여기서는 거의 늘 켜진 채 말없이 잠긴다.
+        cutTwice(2, 1, "사라지는 메시지는 켜지 못했어요", { runBlocking { engineOf(it).contacts().single().burn } }) { it.setBurn(id, true, deleteFirst = true) }
+    }
+
+    @Test
+    fun contactDeleteCutTwiceTellsBeforeLocking() {
+        val id = chatWithText()
+        assertTrue(cutTwice(3, 9, "상대는 지우지 못했어요", { runBlocking { engineOf(it).contacts().isEmpty() } }) { it.removeContact(id) })
+    }
+
+    @Test
+    fun roomDeleteCutTwiceTellsBeforeLocking() {
+        val fr = joinFriendsRoom()
+        runBlocking {
+            friend.openRoom(fr)
+            friend.sendToRoom(fr, "방의 글")
+        }
+        see("방의 글")
+        val room = (messenger.stage.value as Stage.Open).session.view.value.rooms.single().id
+        assertTrue(cutTwice(4, 10, "방에서 나가지 못했어요", { runBlocking { engineOf(it).heldRooms() == 0 } }) { it.leaveRoom(room) })
     }
 
     @Test
