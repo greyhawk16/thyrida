@@ -1350,7 +1350,11 @@ class ScreenTest {
         see("들어가는 중")
         tap("지우")
         tap("상대 확인")
-        compose.onNodeWithText("상대 지우기").performScrollTo().performClick()
+        // 안전 번호는 화면이 열린 뒤에 나와서 그 아래의 단추를 밀어낸다. 다 나온 뒤에 내려가서 누른다.
+        see("전화로 비교했고 번호가 같아요")
+        compose.onNodeWithText("상대 지우기").performScrollTo()
+        compose.waitForIdle()
+        compose.onNodeWithText("상대 지우기").performClick()
         see("지우님을 지울까요?")
         tap("지우기")
         see("이 연락처는 '산악회' 방으로 가는 유일한 길이에요")
