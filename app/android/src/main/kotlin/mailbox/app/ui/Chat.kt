@@ -161,6 +161,7 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
     val typed = remember { TextFieldState() }
     val text = typed.text.toString()
     var sending by remember { mutableStateOf(false) }
+    val sender = rememberSending(typed)
     var attaching by remember { mutableStateOf(false) }
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
     val transfer = view.transfer
@@ -178,9 +179,10 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
     }
     FilledIconButton({
         sending = true
+        sender.pressed()
         session.send(contact, text) { stored ->
             sending = false
-            if (stored) typed.clearSent(text)
+            if (stored) sender.stored(text)
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }

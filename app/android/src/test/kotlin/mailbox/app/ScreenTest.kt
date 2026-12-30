@@ -479,6 +479,44 @@ class ScreenTest {
         assertEquals("고쳐 쓴 글", field.text.toString())
     }
 
+    private fun typedBox() = compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    /** [first]를 보내고, 답이 오기 전에 [during]을, 온 뒤에 [after]를 친다. 답이 온 직후와 끝의 칸을 돌려준다. */
+    private fun typeAroundSend(first: List<String>, during: List<String>, after: List<String>): Pair<String, String> {
+        joinAndOpen()
+        meetFriend()
+        tap("지우")
+        field("메시지").performClick()
+        keys(*first.toTypedArray())
+        val sent = typedBox()
+        answerDelayMs = 600
+        keys("보내기")
+        compose.waitForIdle()
+        keys(*during.toTypedArray())
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(sent).fetchSemanticsNodes().isNotEmpty() && !typedBox().startsWith(sent) }
+        answerDelayMs = 0
+        val answered = typedBox()
+        keys(*after.toTypedArray())
+        compose.waitForIdle()
+        return answered to typedBox()
+    }
+
+    @Test
+    fun jamoTypedWhileSendingDoesNotJoinSentText() =
+        assertEquals("ㄴ" to "나", typeAroundSend(listOf("ㄱ", "ㅏ"), listOf("ㄴ"), listOf("ㅏ")))
+
+    @Test
+    fun vowelTypedWhileSendingDoesNotSplitSentText() =
+        assertEquals("ㅏ" to "ㅏㅁ", typeAroundSend(listOf("ㄱ", "ㅏ", "ㄴ"), listOf("ㅏ"), listOf("ㅁ")))
+
+    @Test
+    fun jamoLeftAfterSendStillJoins() =
+        assertEquals("ㄴ" to "나", typeAroundSend(listOf("ㄱ", "ㅏ", "?"), listOf("ㄴ"), listOf("ㅏ")))
+
+    @Test
+    fun typingAfterSendStartsFresh() =
+        assertEquals("" to "나", typeAroundSend(listOf("ㄱ", "ㅏ"), listOf(), listOf("ㄴ", "ㅏ")))
+
     /** 네 귀퉁이의 색이 다른 사진. */
     private fun testPicture() = picture(Bitmap.createBitmap(IntArray(800 * 600) { if (it % 800 < 400) 0xFF2E7D6B.toInt() else 0xFFE0A030.toInt() }, 800, 600, Bitmap.Config.ARGB_8888))
     private fun seePicture(label: String) = compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
