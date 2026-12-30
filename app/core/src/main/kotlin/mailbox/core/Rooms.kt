@@ -63,6 +63,18 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         }
 
         /**
+         * 내가 가진 기록 가운데 [member]를 방에 넣은 것이 있는지. 기록이 많은 방은 봉투 여럿으로 나뉘어 와서,
+         * 앞의 것만 받은 동안에는 기록은 있어도 나를 들인 기록이 아직 없다. 그때는 나온 것이 아니라 들어가는 중이다.
+         */
+        fun admitted(member: Id): Boolean = records.values.any { r ->
+            when (val act = r.act) {
+                is Genesis -> r.writer == member || act.roster.any { it.member == member }
+                is Add -> act.target == member
+                else -> false
+            }
+        }
+
+        /**
          * 지금 방에 있는 사람. 깨진 방에서는 갈라지기 전의 명단에서, 내가 아는 어느 가지에서든 내보내졌거나 나간 사람을 뺀다.
          * 방장이 서명한 내보내기는 인정되지 않은 가지의 것도 센다. 부방장의 것은 인정된 것만 센다. 그러지 않으면 아무나 남을 뺄 수 있다.
          */

@@ -65,6 +65,7 @@ import mailbox.core.Passwords
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
 import mailbox.core.Room
+import mailbox.core.RoomWhy
 import mailbox.protocol.Version
 import kotlin.math.roundToInt
 
@@ -143,7 +144,9 @@ private fun RoomRow(r: Room, unread: Int, onClick: () -> Unit) {
         tr("더 쓸 수 없는 방").takeIf { r.broken },
         tr("닫힌 방").takeIf { r.closed },
         tr("없어진 방").takeIf { r.dissolved },
-        tr("나온 방").takeIf { !r.joined && !ended },
+        tr("들어가는 중").takeIf { r.waiting && r.why == RoomWhy.NONE },
+        tr("들어가지 못한 방").takeIf { r.waiting && r.why != RoomWhy.NONE },
+        tr("나온 방").takeIf { !r.joined && !r.waiting && !ended },
         tr("채팅 막힘").takeIf { r.joined && !ended && !r.canTalk },
         tr("연결하는 중인 사람 있음").takeIf { r.joined && r.members.any { !it.connected } },
     )

@@ -136,7 +136,7 @@ fun RoomOfferPage(view: View, session: Session, id: Long) {
 @Composable
 fun RoomChatPage(view: View, session: Session, id: Long) {
     val room = view.room(id) ?: return
-    val names = room.members.associate { it.id to view.label(it) }
+    val names = (room.members + room.former).associate { it.id to view.label(it) }
     var failed by remember { mutableStateOf<RoomText?>(null) }
     PageFrame(
         title = room.name,
@@ -149,6 +149,8 @@ fun RoomChatPage(view: View, session: Session, id: Long) {
                     room.dissolved -> tr("방장이 이 방을 없앴어요. 읽을 수만 있어요.")
                     room.next != null -> tr("방장이 바뀌어 새 방으로 이어졌어요. 여기는 읽을 수만 있어요.")
                     room.closed -> tr("방장이 이 방을 닫았어요. 읽을 수만 있어요.")
+                    room.waiting && room.why != RoomWhy.NONE -> tr("이 방에 들어가지 못했어요. 방 정보에서 까닭을 볼 수 있어요.")
+                    room.waiting -> tr("초대한 사람과 연결되면 방에 들어가요. 그때까지는 글을 쓸 수 없어요.")
                     !room.joined -> tr("이 방에서 나왔어요. 예전 글은 읽을 수 있어요.")
                     !room.canTalk -> tr("채팅이 막혀 있어요. 방장이나 부방장이 풀어 줘야 쓸 수 있어요.")
                     else -> null
