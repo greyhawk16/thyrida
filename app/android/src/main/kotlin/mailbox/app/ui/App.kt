@@ -39,6 +39,8 @@ import mailbox.app.tr
 fun App(
     messenger: Messenger, debugging: Boolean = false, onDebugSettings: () -> Unit = {},
     rooted: Boolean = false, onAcceptRoot: () -> Unit = {}, onQuit: () -> Unit = {},
+    /** 지운 뒤에 앱을 잠그는 길. 화면이 꺼질 때 쓰는 것과 같은 것을 준다. */
+    onDeleted: () -> Unit = messenger::lock,
 ) = AppTheme {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { KeyboardArea {
         val stage by messenger.stage.collectAsState()
@@ -51,7 +53,7 @@ fun App(
             is Stage.Join -> JoinPage(s, messenger::setLanguage, messenger::readInvite, messenger::readPhrase)
             is Stage.NewPassword -> NewPasswordPage(s, messenger::setPassword)
             is Stage.Locked -> LockedPage(s, messenger::tryPassword)
-            is Stage.Open -> OpenPages(s.session, messenger::lock, messenger::setLanguage)
+            is Stage.Open -> OpenPages(s.session, messenger::lock, onDeleted, messenger::setLanguage)
             Stage.Destroyed -> DestroyedPage(messenger::startOver)
             is Stage.NotNow -> NotNowPage(s.reason, messenger::start)
             is Stage.Unusable -> UnusablePage(s.reason, messenger::wipe)
@@ -72,7 +74,7 @@ private fun View.mayCapture() = capture && when (val page = page) {
 }
 
 @Composable
-private fun OpenPages(session: Session, onLock: () -> Unit, onLanguage: (Language) -> Unit) {
+private fun OpenPages(session: Session, onLock: () -> Unit, onDeleted: () -> Unit, onLanguage: (Language) -> Unit) {
     val view by session.view.collectAsState()
     val activity = LocalActivity.current
     val open = view.mayCapture()
@@ -90,6 +92,8 @@ private fun OpenPages(session: Session, onLock: () -> Unit, onLanguage: (Languag
     val hidden = lifted && !open
     DisposableEffect(activity) { onDispose { activity?.let { Shield.set(it.window, on = true) } } }
     BackHandler(enabled = view.pages.size > 1, onBack = session::back)
+    // 지운 글이 메모리에 남지 않게 한다. 화면이 꺼질 때와 같은 길로 잠근다.
+    LaunchedEffect(view.lockNow) { if (view.lockNow) onDeleted() }
     // 쓰던 글을 잃지 않게 화면은 두고 그리지만 않는다.
     Box(Modifier.fillMaxSize().drawWithContent { if (!hidden) drawContent() }) {
         when (val page = view.page) {
