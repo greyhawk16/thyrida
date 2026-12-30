@@ -1,17 +1,9 @@
 package mailbox.app
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
-import android.view.ViewGroup
-import androidx.compose.ui.node.RootForTest
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.core.view.descendants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -46,6 +38,8 @@ class ForensicTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as MailboxApp
 
+    private val fingers = Fingers(instrumentation)
+
     /** 앱이 열려 있는 동안 붙들어 둔다. 그래야 검색이 이 값을 찾을 수 있는지 알 수 있다. */
     private var next = ""
 
@@ -60,7 +54,7 @@ class ForensicTest {
         runBlocking {
             withTimeout(6.minutes) { talk(args.getString("invite")!!, args.getString("friend")!!, args.getString("delete").orEmpty()) }
             instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stage", "ready") })
-            withTimeout(10.minutes) { until { signalled() } }
+            withTimeout(10.minutes) { until { signal() == "1" } }
             last()
             delay(10.minutes)
         }
@@ -231,37 +225,7 @@ class ForensicTest {
         press("닫기")
     }
 
-    /** 이 이름이나 글이 붙은 것이 화면에 나오면 누른다. */
-    private suspend fun press(label: String) {
-        var action: (() -> Boolean)? = null
-        until {
-            instrumentation.runOnMainSync {
-                action = nodes().firstOrNull { label in names(it) && SemanticsActions.OnClick in it.config }?.config[SemanticsActions.OnClick]?.action
-            }
-            action != null
-        }
-        instrumentation.runOnMainSync { action!!() }
-        delay(60)
-    }
-
-    private fun names(node: SemanticsNode) =
-        node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() } + node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text }
-
-    private fun nodes(): Sequence<SemanticsNode> {
-        fun walk(node: SemanticsNode): Sequence<SemanticsNode> = sequenceOf(node) + node.children.asSequence().flatMap(::walk)
-        val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).firstOrNull()
-        val views = (activity?.window?.decorView as? ViewGroup)?.descendants ?: emptySequence()
-        return views.filterIsInstance<RootForTest>().flatMap { walk(it.semanticsOwner.rootSemanticsNode) }
-    }
-
-    private suspend fun until(done: () -> Boolean) {
-        while (!done()) delay(50)
-    }
-
-    /** 스크립트가 `setprop debug.mailbox.forensic 1`로 보낸다. 다른 길은 앱의 메모리나 다른 프로세스를 더 건드린다. */
-    @SuppressLint("PrivateApi")
-    private fun signalled() =
-        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.mailbox.forensic") == "1"
+    private suspend fun press(label: String) = fingers.press(label)
 
     private fun randomText(): String {
         val random = SecureRandom()
