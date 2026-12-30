@@ -1500,6 +1500,9 @@ class ScreenTest {
         return session
     }
 
+    /** 화면이 쓰는 엔진. 잠긴 뒤에 폰에 무엇이 남았는지 본다. */
+    private fun engineOf(session: Session): Engine = Session::class.java.getDeclaredField("engine").also { it.isAccessible = true }.get(session) as Engine
+
     private fun chatWithText(): Long {
         joinAndOpen()
         meetFriend()
@@ -1519,15 +1522,19 @@ class ScreenTest {
     @Test
     fun deleteAndTurnOnCutLocks() {
         val id = chatWithText()
-        cutWhile(2) { it.setBurn(id, true, deleteFirst = true) }
+        val session = cutWhile(2) { it.setBurn(id, true, deleteFirst = true) }
         compose.waitUntil(10_000) { exited }
+        // 대화만 지워지고 끊겼어도, 다시 접속해 설정까지 마친 뒤에 잠근다. 꺼진 줄 모르고 쓴 글이 저장되면 안 된다.
+        assertTrue(runBlocking { engineOf(session).contacts().single().burn })
     }
 
     @Test
     fun contactDeleteCutLocks() {
         val id = chatWithText()
-        cutWhile(3) { it.removeContact(id) }
+        val session = cutWhile(3) { it.removeContact(id) }
         compose.waitUntil(10_000) { exited }
+        // 대화만 지워지고 끊겼어도, 다시 접속해 연락처까지 지운 뒤에 잠근다.
+        assertEquals(0, runBlocking { engineOf(session).contacts().size })
     }
 
     @Test
@@ -1545,8 +1552,9 @@ class ScreenTest {
         }
         see("방의 글")
         val room = (messenger.stage.value as Stage.Open).session.view.value.rooms.single().id
-        cutWhile(n) { it.leaveRoom(room) }
+        val session = cutWhile(n) { it.leaveRoom(room) }
         compose.waitUntil(10_000) { exited }
+        assertEquals(0, runBlocking { engineOf(session).heldRooms() })
     }
 
     @Test
