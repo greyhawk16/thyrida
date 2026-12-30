@@ -116,14 +116,15 @@ class KeyboardHost {
         val onDone: () -> Unit,
     )
 
-    /** [next]에 글을 받는다. 자판 섞기는 그 칸이 정한 대로 시작한다. */
+    /** [next]에 글을 받는다. 자판 섞기는 그 칸이 정한 대로 시작한다. 비밀번호 칸은 늘 섞는다. */
     internal fun focus(next: Target?) {
         target = next
-        mix(next?.mixed == true)
+        mix(next != null && (next.mixed || next.secret))
     }
 
+    /** 비밀번호 칸에서는 끌 수 없다. 칸이 점이라 틀린 글자가 보이지 않고, 좌표가 남으면 비밀번호가 통째로 나온다. */
     internal fun mix(on: Boolean) {
-        if (mixed == on && !on) return
+        if (!on && (!mixed || target?.secret == true)) return
         mixed = on
         if (on) shuffle() else {
             order.fill(0)
@@ -255,7 +256,7 @@ fun KeyboardArea(content: @Composable () -> Unit) {
     }
 }
 
-/** 글을 보낸 뒤에 부르면 자판 섞기를 끈다. */
+/** 보내기를 누를 때 화면 스레드에서 부르면 자판 섞기를 끈다. 보낸 답을 기다렸다가 끄면 그사이 다시 켠 것이 꺼진다. */
 @Composable
 fun mixingOff(): () -> Unit {
     val host = LocalKeyboard.current
@@ -327,7 +328,8 @@ private val GESTURE_ZONE = 36.dp
 
 @Composable
 private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
-    Modifier.fillMaxWidth().background(if (host.mixed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer)
+    // 섞는 동안에는 자판의 색이 다르다. 누른 글쇠와 윗글자의 색(primaryContainer)과도 달라야 한다.
+    Modifier.fillMaxWidth().background(if (host.mixed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer)
         .navigationBarsPadding().padding(bottom = gestureGap()).padding(horizontal = 4.dp, vertical = 6.dp),
     Arrangement.spacedBy(6.dp),
 ) {
@@ -341,8 +343,8 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
             host.settle(drawn)
         }
     }
-    // 비밀번호 칸의 자판은 이 단추로 바꾸지 않는다.
-    if (!target.secret) MixSwitch(mixed) { host.mix(!mixed) }
+    // 비밀번호 칸은 늘 섞으므로 단추가 없다.
+    if (target.secret) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed) { host.mix(!mixed) }
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }
@@ -373,22 +375,22 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
 
 /** 자판 섞기를 켜고 끈다. 켜져 있으면 자판의 색이 바뀌고 위에 한 줄이 나온다. 꺼진 줄 모르고 치는 쪽이 더 나쁘기 때문이다. */
 @Composable
-private fun MixSwitch(on: Boolean, onChange: (Boolean) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun MixSwitch(on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically,
+) {
     val colors = MaterialTheme.colorScheme
-    if (on) {
-        Text(
-            tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요."),
-            Modifier.padding(horizontal = 4.dp), colors.onPrimaryContainer, style = MaterialTheme.typography.labelMedium,
-        )
-    }
-    Row(Modifier.fillMaxWidth(), Arrangement.End) {
-        Box(
-            Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) colors.primary else colors.surface)
-                .toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 12.dp),
-            Alignment.Center,
-        ) { Text(tr("자판 섞기"), color = if (on) colors.onPrimary else colors.onSurface, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
-    }
+    // 화면이 낮을 때 글 칸을 덜 가리게 안내와 단추를 한 줄에 둔다.
+    if (on) MixNote(tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요."), Modifier.weight(1f))
+    Box(
+        Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) colors.primaryContainer else colors.surface)
+            .toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 12.dp),
+        Alignment.Center,
+    ) { Text(tr("자판 섞기"), color = if (on) colors.onPrimaryContainer else colors.onSurface, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
 }
+
+@Composable
+private fun MixNote(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier.padding(horizontal = 4.dp), MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
 
 /** 글자판의 글쇠 하나. 섞은 판에서는 띄어쓰기도 여기에 온다. */
 @Composable

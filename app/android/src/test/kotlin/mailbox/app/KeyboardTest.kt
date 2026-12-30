@@ -218,4 +218,45 @@ class KeyboardTest {
         host.focus(phrase)
         assertTrue(host.mixed)
     }
+
+    @Test
+    fun passwordFieldIsAlwaysShuffled() {
+        val password = KeyboardHost.Target(state, Int.MAX_VALUE, multiline = false, secret = true) {}
+        host.focus(password)
+        assertTrue(host.mixed)
+        // 끌 수 없다.
+        host.mix(false)
+        assertTrue(host.mixed)
+        rested()
+        for (layer in Layer.entries) {
+            host.show(layer)
+            assertTrue(host.mixed)
+            rested()
+            repeat(50) {
+                state.clearText()
+                val before = host.rows
+                val drawn = host.rows[1][4]
+                host.type(1, 4, host.board)
+                assertEquals("$drawn", typed())
+                assertNotEquals(before, host.rows)
+                // 같은 글자를 두 번 치려고 같은 자리를 이어 누르면, 그 자리에는 이제 다른 글자가 있다. 아무것도 넣지 않는다.
+                val length = typed().length
+                host.type(1, 4, host.board)
+                host.type(1, 4, host.board - 1)
+                assertEquals(length, typed().length)
+                rested()
+            }
+        }
+        // 다른 비밀번호 칸으로 옮기면 판이 바뀌고, 옛 그림을 누른 것은 버린다.
+        val drawn = host.board
+        val again = TextFieldState()
+        host.focus(KeyboardHost.Target(again, Int.MAX_VALUE, multiline = false, secret = true) {})
+        assertTrue(host.mixed)
+        host.type(0, 0, drawn)
+        rested()
+        host.type(0, 0, drawn)
+        assertEquals("", again.text.toString())
+        host.focus(plain)
+        assertFalse(host.mixed)
+    }
 }

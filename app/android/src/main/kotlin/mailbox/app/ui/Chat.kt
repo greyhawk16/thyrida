@@ -180,12 +180,10 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
     }
     FilledIconButton({
         sending = true
+        sent()
         session.send(contact, text) { stored ->
             sending = false
-            if (stored) {
-                typed.clearText()
-                sent()
-            }
+            if (stored) typed.clearText()
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }

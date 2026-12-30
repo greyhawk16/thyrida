@@ -264,12 +264,10 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
     }
     FilledIconButton({
         sending = true
+        sent()
         session.sendToRoom(room, text) { stored ->
             sending = false
-            if (stored) {
-                typed.clearText()
-                sent()
-            }
+            if (stored) typed.clearText()
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }
