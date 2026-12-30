@@ -62,7 +62,7 @@ Gradle은 내려받는 라이브러리와 도구를 모두 `gradle/verification-
 
 - **`TrioTest`**: 에뮬레이터 세 대에 같은 앱을 설치하고 문구로 연결해 서로 대화시킨다. `trio-test.sh`로 돌린다.
 
-- **`forensic-test.sh`**: 에뮬레이터에서 진짜 앱으로 대화하고 화면을 끈 뒤, 메모리와 저장장치 전체에서 대화, 비밀번호, 열쇠를 찾는다. `adb root`가 되는 google_apis 이미지가 필요하다.
+- **`forensic-test.sh`**: 에뮬레이터에서 진짜 앱으로 1:1과 방 둘에서 대화하고, 방 하나에서 나간 뒤 화면을 끄고, 메모리와 저장장치 전체에서 대화, 방 이름, 비밀번호, 열쇠를 찾는다. `adb root`가 되는 google_apis 이미지가 필요하다.
 
 폰 한 대로 써 보려면 `phoneTestKit`을 만든 뒤 `app/android/build/phone-test/try-app.sh`를 실행한다. 이 컴퓨터에 시험용 서버와 자동으로 답하는 상대를 띄우고 QR을 보여 준다.
 

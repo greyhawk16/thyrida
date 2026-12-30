@@ -60,7 +60,7 @@ The other tests:
 - **`DataUseTest`**: counts the data used in a day with 10 contacts, 200 messages and 20 unlocks. Currently about 4.5 MB.
 - **`SpeedTest`**: measures how long one device takes in a room of 20: sending a message, unlocking, receiving a backlog, and a room whose records are full. The other 19 people and the server run on the computer. The backlog is timed by unlocking only after all 19 have finished sending. Run it with `speed-test.sh`. The test app has the same name as the real app, so it does not run on a device that has the real app installed.
 - **`TrioTest`**: installs the same app on three emulators, connects them with phrases and has them talk to each other. Run it with `trio-test.sh`.
-- **`forensic-test.sh`**: holds a conversation with the real app on an emulator, turns the screen off, then searches all memory and storage for messages, passwords and keys. Needs a google_apis image, where `adb root` works.
+- **`forensic-test.sh`**: holds a 1:1 conversation and talks in two rooms with the real app on an emulator, leaves one of the rooms, turns the screen off, then searches all memory and storage for messages, room names, passwords and keys. Needs a google_apis image, where `adb root` works.
 
 To try the app with a single phone, build `phoneTestKit` and run `app/android/build/phone-test/try-app.sh`. It starts a test server and an automatic contact on your computer and shows a QR code.
 
