@@ -3,15 +3,18 @@ package mailbox.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import mailbox.app.ui.KeyboardArea
 import mailbox.app.ui.PasswordField
@@ -67,7 +70,14 @@ class PasswordFieldTest {
         assertEquals("", secret.dots.text.toString())
         assertEquals(0, secret.length)
 
+        // 블루투스 키보드의 글쇠는 폰의 키보드 앱을 거치지 않고 글 칸으로 바로 온다.
+        box().performKeyInput { pressKey(Key.A) }
+        compose.waitForIdle()
+        assertEquals("", secret.dots.text.toString())
+        assertEquals(0, secret.length)
+
         keys("ㄱ", "ㅏ", "ㄴ")
+        box().performKeyInput { pressKey(Key.B) }
         box().performTextInput("바깥")
         box().performTextReplacement("")
         compose.waitForIdle()
