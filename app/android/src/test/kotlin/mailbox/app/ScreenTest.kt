@@ -1437,6 +1437,43 @@ class ScreenTest {
     }
 
     @Test
+    fun roomIAmToldIAmOutOfCanBeDeletedAndJoinedAgain() {
+        joinAndOpen()
+        meetFriend()
+        val room = runBlocking { friend.createRoom("산악회", "지우개", true).also { friend.inviteToRoom(it, friend.contacts().single().id) } }
+        see("님이 보낸 방 초대")
+        friendOff = true
+        runBlocking { friend.disconnect() }
+        tap("산악회")
+        field("방에서 쓸 내 이름").performTextInput("나무")
+        tap("들어가기")
+        see("방 정보")
+        // 초대한 사람이 "당신은 이 방에 없다"고 알려 온 것과 같게 만든다. 그 쪽지가 오가는 것은 엔진의 시험이 본다.
+        JdbcDb(dir.resolve("me.db"), durable = false).use { it.run("INSERT OR REPLACE INTO meta SELECT 'room-why-' || id, x'04' FROM room") }
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        tap("산악회")
+        tap("방 정보")
+        see("내가 이 방에서 나가졌다고 알려 왔어요")
+        see("이 방을 지운 뒤에 다시 초대받아야 해요")
+        compose.onAllNodesWithText("이 방 지우기").onFirst().performScrollTo().performClick()
+        see("이 방을 지울까요?")
+        tap("지우기")
+        gone("산악회")
+        // 초대한 사람이 돌아와 예전 줄을 내보내고 다시 초대하면, 이번에는 받아들여져 연결된다.
+        friendOff = false
+        compose.waitUntil(10_000) { friend.connected }
+        compose.waitUntil(10_000) { runBlocking { friend.sync(); friend.rooms().single().members.size == 1 } }
+        runBlocking {
+            friend.removeFromRoom(room, friend.rooms().single().members.single().id)
+            friend.inviteToRoom(room, friend.contacts().single().id)
+        }
+        tap("산악회")
+        field("방에서 쓸 내 이름").performTextInput("나무")
+        tap("들어가기")
+        compose.waitUntil(10_000) { friendRoom().members.singleOrNull()?.connected == true }
+    }
+
+    @Test
     fun ownRoomIsManaged() {
         joinAndOpen()
         meetFriend()

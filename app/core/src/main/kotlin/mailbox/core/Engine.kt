@@ -1407,11 +1407,14 @@ class Engine(
             if (!store.isVaulted(row.id, mark.id)) {
                 groupVault().appendToRoom(row.id, mark.member.id, mark.id, clock(), (MARK + if (mark.joined) "+" else "-").toByteArray(), read = true, connection = row.id)
             }
-            db.tx {
+            // 내가 들였는데 연결되기 전에 사라진 사람은 기록으로 알 길이 없다. 표시가 뒤집히는 그 묶음에서 쪽지를 줄 세우므로 한 번만 나간다.
+            val tell = db.tx {
                 store.markReceived(row.id, mark.id, clock())
                 store.setShown(mark.member.id, mark.joined)
+                if (mark.joined) null else rooms.tellRemoved(row, mark.member)
             }
             probe.at(Step.ROOM_MARKED)
+            if (tell != null && link != null) flushNotes(tell)
         }
     }
 

@@ -689,6 +689,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "The person who invited you says they can no longer connect you.",
     "나를 초대한 사람이 내가 이 방에서 나가졌다고 알려 왔어요." to
         "The person who invited you says you are no longer in this room.",
+    "다시 들어오려면 이 방을 지운 뒤에 다시 초대받아야 해요." to
+        "To come back, delete this room first and then get invited again.",
     "그래도 없앨까요?" to
         "Delete it anyway?",
     "그래도 나갈까요?" to
