@@ -82,7 +82,8 @@ private fun TypeServerPhrase(busy: Boolean, onPhrase: (ServerPhrase) -> Unit) {
     val words = Passwords.normalize(text.text.toString()).split(" ").filter { it.isNotEmpty() }
     val phrase = remember(words) { ServerPhrase.parse(words.joinToString(" ")) }
     Column {
-        PrivateTyping(text) {
+        // 한 번 치는 비밀이라 자판을 섞은 채로 연다.
+        PrivateTyping(text, mixed = true) {
             OutlinedTextField(text, it.fillMaxWidth(), enabled = !busy, label = { Text(tr("문구 ({0}/{1})", words.size, ServerPhrase.WORDS)) })
         }
         WordChips(text)

@@ -254,6 +254,7 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
     val text = typed.text.toString()
     var sending by remember { mutableStateOf(false) }
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
+    val sent = mixingOff()
     PrivateTyping(typed, multiline = true, system = view.systemKeyboard) {
         OutlinedTextField(
             typed, it.weight(1f), trailingIcon = { PasteMessage(typed, session::notify) }, placeholder = { Text(tr("메시지")) }, shape = RoundedCornerShape(24.dp),
@@ -265,7 +266,10 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
         sending = true
         session.sendToRoom(room, text) { stored ->
             sending = false
-            if (stored) typed.clearText()
+            if (stored) {
+                typed.clearText()
+                sent()
+            }
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }

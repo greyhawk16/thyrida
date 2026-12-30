@@ -432,6 +432,7 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
             }
             Switch(view.systemKeyboard, session::setSystemKeyboard)
         }
+        Note(tr("앱 안의 키보드로 쳐도, '자판 섞기'를 켜지 않고 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 주소나 암호 같은 짧은 비밀을 칠 때는 키보드 위의 '자판 섞기'를 켜세요."))
         HorizontalDivider()
         AlertChoice(view.alert, session)
         HorizontalDivider()
