@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import mailbox.app.ui.KeyboardArea
 import mailbox.app.ui.PasswordField
@@ -55,6 +57,14 @@ class PasswordFieldTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithContentDescription(it).performClick()
+    }
+
+    /** 칸에 그려진 글. 접근성 정보의 글은 늘 점이므로 그린 결과에서 읽는다. */
+    private fun drawn(): String {
+        compose.waitForIdle()
+        val results = mutableListOf<TextLayoutResult>()
+        box().fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(results)
+        return results.first().layoutInput.text.text
     }
 
     private fun typed() = String(secret.copy())
@@ -115,8 +125,14 @@ class PasswordFieldTest {
         compose.onNodeWithText("보기").performClick()
         compose.waitForIdle()
         assertEquals("••", secret.dots.text.toString())
-        keys("ㄷ", "ㅏ")
-        compose.waitForIdle()
+        assertEquals("가나", drawn())
+        // 낱자가 앞 글자에 붙을 때는 점의 수가 그대로다. 그때도 보이는 글자는 바뀐다.
+        keys("ㄷ")
+        assertEquals("가낟", drawn())
+        keys("ㅏ")
+        assertEquals("가나다", drawn())
+        keys("ㄹ", "지우기")
+        assertEquals("가나다", drawn())
         assertEquals("가나다", typed())
         assertEquals("•••", secret.dots.text.toString())
         compose.onNodeWithText("숨기기").performClick()

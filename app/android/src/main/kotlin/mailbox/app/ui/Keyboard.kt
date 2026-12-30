@@ -330,8 +330,14 @@ class Secret {
      */
     val guard = InputTransformation { revertAllChanges() }
 
+    /** 글자가 바뀔 때마다 올린다. 한글을 모을 때는 점의 수가 그대로여서, 이것을 읽어야 "보기"가 다시 그린다. */
+    private var version by mutableIntStateOf(0)
+
     /** "보기"를 눌렀을 때만 쓴다. 이때는 문자열이 생긴다. */
-    val reveal = OutputTransformation { replace(0, length, String(chars, 0, this@Secret.length)) }
+    val reveal = OutputTransformation {
+        version
+        replace(0, length, String(chars, 0, this@Secret.length))
+    }
 
     val blank get() = (0 until length).all { chars[it].isWhitespace() }
 
@@ -346,6 +352,7 @@ class Secret {
             composing = Hangul.isJamo(c)
         }
         joined.fill(Hangul.NONE)
+        version++
         show()
     }
 
@@ -362,6 +369,7 @@ class Secret {
             length = from
             composing = false
         }
+        version++
         show()
     }
 
