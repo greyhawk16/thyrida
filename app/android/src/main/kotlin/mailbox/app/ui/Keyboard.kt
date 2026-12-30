@@ -158,9 +158,12 @@ private val LocalKeyboard = staticCompositionLocalOf { KeyboardHost() }
 class Sending internal constructor(private val host: KeyboardHost, private val scope: CoroutineScope, private val state: TextFieldState) {
     fun pressed() = host.pressedSend(state)
 
-    /** 답은 다른 스레드에서 온다. 칸은 글쇠와 같은 화면 스레드에서만 고친다. */
-    fun stored(sent: String) {
-        scope.launch { host.clearSent(state, sent) }
+    /** 답은 다른 스레드에서 온다. 칸은 글쇠와 같은 화면 스레드에서만 고친다. [then]은 지운 다음에 부른다. */
+    fun stored(sent: String, then: () -> Unit) {
+        scope.launch {
+            host.clearSent(state, sent)
+            then()
+        }
     }
 }
 
