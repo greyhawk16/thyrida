@@ -306,8 +306,6 @@ internal val ENGLISH_TEXTS = mapOf(
         "What you type can stay in the phone's keyboard app even after locking, and this app cannot erase it. Passwords and contact names always use the in-app keyboard.",
     "앱 안의 키보드로 쳐도, '자판 섞기'를 켜지 않고 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 주소나 암호 같은 짧은 비밀을 칠 때는 키보드 위의 '자판 섞기'를 켜세요." to
         "Even with the in-app keyboard, text typed without 'Shuffle keys' can be recovered by analysing the phone. The phone remembers where you pressed, and this app cannot erase that. Turn on 'Shuffle keys' above the keyboard when you type a short secret such as an address or a passcode.",
-    "비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요." to
-        "This is the password keyboard. Keys move after every press.",
     "자판을 섞었어요. 비밀만 치고 끄세요. 켜기 전에 친 글과 긴 글에는 소용없어요." to
         "Keys are shuffled. Type only the secret, then turn this off. It does nothing for text typed before you turned it on, or for long text.",
     "이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
