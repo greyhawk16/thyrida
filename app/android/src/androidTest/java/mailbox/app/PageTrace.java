@@ -17,6 +17,8 @@ public final class PageTrace {
     private static final long PRESENT = 1L << 63;
     private static final long SHARED = 1L << 61;
     private static final long NUMBER = (1L << 55) - 1;
+    /** 한 번에 이만큼(240 MB) 늘면 대화하느라 는 것이 아니다. */
+    private static final long JUMP = 60_000;
 
     public static void main(String[] args) throws IOException, InterruptedException {
         String proc = "/proc/" + args[0];
@@ -26,7 +28,7 @@ public final class PageTrace {
         int[] seen = new int[end];
         byte[] entries = new byte[1 << 15];
         PrintStream out = new PrintStream(System.out, false);
-        long first = 0;
+        long before = 0;
         try (RandomAccessFile table = new RandomAccessFile(proc + "/pagemap", "r")) {
             for (int round = 1;; round++) {
                 out.println("S " + android.os.SystemClock.uptimeMillis());
@@ -60,7 +62,7 @@ public final class PageTrace {
                             }
                         }
                         // 잠그면서 빈 메모리를 받기 시작했다. 거기서 받은 페이지는 0이 되므로 더 볼 것이 없다.
-                        if (first > 0 && held > first * 3) {
+                        if (round > 1 && held - before > JUMP) {
                             out.println("FLUSH " + android.os.SystemClock.uptimeMillis());
                             out.flush();
                             return;
@@ -76,7 +78,7 @@ public final class PageTrace {
                     seen[p] = 0;
                 }
                 out.flush();
-                if (round == 3) first = held;
+                before = held;
                 Thread.sleep(interval);
             }
         }
