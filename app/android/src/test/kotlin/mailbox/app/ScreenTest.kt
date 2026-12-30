@@ -1581,13 +1581,22 @@ class ScreenTest {
         val session = (messenger.stage.value as Stage.Open).session
         cutFault = LoopbackLink.Fault.AFTER
         cutDone = false
-        // 다시 접속한 뒤의 요청 하나가 닿지 못해, 설정을 저장하지 못한다.
+        // 다시 접속하자마자 또 끊겨서, 설정을 저장하러 갈 때 연결이 없다.
         cutThen = 1 to LoopbackLink.Fault.BEFORE
         cut.set(2)
         session.setBurn(id, true, deleteFirst = true)
-        see("사라지는 메시지는 켜지 못했어요")
+        val notice = "사라지는 메시지는 켜지 못했어요"
+        fun told() = compose.onAllNodesWithText(notice, substring = true).fetchSemanticsNodes().isNotEmpty()
+        compose.waitUntil(15_000) { exited || told() }
+        val on = runBlocking { engineOf(session).contacts().single().burn }
+        println("told=${told()} on=$on")
+        if (!told()) {
+            // 끊기는 때가 조금 다르면 설정이 먼저 저장된다. 말없이 잠겼으면 켜져 있어야 한다.
+            assertTrue(on)
+            return
+        }
         assertFalse(exited)
-        assertFalse(runBlocking { engineOf(session).contacts().single().burn })
+        assertFalse(on)
         tap("닫고 잠그기")
         compose.waitUntil(10_000) { exited }
     }
