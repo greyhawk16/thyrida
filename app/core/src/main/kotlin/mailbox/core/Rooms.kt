@@ -523,7 +523,8 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         }
         if (!admitted(view, number(first), joined)) return null
         // 내가 이 방에서 내보내졌다. 그 뒤의 일을 모르므로 연결하지 않는다. 연결하면 상대는 아무와도 이어지지 못할 방을 연결된 방으로 본다.
-        val out = number(first) !in view.audience
+        // 이어 만든 방에서 내보내졌어도 같다. 첫 방의 명단에는 그대로 있지만 지금 있는 방에서는 아무와도 이어 줄 수 없다.
+        val out = generateSequence(first) { store.successor(it.id) }.any { r -> view(r.id)?.let { number(r) !in it.audience } == true }
         // 기록으로 알릴 길이 없는 것은 1대1 대화로 까닭을 알린다([Note.State]). 이것도 하루에 한 번이다.
         val why = when {
             out -> WHY_GONE
