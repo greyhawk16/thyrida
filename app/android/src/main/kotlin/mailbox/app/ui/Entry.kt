@@ -101,7 +101,10 @@ fun NewPasswordPage(stage: Stage.NewPassword, onDone: (CharArray) -> Unit) = Foc
     Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
     val typed = newPassword(tr("비밀번호"), !stage.busy)
     ErrorNote(stage.error)
-    WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed.filled) { if (typed.check()) onDone(typed.take()) }
+    WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed.filled) {
+        // 가입하다 연결이 끊기면 같은 비밀번호로 다시 누를 수 있게 두 칸을 그대로 둔다. 가입이 끝나 이 화면이 사라질 때 덮는다.
+        if (typed.check()) onDone(typed.first.copy())
+    }
 }
 
 @Composable
@@ -175,9 +178,6 @@ private class NewPassword {
         checkSecond()
         return filled && problem == null && !differ
     }
-
-    /** 비밀번호를 넘기고 두 칸을 비운다. 받은 쪽이 다 쓴 뒤에 덮는다. */
-    fun take(): CharArray = first.take().also { second.clear() }
 }
 
 /** 문자열이 있어야 하는 검사에 쓴다. 문자열은 덮을 수 없으므로 글쇠마다 부르지 않는다. */
@@ -232,10 +232,12 @@ fun LockedPage(stage: Stage.Locked, onPassword: (CharArray) -> Unit) = FocusPage
     val left = (stage.waitUntil - now + 999) / 1000
     val ready = !stage.busy && left <= 0 && !password.blank
     // 넘기면 칸이 빈다. 틀렸으면 처음부터 다시 친다.
-    PasswordField(password, tr("비밀번호"), !stage.busy) { if (ready) onPassword(password.take()) }
+    // 다시 그려지기 전에 두 번 눌리면 둘째에는 칸이 비어 있다. 누른 때의 칸을 본다.
+    val open = { if (ready && !password.blank) onPassword(password.take()) }
+    PasswordField(password, tr("비밀번호"), !stage.busy, onDone = open)
     ErrorNote(stage.error)
     if (left > 0) Note(tr("{0} 뒤에 다시 시도할 수 있어요.", duration(left)))
-    WideButton(if (stage.busy) tr("여는 중") else tr("열기"), ready) { onPassword(password.take()) }
+    WideButton(if (stage.busy) tr("여는 중") else tr("열기"), ready, onClick = open)
 }
 
 /** 앱을 켤 때마다 묻는다. 허락한 것을 저장하지 않으므로 다른 사람이 몰래 루팅해도 다음에 켤 때 드러난다. */

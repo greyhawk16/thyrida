@@ -128,7 +128,7 @@ class Messenger(
      */
     fun setPassword(password: CharArray) {
         val stage = current.value as? Stage.NewPassword
-        if (stage == null || stage.busy) return password.fill(NONE)
+        if (stage == null || stage.busy || password.all { it.isWhitespace() }) return password.fill(NONE)
         current.value = stage.copy(busy = true, error = null)
         scope.launch {
             try {
@@ -153,10 +153,17 @@ class Messenger(
         }
     }
 
-    /** [password]는 열쇠를 다 만든 뒤에 덮는다. */
+    /**
+     * [password]는 열쇠를 다 만든 뒤에 덮는다.
+     * 바쁘다는 표시는 여기서 바로 켠다. 화면이 다시 그려지기 전에 단추가 두 번 눌리면 둘째에는 칸이 이미 비어 있고,
+     * 그것을 시도하면 틀린 횟수를 하나 쓴다. 빈 비밀번호는 시도하지 않는다.
+     */
     fun tryPassword(password: CharArray) {
         val stage = current.value as? Stage.Locked
-        if (stage == null || stage.busy || SystemClock.elapsedRealtime() < stage.waitUntil) return password.fill(NONE)
+        if (stage == null || stage.busy || SystemClock.elapsedRealtime() < stage.waitUntil || password.all { it.isWhitespace() }) {
+            return password.fill(NONE)
+        }
+        current.value = Stage.Locked(busy = true)
         scope.launch {
             try {
                 unlock(password)

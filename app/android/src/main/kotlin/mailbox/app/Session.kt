@@ -878,14 +878,16 @@ class Session(
         }
     }
 
-    /** 지금 비밀번호를 여러 번 틀리면 잠근다. 열린 폰을 든 사람이 비밀번호를 알아내는 데 쓰지 못하게 한다. */
-    /** 두 배열은 화면이 넘긴 것이다. 열쇠를 다 만든 뒤에 덮는다. */
+    /**
+     * 지금 비밀번호를 여러 번 틀리면 잠근다. 열린 폰을 든 사람이 비밀번호를 알아내는 데 쓰지 못하게 한다.
+     * 두 배열은 화면이 넘긴 것이다. 열쇠를 다 만든 뒤에 덮는다. 빈 비밀번호는 시도하지 않는다.
+     */
     fun changePassword(current: CharArray, next: CharArray) {
         fun wipe() {
             current.fill('\u0000')
             next.fill('\u0000')
         }
-        if (state.value.changingPassword) return wipe()
+        if (state.value.changingPassword || current.all { it.isWhitespace() } || next.all { it.isWhitespace() }) return wipe()
         state.update { it.copy(changingPassword = true, passwordError = null) }
         act(tr("연결이 끊겼어요. 다시 연결되면 비밀번호가 바뀌었는지 알려 드릴게요.")) {
             try {

@@ -1516,6 +1516,71 @@ class ScreenTest {
         compose.waitUntil(5_000) { right.all { it == '\u0000' } }
     }
 
+    /**
+     * "열기"가 다시 그려지기 전에 두 번 눌리면 둘째에는 칸이 이미 비어 있다. 빈 비밀번호를 시도하면 틀린 횟수를 하나 쓴다.
+     * 10번이면 계정이 지워진다.
+     */
+    @Test
+    fun secondPressDoesNotTryAnEmptyPassword() {
+        start()
+        messenger.readInvite(ServerInvite("test", core.invite()).encode())
+        compose.waitUntil(5_000) { messenger.stage.value is Stage.NewPassword }
+        messenger.setPassword(PASSWORD.toCharArray())
+        compose.waitUntil(10_000) { messenger.stage.value is Stage.Open }
+
+        val again = Messenger(FakePlatform(), scope)
+        messenger = again
+        compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        val seen = CopyOnWriteArrayList<Stage>()
+        scope.launch(Dispatchers.Unconfined) { again.stage.collect { seen += it } }
+        compose.runOnUiThread {
+            again.tryPassword(PASSWORD.toCharArray())
+            again.tryPassword(CharArray(0))
+            again.tryPassword(PASSWORD.toCharArray())
+        }
+        compose.waitUntil(10_000) { again.stage.value is Stage.Open }
+        compose.waitForIdle()
+        Thread.sleep(500)
+        assertEquals(emptyList<String?>(), seen.filterIsInstance<Stage.Locked>().mapNotNull { it.error })
+        // 한 번만 연다.
+        assertEquals(1, seen.count { it is Stage.Open })
+        assertTrue(again.stage.value is Stage.Open)
+
+        // 빈 것과 공백뿐인 것은 잠긴 화면에서도 시도하지 않는다.
+        val third = Messenger(FakePlatform(), scope)
+        messenger = third
+        compose.waitUntil(5_000) { third.stage.value is Stage.Locked }
+        val before = third.stage.value
+        third.tryPassword(CharArray(0))
+        third.tryPassword("  ".toCharArray())
+        Thread.sleep(500)
+        assertTrue(third.stage.value === before)
+    }
+
+    /** 가입하다 연결이 끊기면 친 비밀번호가 두 칸에 그대로 있다. 섞인 자판에서 다시 치지 않고 한 번 더 누른다. */
+    @Test
+    fun joinCutKeepsTheTypedPassword() {
+        start()
+        see("서버 초대 QR")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        typePassword("비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
+        reachable = false
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("서버에 연결하지 못했어요")
+        for (label in listOf("비밀번호", "한 번 더")) {
+            assertEquals("•".repeat(PASSWORD.length), field(label).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        }
+        reachable = true
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("아직 연결한 상대가 없어요")
+        // 가입한 것은 친 비밀번호다.
+        val lock = testLock(dir, "me") { LoopbackLink(core, NoListener) }
+        runBlocking { assertTrue(lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked) }
+    }
+
     /** 틀리면 칸이 빈다. 다시 처음부터 쳐서 맞으면 열린다. */
     @Test
     fun wrongPasswordEmptiesTheField() {
