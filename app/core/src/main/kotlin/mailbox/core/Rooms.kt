@@ -515,7 +515,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
             // 그 사람의 줄이 지금 명단에 하나도 없다. 내가 들였던 사람이면 방에 없다고만 알린다. 방이 그 뒤 어떻게 됐는지, 내가 아직 있는지는 알리지 않는다.
             // 연결은 맺지 않는다. 방에 들어온 적이 없는 사람에게 방의 기록을 줄 까닭이 없다.
             val was = admittedOnce(view, number(first), first, key) ?: return null
-            val gate = "${LocalStore.ROOM_RETRIED}-${was.id}"
+            val gate = "${LocalStore.ROOM_ANSWERED}-${was.id}"
             if (recent(gate)) return null
             store.addNote(p.id, Kind.ROOM_NOTE.code, state(first.number, WHY_OUT))
             store.setMeta(gate, ByteWriter().i64(now).done())
