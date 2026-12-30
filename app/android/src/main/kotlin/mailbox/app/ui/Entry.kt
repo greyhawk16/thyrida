@@ -284,7 +284,7 @@ fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage(tr("열 수 없
  * 화면에서 사라지면 넘기지 않은 글자를 덮는다.
  */
 @Composable
-private fun PasswordField(secret: Secret, label: String, enabled: Boolean, onLeave: () -> Unit = {}, onDone: () -> Unit) {
+internal fun PasswordField(secret: Secret, label: String, enabled: Boolean, onLeave: () -> Unit = {}, onDone: () -> Unit) {
     var visible by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     DisposableEffect(secret) { onDispose { secret.clear() } }

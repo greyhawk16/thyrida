@@ -1481,6 +1481,57 @@ class ScreenTest {
         see("서버가 새 앱 버전을 알려 주지 않았어요. 서버가 오래됐거나 아직 확인하지 못한 거예요.")
     }
 
+    /**
+     * 넘긴 배열은 열쇠를 다 만든 뒤에 덮는다. 먼저 덮으면 0으로 찬 비밀번호로 가입되어 다시 열 수 없고,
+     * 맞는 비밀번호도 틀린 것으로 세어진다.
+     */
+    @Test
+    fun passwordArrayIsWipedOnlyAfterTheKeysAreMade() {
+        start()
+        messenger.readInvite(ServerInvite("test", core.invite()).encode())
+        compose.waitUntil(5_000) { messenger.stage.value is Stage.NewPassword }
+        val first = PASSWORD.toCharArray()
+        messenger.setPassword(first)
+        compose.waitUntil(10_000) { messenger.stage.value is Stage.Open }
+        compose.waitUntil(5_000) { first.all { it == '\u0000' } }
+
+        val again = Messenger(FakePlatform(), scope)
+        messenger = again
+        compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        val wrong = "틀린 비밀번호".toCharArray()
+        again.tryPassword(wrong)
+        compose.waitUntil(5_000) { (again.stage.value as? Stage.Locked)?.error != null }
+        assertEquals("비밀번호가 달라요.", (again.stage.value as Stage.Locked).error)
+        compose.waitUntil(5_000) { wrong.all { it == '\u0000' } }
+        // 틀린 것은 한 번뿐이다. 맞는 비밀번호는 틀린 횟수를 쓰지 않고 연다.
+        val right = PASSWORD.toCharArray()
+        again.tryPassword(right)
+        compose.waitUntil(10_000) { again.stage.value is Stage.Open }
+        compose.waitUntil(5_000) { right.all { it == '\u0000' } }
+    }
+
+    /** 틀리면 칸이 빈다. 다시 처음부터 쳐서 맞으면 열린다. */
+    @Test
+    fun wrongPasswordEmptiesTheField() {
+        // 잠그면 앱이 끝난다. 가입은 화면 없이 해 두고, 화면은 잠긴 채로 연다.
+        val first = Messenger(FakePlatform(), scope)
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        val until = System.currentTimeMillis() + 10_000
+        while (first.stage.value !is Stage.NewPassword && System.currentTimeMillis() < until) Thread.sleep(20)
+        first.setPassword(PASSWORD.toCharArray())
+        while (first.stage.value !is Stage.Open && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(first.stage.value is Stage.Open)
+        start()
+        see("잠겨 있어요")
+        typePassword("비밀번호", "틀린 비밀번호")
+        tap("열기")
+        see("비밀번호가 달라요.")
+        assertEquals("", field("비밀번호").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        typePassword("비밀번호", PASSWORD)
+        tap("열기")
+        see("아직 연결한 상대가 없어요")
+    }
+
     @Test
     fun wrongPasswordsDestroy() {
         joinAndOpen()

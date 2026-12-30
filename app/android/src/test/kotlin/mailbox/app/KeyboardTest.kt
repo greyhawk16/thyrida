@@ -391,4 +391,78 @@ class KeyboardTest {
         host.sent(mark)
         assertTrue(host.mixed)
     }
+
+    private fun arrayOf(secret: Secret, name: String = "chars") =
+        Secret::class.java.getDeclaredField(name).also { it.isAccessible = true }.get(secret) as CharArray
+
+    private fun zero(chars: CharArray) = chars.all { it == '\u0000' }
+
+    /** 비밀번호의 글자는 배열 하나에만 있고 글 칸에는 점만 있다. 넘기거나 비우면 그 배열은 0이다. */
+    @Test
+    fun passwordIsInOneArrayAndTheFieldHasDots() {
+        val chars = arrayOf(secret)
+        on(password)
+        "ㅎㅏㄴㄱㅡㄹ".forEach(::press)
+        assertEquals("한글", String(chars, 0, secret.length))
+        assertEquals("••", secret.dots.text.toString())
+        assertTrue(zero(arrayOf(secret, "joined")))
+
+        // 넘기는 것은 길이가 맞는 사본이다. 넘긴 뒤 칸의 배열은 0이고, 받은 것은 받은 쪽이 덮을 때까지 그대로다.
+        val taken = secret.take()
+        assertEquals("한글", String(taken))
+        assertTrue(zero(chars))
+        assertEquals("", secret.dots.text.toString())
+        assertEquals(0, secret.length)
+
+        // 다시 쳐도 같은 배열에 쓴다.
+        "ㄷㅏ ㅅㅣ".forEach(::press)
+        assertTrue(chars === arrayOf(secret))
+        assertEquals("다 시", String(chars, 0, secret.length))
+        assertEquals("•••", secret.dots.text.toString())
+        // 지운 자리는 0이 된다.
+        repeat(2) { host.erase() }
+        assertEquals("다 ", String(chars, 0, secret.length))
+        assertTrue(zero(chars.copyOfRange(2, chars.size)))
+        secret.clear()
+        assertTrue(zero(chars))
+        assertTrue(zero(arrayOf(secret, "joined")))
+        assertEquals("", secret.dots.text.toString())
+    }
+
+    /** 배열에 바로 모으는 한글이 글 칸에 모으는 한글과 같다. 다르면 같은 비밀번호를 쳐도 열리지 않는다. */
+    @Test
+    fun passwordComposesLikeAnyOtherField() {
+        val random = java.util.Random(7)
+        val keys = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎㄲㄸㅃㅆㅉㅏㅑㅓㅕㅗㅛㅜㅠㅡㅣㅐㅔㅒㅖ "
+        repeat(200) {
+            // 0은 지우기다.
+            val presses = List(1 + random.nextInt(24)) { if (random.nextInt(6) == 0) '\u0000' else keys[random.nextInt(keys.length)] }
+            val results = listOf(plain, password).map { target ->
+                wipe()
+                on(target)
+                for (c in presses) if (c == '\u0000') host.erase() else press(c)
+                assertEquals("•".repeat(secret.length), secret.dots.text.toString())
+                typed()
+            }
+            assertEquals(presses.joinToString(""), results[0], results[1])
+        }
+    }
+
+    /** 정해진 길이를 넘는 글자는 받지 않고, 배열을 새로 만들지도 않는다. */
+    @Test
+    fun passwordStopsAtTheLimit() {
+        val chars = arrayOf(secret)
+        on(password, Layer.LATIN)
+        repeat(Secret.LIMIT + 10) { press('a') }
+        assertEquals(Secret.LIMIT, secret.length)
+        assertEquals(Secret.LIMIT, secret.dots.text.length)
+        assertTrue(chars === arrayOf(secret))
+        // 꽉 찬 뒤에 낱자를 이어 붙여 넘치는 것도 받지 않는다.
+        secret.clear()
+        on(password)
+        repeat(Secret.LIMIT - 1) { press(' ') }
+        "ㄱㅏㅂㅅㅏ".forEach(::press)
+        assertEquals(Secret.LIMIT, secret.length)
+        assertEquals("값", String(secret.copy()).trim())
+    }
 }
