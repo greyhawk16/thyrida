@@ -1126,8 +1126,9 @@ class Engine(
                 cutOff = row.previous != null && view != null && me in view.audience && view.state.closed == null && !view.state.dead && people.isNotEmpty() &&
                     people.none { connections[it]?.mailbox != null } &&
                     store.meta("${LocalStore.ROOM_MOVED}-${row.id}")?.let { clock() - ByteReader(it).i64() > DAY_MS } == true,
-                // 실제로 연결되면 안내를 띄우지 않는다.
-                why = if (people.none { connections[it]?.mailbox != null }) RoomWhy.entries[rooms.why(row)] else RoomWhy.NONE,
+                // 실제로 연결되면 안내를 띄우지 않는다. 들인 사람의 인사만 받고 기록은 못 받은 동안에는 연결된 것이 아니다.
+                // 들인 사람이 인사를 보낸 뒤 나를 내보냈으면 그 연결로는 아무것도 오지 않는다.
+                why = if (view == null || !view.admitted(me) || people.none { connections[it]?.mailbox != null }) RoomWhy.entries[rooms.why(row)] else RoomWhy.NONE,
                 waiting = view == null || !view.admitted(me),
                 // 나갔거나 내보내진 사람의 예전 글과 표시에 이름을 붙이는 데만 쓴다.
                 former = known.filter { it !in people }.map { RoomPerson(it.id, it.name, false, RoomRole.MEMBER, false, it.identity?.let { key -> contacts[key.hex()] }) },
@@ -1407,11 +1408,15 @@ class Engine(
             if (!store.isVaulted(row.id, mark.id)) {
                 groupVault().appendToRoom(row.id, mark.member.id, mark.id, clock(), (MARK + if (mark.joined) "+" else "-").toByteArray(), read = true, connection = row.id)
             }
-            db.tx {
+            // 내가 들였는데 연결되기 전에 사라진 사람은 기록으로 알 길이 없다. 표시가 뒤집히는 그 묶음에서 쪽지를 줄 세우므로 한 번만 나간다.
+            val tell = db.tx {
                 store.markReceived(row.id, mark.id, clock())
                 store.setShown(mark.member.id, mark.joined)
+                if (mark.joined) null else rooms.tellRemoved(row, mark.member)
             }
             probe.at(Step.ROOM_MARKED)
+            // 열지 않은 사라지는 글이 있는 대화에는 [flush]처럼 미룬다.
+            if (tell != null && link != null && tell !in waiting) flushNotes(tell)
         }
     }
 
