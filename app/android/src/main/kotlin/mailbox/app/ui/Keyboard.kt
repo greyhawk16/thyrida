@@ -90,7 +90,7 @@ class KeyboardHost {
 
     /**
      * 자판 섞기. Android는 누른 화면 좌표를 앱 밖의 메모리에 남기고 앱은 그것을 지울 수 없다.
-     * 글쇠의 자리가 늘 같으면 그 좌표가 곧 친 글이므로, 켜져 있는 동안에는 글자나 띄어쓰기를 하나 넣을 때마다 자리를 다시 섞는다.
+     * 글쇠의 자리가 늘 같으면 그 좌표가 곧 친 글이므로 글쇠의 자리를 섞는다. 언제 다시 섞는지는 칸이 정한다([each]).
      * 켠 상태는 어디에도 적지 않는다. 칸을 옮기거나 키보드를 닫으면 꺼진다.
      */
     internal var mixed by mutableStateOf(false)
@@ -108,35 +108,49 @@ class KeyboardHost {
     internal var touched = 0
         private set
 
-    /** 지금 판. 자리마다 어느 글쇠가 오는지 적는다. 지난 판은 두지 않고 이 배열에 덮어쓴다. */
-    private var order = IntArray(0)
+    /** 글자판마다의 지금 판. 자리마다 어느 글쇠가 오는지 적는다. 지난 판은 두지 않고 이 배열에 덮어쓴다. */
+    private val orders = Layer.entries.map { IntArray(it.cells.length) }
     private val random = SecureRandom()
 
+    /**
+     * [secret]은 비밀번호 칸이다. 늘 섞고 끌 수 없다. [each]는 단어 목록에서 뽑은 문구처럼 한 번 섞은 판으로는 지켜지지 않는 값을 넣는 칸이다.
+     * 둘 다 글쇠를 넣을 때마다 다시 섞는다. 나머지 칸은 켤 때 한 번만 섞는다.
+     */
     internal class Target(
         val state: TextFieldState,
         val limit: Int,
         val multiline: Boolean,
         val secret: Boolean = false,
-        val mixed: Boolean = false,
+        val each: Boolean = false,
         val onDone: () -> Unit,
     )
 
-    /** [next]에 글을 받는다. 자판 섞기는 그 칸이 정한 대로 시작한다. 비밀번호 칸은 늘 섞는다. */
+    /**
+     * 글자나 띄어쓰기를 넣을 때마다 다시 섞는지. 아니면 켤 때 한 번 섞은 판을 켜져 있는 동안 쓴다.
+     * 한 번 섞은 판에서는 같은 글자가 늘 같은 자리라, 무작위 값이 아닌 글은 좌표의 무늬로 풀린다.
+     */
+    internal val each get() = target?.let { it.secret || it.each } == true
+
+    /** [next]에 글을 받는다. 비밀번호 칸은 늘 섞고, 나머지 칸은 꺼진 채로 연다. */
     internal fun focus(next: Target?) {
         touched++
         target = next
-        mix(next != null && (next.mixed || next.secret))
+        mix(next?.secret == true)
     }
 
     /** 비밀번호 칸에서는 끌 수 없다. 칸이 점이라 틀린 글자가 보이지 않고, 좌표가 남으면 비밀번호가 통째로 나온다. */
     internal fun mix(on: Boolean) {
         if (!on && (!mixed || target?.secret == true)) return
         mixed = on
-        if (on) shuffle() else {
-            order.fill(0)
+        if (on) {
+            // 글자판마다 판을 하나씩 만든다. 한 번 섞는 칸은 켜져 있는 동안 이 판들을 쓴다.
+            Layer.entries.forEach(::shuffle)
+            resting = true
+        } else {
+            orders.forEach { it.fill(0) }
             resting = false
-            board++
         }
+        board++
     }
 
     /** 사용자가 단추로 켜고 끈다. */
@@ -158,12 +172,8 @@ class KeyboardHost {
         if (at == board) resting = false
     }
 
-    private fun shuffle() {
-        val size = layer.cells.length
-        if (order.size != size) {
-            order.fill(0)
-            order = IntArray(size)
-        }
+    private fun shuffle(of: Layer) {
+        val order = orders[of.ordinal]
         for (i in order.indices) order[i] = i
         for (i in order.lastIndex downTo 1) {
             val j = random.nextInt(i + 1)
@@ -171,6 +181,11 @@ class KeyboardHost {
             order[i] = order[j]
             order[j] = kept
         }
+    }
+
+    /** 지금 글자판을 다시 섞고, 새 판이 그려질 때까지 잠깐 글쇠를 받지 않는다. */
+    private fun reshuffle() {
+        shuffle(layer)
         resting = true
         board++
     }
@@ -181,6 +196,7 @@ class KeyboardHost {
             if (!mixed) return if (shift) layer.shifted else layer.rows
             board
             val cells = if (shift) layer.shiftedCells else layer.cells
+            val order = orders[layer.ordinal]
             val all = String(CharArray(order.size) { cells[order[it]] })
             return listOf(all.substring(0, WIDE), all.substring(WIDE, 2 * WIDE), all.substring(2 * WIDE))
         }
@@ -189,7 +205,8 @@ class KeyboardHost {
         layer = next
         if (next != Layer.SYMBOLS) letters = next
         shift = false
-        if (mixed) shuffle()
+        // 섞는 동안에는 글자판이 바뀌면 글쇠의 그림이 통째로 바뀐다. 옛 그림을 보고 누른 글쇠는 버린다.
+        if (mixed) if (each) reshuffle() else board++
     }
 
     /**
@@ -201,7 +218,7 @@ class KeyboardHost {
         if (drawn != board || (mixed && resting)) return
         val c = rows[row].getOrNull(at) ?: return
         type(c)
-        if (mixed) shuffle()
+        if (mixed && each) reshuffle()
     }
 
     internal fun type(c: Char) {
@@ -312,7 +329,7 @@ fun PrivateTyping(
     latin: Boolean = false,
     system: Boolean = false,
     secret: Boolean = false,
-    mixed: Boolean = false,
+    mixEach: Boolean = false,
     onDone: (() -> Unit)? = null,
     field: @Composable (Modifier) -> Unit,
 ) {
@@ -320,7 +337,7 @@ fun PrivateTyping(
     val host = LocalKeyboard.current
     val focus = LocalFocusManager.current
     val done by rememberUpdatedState(onDone ?: { focus.clearFocus() })
-    val mine = remember(state, limit, multiline, secret, mixed) { KeyboardHost.Target(state, limit, multiline, secret, mixed) { done() } }
+    val mine = remember(state, limit, multiline, secret, mixEach) { KeyboardHost.Target(state, limit, multiline, secret, mixEach) { done() } }
     DisposableEffect(mine) { onDispose { if (host.target === mine) host.focus(null) } }
     InterceptPlatformTextInput({ _, _ -> awaitCancellation() }) {
         field(
@@ -380,7 +397,7 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         }
     }
     // 비밀번호 칸은 늘 섞으므로 단추가 없다.
-    if (target.secret) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed) { host.switch(!mixed) }
+    if (target.secret) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed, host.each) { host.switch(!mixed) }
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }
@@ -411,12 +428,17 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
 
 /** 자판 섞기를 켜고 끈다. 켜져 있으면 자판의 색이 바뀌고 위에 한 줄이 나온다. 꺼진 줄 모르고 치는 쪽이 더 나쁘기 때문이다. */
 @Composable
-private fun MixSwitch(on: Boolean, onChange: (Boolean) -> Unit) = Row(
+private fun MixSwitch(on: Boolean, each: Boolean, onChange: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically,
 ) {
     val colors = MaterialTheme.colorScheme
     // 화면이 낮을 때 글 칸을 덜 가리게 안내와 단추를 한 줄에 둔다.
-    if (on) MixNote(tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요."), Modifier.weight(1f))
+    // 한 번 섞은 판에서 아는 글자를 치면 그 자리가 드러난다. 그래서 비밀만 치고 끄라고 한다.
+    if (on) MixNote(
+        if (each) tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요.")
+        else tr("자판을 섞었어요. 비밀만 치고 끄세요. 켜기 전에 친 글과 긴 글에는 소용없어요."),
+        Modifier.weight(1f),
+    )
     Box(
         Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) colors.primaryContainer else colors.surface)
             .toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 12.dp),

@@ -700,8 +700,6 @@ class ScreenTest {
         tap("불러 준 문구로 가입하기")
         val box = compose.onNode(hasSetTextAction())
         box.performClick()
-        // 이 칸은 자판을 섞은 채로 열린다. 빨리 치기는 섞지 않은 판에서 본다.
-        tap("자판 섞기")
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         keys("윗글자", "ㄱ", "ㅏ", "ㅊ", "ㅣ", "띄어쓰기", "ㅇ", "ㅡ", "ㅣ", "ㅈ", "ㅏ", "띄어쓰기", "윗글자", "ㅅ", "ㅏ", "ㄹ")
@@ -720,7 +718,9 @@ class ScreenTest {
         compose.mainClock.advanceTimeBy(300)
     }
 
+    /** 글쇠마다 섞는 칸과 한 번 섞는 칸의 안내. */
     private val shuffling = "자판을 섞는 중이에요"
+    private val shuffled = "자판을 섞었어요. 비밀만 치고 끄세요."
 
     @Test
     fun shuffledKeyboardTypes() {
@@ -729,40 +729,40 @@ class ScreenTest {
         tap("지우")
         field("메시지").performClick()
         compose.onNodeWithContentDescription("띄어쓰기").assertExists()
-        gone(shuffling)
+        gone(shuffled)
         tap("자판 섞기")
-        see(shuffling)
-        shuffledKeys("ㅇ", "ㅏ", "ㄴ", "띄어쓰기", "윗글자", "ㄲ", "ㅗ", "ㅏ", "ㄱ", "한/영", "윗글자", "A", "b", "기호와 숫자", "7")
-        // 섞이지 않는 글쇠는 쉬는 동안에도 듣는다.
-        keys(".", "줄바꿈", "지우기")
+        see(shuffled)
+        rested()
+        // 대화 칸은 켤 때 한 번만 섞으므로 이어서 눌러도 다 들어간다.
+        keys("ㅇ", "ㅏ", "ㄴ", "띄어쓰기", "윗글자", "ㄲ", "ㅗ", "ㅏ", "ㄱ", "한/영", "윗글자", "A", "b", "b", "기호와 숫자", "7", "7", ".", "줄바꿈", "지우기")
         picture("47-shuffled-keys")
-        see("안 꽉Ab7.")
+        see("안 꽉Abb77.")
         // 보내면 꺼진다.
         keys("보내기")
-        gone(shuffling)
+        gone(shuffled)
         keys("기호와 숫자", "c", "d")
         compose.onNode(hasSetTextAction()).assertTextContains("cd", substring = true)
         // 칸을 닫았다가 열어도 꺼져 있다.
         tap("자판 섞기")
-        see(shuffling)
+        see(shuffled)
         compose.runOnIdle { back.onBackPressed() }
         compose.onNodeWithContentDescription("띄어쓰기").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performClick()
         compose.onNodeWithContentDescription("띄어쓰기").assertExists()
-        gone(shuffling)
+        gone(shuffled)
         // 다시 누르면 꺼진다.
         tap("자판 섞기")
-        see(shuffling)
+        see(shuffled)
         tap("자판 섞기")
-        gone(shuffling)
+        gone(shuffled)
     }
 
+    /** 문구는 한 글자 틀리면 통째로 안 맞는다. 글쇠마다 섞는 칸에서 섞은 직후에 누른 글쇠는 들어가지 않는다. */
     @Test
     fun keysPressedRightAfterShuffleAreDropped() {
-        joinAndOpen()
-        meetFriend()
-        tap("지우")
-        field("메시지").performClick()
+        start()
+        tap("불러 준 문구로 가입하기")
+        compose.onNode(hasSetTextAction()).performClick()
         tap("자판 섞기")
         rested()
         keys("ㄱ", "ㄴ", "ㄷ")
@@ -771,12 +771,15 @@ class ScreenTest {
         compose.onNode(hasSetTextAction()).assertTextContains("가", substring = true)
     }
 
-    /** 한 번 쓰는 비밀을 넣는 칸은 자판을 섞은 채로 열리고, 끌 수 있다. */
+    /** 한 번 쓰는 비밀을 넣는 칸은 꺼진 채로 열리고, 켜면 글쇠마다 섞는다. 칸 아래에 켜라는 말이 있다. */
     @Test
-    fun secretFieldsOpenShuffled() {
+    fun secretFieldsShuffleOnEveryKeyWhenTurnedOn() {
         start()
         tap("불러 준 문구로 가입하기")
+        see("이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요.")
         compose.onNode(hasSetTextAction()).performClick()
+        gone(shuffling)
+        tap("자판 섞기")
         see(shuffling)
         shuffledKeys("ㄱ", "ㅏ", "띄어쓰기", "ㄴ")
         compose.onNode(hasSetTextAction()).assertTextContains("가 ㄴ", substring = true)
@@ -785,23 +788,25 @@ class ScreenTest {
         compose.runOnIdle { back.onBackPressed() }
 
         tap("코드를 직접 넣기")
+        see("이 코드를 폰에 남기지 않으려면 자판 섞기를 켜세요.")
         field("초대 코드").performClick()
+        gone(shuffling)
+        tap("자판 섞기")
         see(shuffling)
         shuffledKeys("a", "윗글자", "B")
         field("초대 코드").assertTextContains("aB", substring = true)
-        tap("자판 섞기")
-        gone(shuffling)
     }
 
     @Test
-    fun contactPhraseOpensShuffled() {
+    fun contactPhraseShufflesOnEveryKeyWhenTurnedOn() {
         joinAndOpen()
         tap("상대 추가하기")
         tap("들은 문구 입력하기")
+        see("이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요.")
         compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performClick()
-        see(shuffling)
-        tap("자판 섞기")
         gone(shuffling)
+        tap("자판 섞기")
+        see(shuffling)
     }
 
     @Test

@@ -85,6 +85,10 @@ fun ErrorNote(text: String?) {
     if (text != null) Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
 }
 
+/** 문구를 넣는 칸 아래에 둔다. 단추가 있는 줄 모르면 고를 수 없다. */
+@Composable
+fun MixHint() = Note(tr("이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요."))
+
 @Composable
 fun Confirm(title: String, text: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
