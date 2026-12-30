@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -181,7 +180,7 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
         sending = true
         session.send(contact, text) { stored ->
             sending = false
-            if (stored) typed.clearText()
+            if (stored) typed.clearSent(text)
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }

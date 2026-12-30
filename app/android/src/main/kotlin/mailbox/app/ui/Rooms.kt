@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
@@ -265,7 +264,7 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
         sending = true
         session.sendToRoom(room, text) { stored ->
             sending = false
-            if (stored) typed.clearText()
+            if (stored) typed.clearSent(text)
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }

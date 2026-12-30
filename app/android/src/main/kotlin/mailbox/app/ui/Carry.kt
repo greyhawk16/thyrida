@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.PersistableBundle
@@ -142,10 +141,8 @@ private fun ClipboardManager.raw(): String? = primaryClip?.takeIf { it.itemCount
 private fun ClipboardManager.text(): String? = raw()?.trim()?.take(LONGEST)?.ifEmpty { null }
 
 internal fun qrBitmap(text: String): Bitmap {
-    val m = qrMatrix(text)
-    val cell = 960 / m.width
-    val size = m.width * cell
-    return Bitmap.createBitmap(IntArray(size * size) { if (m[it % size / cell, it / size / cell]) Color.BLACK else Color.WHITE }, size, size, Bitmap.Config.ARGB_8888)
+    val (size, pixels) = qrPixels(qrMatrix(text))
+    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
 }
 
 /** 파일 이름에 앱 이름이나 상대 이름을 적지 않는다. */
