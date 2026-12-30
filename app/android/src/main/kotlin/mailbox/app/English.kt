@@ -304,6 +304,20 @@ internal val ENGLISH_TEXTS = mapOf(
         "Use phone keyboard in chats",
     "폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요." to
         "What you type can stay in the phone's keyboard app even after locking, and this app cannot erase it. Passwords and contact names always use the in-app keyboard.",
+    "지난 대화는 지웠지만 사라지는 메시지는 켜지 못했어요. 지금은 꺼져 있어서 쓰는 글이 저장돼요. 앱을 다시 연 뒤에 켜 주세요." to
+        "Past messages were deleted, but disappearing messages could not be turned on. They are off now, so what you write is stored. Turn them on after opening the app again.",
+    "대화는 지웠지만 상대는 지우지 못했어요. 앱을 다시 연 뒤에 한 번 더 지워 주세요." to
+        "The chat was deleted, but the contact could not be removed. Remove them once more after opening the app again.",
+    "지난 대화를 다 지우지 못했을 수 있어요. 앱을 다시 연 뒤에 한 번 더 지워 주세요." to
+        "Past messages may not all have been deleted. Delete them once more after opening the app again.",
+    "방의 글은 지웠지만 방에서 나가지 못했어요. 앱을 다시 연 뒤에 한 번 더 해 주세요." to
+        "The room's messages were deleted, but you could not leave the room. Try once more after opening the app again.",
+    "다 하지 못했어요" to
+        "Not finished",
+    "이 창을 닫으면 앱을 잠가요." to
+        "Closing this locks the app.",
+    "닫고 잠그기" to
+        "Close and lock",
     "불러 준 문구로 가입하기" to
         "Join with a spoken phrase",
     "이 문구로 가입하기" to

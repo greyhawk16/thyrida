@@ -102,4 +102,13 @@ fun Centered(content: @Composable ColumnScope.() -> Unit) = Column(
 )
 
 /** 지울지 묻는 창에 붙이는 말. 지운 뒤 앱이 닫히는 것을 고장으로 여기지 않게 한다. */
+/** 지운 뒤에 하려던 일을 마치지 못했다고 알린다. 닫으면 앱을 잠근다. */
+@Composable
+fun LockNotice(text: String, onClose: () -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text(tr("다 하지 못했어요")) },
+    text = { Text(text + " " + tr("이 창을 닫으면 앱을 잠가요.")) },
+    confirmButton = { TextButton(onClose) { Text(tr("닫고 잠그기")) } },
+)
+
 fun lockNote(): String = tr("지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요.")

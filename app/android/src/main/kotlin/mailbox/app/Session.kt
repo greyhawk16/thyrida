@@ -1,6 +1,7 @@
 package mailbox.app
 
 import android.graphics.Bitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -146,6 +147,8 @@ data class View(
      * 글을 그린 쪽의 사본은 앱이 켜져 있는 동안에는 지울 방법이 없다. 잠그면 지운 글이 메모리에 남을 확률이 줄어든다.
      */
     val lockNow: Boolean = false,
+    /** 지운 뒤에 하려던 일을 마치지 못했다. 사용자가 읽고 닫은 뒤에 잠근다. 바로 잠그면 이 말이 사라져, 켜진 줄 알고 계속 쓴다. */
+    val lockNotice: String? = null,
 ) {
     val page: Page get() = pages.last()
     fun room(id: Long): Room? = rooms.find { it.id == id }
@@ -472,7 +475,7 @@ class Session(
     fun leaveRoom(room: Long, anyway: Boolean = false) = act(tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")) {
         val held = engine.heldRooms()
         try {
-            deleting(rooms = lineage(room), finish = { engine.leaveRoom(room, anyway = true) }) { engine.leaveRoom(room, anyway) }
+            deleting(rooms = lineage(room), finish = { engine.leaveRoom(room, anyway = true) }, failed = ROOM_NOT_LEFT) { engine.leaveRoom(room, anyway) }
             state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomChat(room) && it != Page.RoomInfo(room) && it != Page.RoomAdd(room) }, roomTexts = emptyList()) }
             followPage()
             lockAfterDelete()
@@ -604,14 +607,14 @@ class Session(
     fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act {
         if (!deleteFirst) return@act engine.setBurn(contact, on)
         // 대화는 지워졌는데 설정을 저장하기 전에 끊겼으면, 다시 접속했을 때 설정까지 마치고 잠근다. 꺼진 줄 모르고 쓴 글이 저장되면 안 된다.
-        deleting(chats = listOf(contact), finish = { engine.setBurn(contact, on) }) { engine.setBurn(contact, on, deleteFirst = true) }
+        deleting(chats = listOf(contact), finish = { engine.setBurn(contact, on) }, failed = BURN_NOT_ON) { engine.setBurn(contact, on, deleteFirst = true) }
         lockAfterDelete()
     }
 
     fun confirmBurnStopped(contact: Long) = act { engine.confirmBurnStopped(contact) }
 
     fun deleteConversation(contact: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 이어서 지워요.")) {
-        deleting(chats = listOf(contact), finish = { engine.deleteConversation(contact) }) { engine.deleteConversation(contact) }
+        deleting(chats = listOf(contact), finish = { engine.deleteConversation(contact) }, failed = CHAT_NOT_DELETED) { engine.deleteConversation(contact) }
         notify(tr("서버에서 삭제됨"))
         lockAfterDelete()
     }
@@ -626,7 +629,10 @@ class Session(
      * 지우다 끊긴 일. [targets]는 지우던 것이고 true면 방의 글, false면 연락처와의 대화다. [finish]는 지운 뒤에 하려던 나머지다.
      * 메모리에만 둔다. 그사이 앱이 끝나면 잠근 것과 같으므로 잃어도 된다.
      */
-    private class Owed(val targets: List<Pair<Boolean, Long>>, val finish: suspend () -> Unit)
+    private class Owed(val targets: List<Pair<Boolean, Long>>, val finish: suspend () -> Unit, val failed: String)
+
+    /** 마치지 못했다는 말을 사용자가 닫았다. */
+    fun lockAfterNotice() = state.update { it.copy(lockNotice = null, lockNow = true) }
 
     private val owed = java.util.concurrent.CopyOnWriteArrayList<Owed>()
 
@@ -635,13 +641,15 @@ class Session(
      * "지우는 중"이 서버에 적힌 뒤에 끊겼으면 다시 접속할 때 엔진이 이어서 지운다. 그때는 이 호출이 이미 끝나 있어서
      * 잠그라고 할 사람이 없다. 다시 접속했을 때 [settleOwed]가 본다. [finish]는 그때 마저 할 일이고, 보통 [body]를 다시 부르는 것이다.
      */
-    private suspend fun deleting(chats: List<Long> = emptyList(), rooms: List<Long> = emptyList(), finish: suspend () -> Unit, body: suspend () -> Unit) {
+    private suspend fun deleting(
+        chats: List<Long> = emptyList(), rooms: List<Long> = emptyList(), finish: suspend () -> Unit, failed: String, body: suspend () -> Unit,
+    ) {
         val held = chats.filter { engine.holdsConversation(it) }.map { false to it } + rooms.filter { engine.holdsRoom(it) }.map { true to it }
         try {
             body()
         } catch (e: LinkLost) {
             if (held.isNotEmpty()) {
-                owed += Owed(held, finish)
+                owed += Owed(held, finish, failed)
                 engine.watchDeletes(held.filter { !it.first }.map { it.second }, held.filter { it.first }.map { it.second })
             }
             throw e
@@ -650,12 +658,14 @@ class Session(
 
     /**
      * 다시 접속한 뒤에 부른다. 지우다 끊긴 것 가운데 보관함에서 사라진 것이 있으면, 하려던 나머지를 마저 하고 잠근다.
-     * 나머지가 또 실패해도 글은 이미 지워졌으므로 잠근다. 서버에 닿지 못해 그대로 남았으면 아무것도 하지 않는다.
+     * 나머지가 또 실패해도 글은 이미 지워졌으므로 잠근다. 다만 그때는 무엇을 못 했는지 먼저 말하고, 사용자가 닫은 뒤에 잠근다.
+     * 서버에 닿지 못해 그대로 남았으면 아무것도 하지 않는다.
      */
     private suspend fun settleOwed() {
         val list = owed.toList()
         if (list.isEmpty()) return
         var locking = false
+        var failed: String? = null
         try {
             // 엔진이 새 글을 받기 전에 본 것이다. 끊긴 사이에 상대가 글을 보냈으면 지금의 보관함에는 그 대화가 다시 있다.
             val (chats, rooms) = engine.takeWiped()
@@ -668,10 +678,17 @@ class Session(
                     o.finish()
                 } catch (_: NotAllowed) {
                 } catch (_: NotTold) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed = failed ?: o.failed
                 }
             }
         } finally {
-            if (locking) lockAfterDelete() else state.update { it.copy(online = linked) }
+            val notice = failed
+            if (!locking) state.update { it.copy(online = linked) }
+            else if (notice == null) lockAfterDelete()
+            else state.update { it.copy(lockNotice = notice) }
         }
     }
 
@@ -721,7 +738,9 @@ class Session(
             try {
                 for (room in ask.only) {
                     try {
-                        deleting(rooms = lineage(room.id), finish = { leaveAll(ask.only); engine.removeContact(ask.contact) }) { engine.leaveRoom(room.id, anyway = true) }
+                        deleting(rooms = lineage(room.id), finish = { leaveAll(ask.only); engine.removeContact(ask.contact) }, failed = CONTACT_NOT_REMOVED) {
+                            engine.leaveRoom(room.id, anyway = true)
+                        }
                     } catch (_: NotAllowed) {
                         // 방장인 방은 나갈 수 없다. 그대로 둔다.
                     }
@@ -744,7 +763,7 @@ class Session(
         act(tr("연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요.")) {
             var removed = false
             try {
-                deleting(chats = listOf(contact), finish = { engine.removeContact(contact) }) { engine.removeContact(contact) }
+                deleting(chats = listOf(contact), finish = { engine.removeContact(contact) }, failed = CONTACT_NOT_REMOVED) { engine.removeContact(contact) }
                 removed = true
                 notify(tr("상대와 대화를 지웠어요."))
             } finally {
@@ -895,6 +914,10 @@ class Session(
         const val SYSTEM_KEYBOARD = "system-keyboard"
         const val CAPTURE = "capture"
         const val WRONG_LIMIT = 5
+        val BURN_NOT_ON get() = tr("지난 대화는 지웠지만 사라지는 메시지는 켜지 못했어요. 지금은 꺼져 있어서 쓰는 글이 저장돼요. 앱을 다시 연 뒤에 켜 주세요.")
+        val CONTACT_NOT_REMOVED get() = tr("대화는 지웠지만 상대는 지우지 못했어요. 앱을 다시 연 뒤에 한 번 더 지워 주세요.")
+        val CHAT_NOT_DELETED get() = tr("지난 대화를 다 지우지 못했을 수 있어요. 앱을 다시 연 뒤에 한 번 더 지워 주세요.")
+        val ROOM_NOT_LEFT get() = tr("방의 글은 지웠지만 방에서 나가지 못했어요. 앱을 다시 연 뒤에 한 번 더 해 주세요.")
         val NOT_CHANGED get() = tr("비밀번호를 바꾸지 못했어요. 예전 비밀번호 그대로예요. 계속 안 되면 서버를 업데이트해야 할 수 있어요.")
         val NOT_SAVED get() = tr("새 비밀번호를 이 폰에 저장하지 못해서 바꾸지 않았어요. 예전 비밀번호 그대로예요.")
     }

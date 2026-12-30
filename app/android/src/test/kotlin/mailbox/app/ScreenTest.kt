@@ -140,6 +140,7 @@ class ScreenTest {
     private val cut = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var cutFault = LoopbackLink.Fault.AFTER
     @Volatile private var cutDone = false
+    @Volatile private var cutThen: Pair<Int, LoopbackLink.Fault>? = null
     @Volatile private var exitReason: String? = null
     private val links = CopyOnWriteArrayList<LoopbackLink>()
     private val alertUpdates = CopyOnWriteArrayList<Boolean>()
@@ -175,7 +176,15 @@ class ScreenTest {
                 Thread.sleep(answerDelayMs)
                 when {
                     !reachable -> LoopbackLink.Fault.BEFORE
-                    cut.get() > 0 && cut.decrementAndGet() == 0 -> cutFault.also { cutDone = true }
+                    cut.get() > 0 && cut.decrementAndGet() == 0 -> cutFault.also {
+                        cutDone = true
+                        // 이어서 한 번 더 끊을 것이 있으면 그 자리에서 건다. 시험이 걸기 전에 다시 접속해 버리면 안 된다.
+                        cutThen?.let { (n, fault) ->
+                            cutThen = null
+                            cutFault = fault
+                            cut.set(n)
+                        }
+                    }
                     else -> LoopbackLink.Fault.NONE
                 }
             }.also(links::add) else throw LinkLost()
@@ -1563,6 +1572,24 @@ class ScreenTest {
         compose.waitUntil(10_000) { exited }
         // 대화만 지워지고 끊겼어도, 다시 접속해 설정까지 마친 뒤에 잠근다. 꺼진 줄 모르고 쓴 글이 저장되면 안 된다.
         assertTrue(runBlocking { engineOf(session).contacts().single().burn })
+    }
+
+    /** 다시 접속해 나머지를 하다가 또 끊기면, 못 했다는 말을 먼저 보이고 닫은 뒤에 잠근다. 바로 잠그면 켜진 줄 알고 계속 쓴다. */
+    @Test
+    fun deleteAndTurnOnCutTwiceTellsBeforeLocking() {
+        val id = chatWithText()
+        val session = (messenger.stage.value as Stage.Open).session
+        cutFault = LoopbackLink.Fault.AFTER
+        cutDone = false
+        // 다시 접속한 뒤의 요청 하나가 닿지 못해, 설정을 저장하지 못한다.
+        cutThen = 1 to LoopbackLink.Fault.BEFORE
+        cut.set(2)
+        session.setBurn(id, true, deleteFirst = true)
+        see("사라지는 메시지는 켜지 못했어요")
+        assertFalse(exited)
+        assertFalse(runBlocking { engineOf(session).contacts().single().burn })
+        tap("닫고 잠그기")
+        compose.waitUntil(10_000) { exited }
     }
 
     @Test
