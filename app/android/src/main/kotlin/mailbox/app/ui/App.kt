@@ -92,7 +92,7 @@ private fun OpenPages(session: Session, onLock: () -> Unit, onDeleted: () -> Uni
     val hidden = lifted && !open
     DisposableEffect(activity) { onDispose { activity?.let { Shield.set(it.window, on = true) } } }
     BackHandler(enabled = view.pages.size > 1, onBack = session::back)
-    // 지운 글이 메모리에 남지 않게 한다. 화면이 꺼질 때와 같은 길로 잠근다.
+    // 지운 뒤에는 앱을 잠근다. 화면이 꺼질 때와 같은 길이다. 지운 글이 메모리에 남을 확률을 줄인다.
     LaunchedEffect(view.lockNow) { if (view.lockNow) onDeleted() }
     // 쓰던 글을 잃지 않게 화면은 두고 그리지만 않는다.
     Box(Modifier.fillMaxSize().drawWithContent { if (!hidden) drawContent() }) {
