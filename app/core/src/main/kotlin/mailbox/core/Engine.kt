@@ -128,6 +128,7 @@ class Engine(
                 rooms.pin()
             }
             vault.unfinishedDeletes().forEach { wipe(it) }
+            settleWatched()
             db.tx { store.pruneReceived(clock()) }
             probe.at(Step.LINK_READY)
             syncAll()
@@ -1299,9 +1300,48 @@ class Engine(
         made.id
     }
 
+    private val watchedChats = HashSet<Long>()
+    private val watchedRooms = HashSet<Long>()
+    private val wipedChats = HashSet<Long>()
+    private val wipedRooms = HashSet<Long>()
+
     /**
-     * 보관함에 이 연락처와의 대화가 있는지. 지우다 끊긴 뒤 다시 접속하면 [connect]가 이어서 지운다.
-     * 화면은 그 뒤에 이것으로 정말 지워졌는지 본다. 지우는 중인 것은 있는 것으로 치지 않는다.
+     * 화면이 지우다가 끊겼다. 다음에 접속했을 때 이 대화와 방의 글이 보관함에서 지워져 있는지 봐 달라고 맡긴다([takeWiped]).
+     * 메모리에만 둔다.
+     */
+    suspend fun watchDeletes(chats: Collection<Long>, rooms: Collection<Long>) = lock.withLock {
+        watchedChats += chats
+        watchedRooms += rooms
+    }
+
+    /** [watchDeletes]로 맡긴 것 가운데, 다시 접속해 끊긴 지우기를 마친 직후에 보관함에 없던 것. 대화와 방의 순서다. 돌려주고 나면 잊는다. */
+    suspend fun takeWiped(): Pair<Set<Long>, Set<Long>> = lock.withLock {
+        (wipedChats.toSet() to wipedRooms.toSet()).also {
+            wipedChats.clear()
+            wipedRooms.clear()
+        }
+    }
+
+    /**
+     * 끊긴 지우기를 마친 뒤, 새 글을 받기 전에 부른다. 새 글을 받고 나면 지워진 대화가 그 글로 다시 생겨서 지워졌는지 알 수 없다.
+     * 그대로 남아 있는 것은 서버에 닿지 못한 것이므로 더 지켜보지 않는다.
+     */
+    private suspend fun settleWatched() {
+        if (watchedChats.isNotEmpty()) {
+            val kept = vault.index.convs.map { it.contact }.toSet()
+            wipedChats += watchedChats.filter { it !in kept }
+            watchedChats.clear()
+        }
+        if (watchedRooms.isNotEmpty()) {
+            val kept = if (store.rooms().isEmpty() && store.meta(GROUP_USED) == null) emptySet() else groupVault().index.convs.map { it.contact }.toSet()
+            wipedRooms += watchedRooms.filter { it !in kept }
+            watchedRooms.clear()
+        }
+    }
+
+    /**
+     * 보관함에 이 연락처와의 대화가 있는지. 화면이 지우기 전에, 지울 글이 있는지 보는 데 쓴다.
+     * 지우는 중인 것은 있는 것으로 치지 않는다.
      */
     suspend fun holdsConversation(contact: Long): Boolean = online { vault.index.conv(contact)?.deleting == false }
 
