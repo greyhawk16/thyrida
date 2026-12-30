@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
             App(
                 messenger, debugging,
                 { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-                rooted, onAcceptRoot = { rootAccepted = true; this.rooted = false }, onQuit = ::lock,
+                rooted, onAcceptRoot = { rootAccepted = true; this.rooted = false }, onQuit = ::lock, onDeleted = ::lock,
             )
         }
     }

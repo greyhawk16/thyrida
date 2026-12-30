@@ -136,7 +136,7 @@ fun RoomOfferPage(view: View, session: Session, id: Long) {
 @Composable
 fun RoomChatPage(view: View, session: Session, id: Long) {
     val room = view.room(id) ?: return
-    val names = room.members.associate { it.id to view.label(it) }
+    val names = (room.members + room.former).associate { it.id to view.label(it) }
     var failed by remember { mutableStateOf<RoomText?>(null) }
     PageFrame(
         title = room.name,
@@ -149,6 +149,8 @@ fun RoomChatPage(view: View, session: Session, id: Long) {
                     room.dissolved -> tr("방장이 이 방을 없앴어요. 읽을 수만 있어요.")
                     room.next != null -> tr("방장이 바뀌어 새 방으로 이어졌어요. 여기는 읽을 수만 있어요.")
                     room.closed -> tr("방장이 이 방을 닫았어요. 읽을 수만 있어요.")
+                    room.waiting && room.why != RoomWhy.NONE -> tr("이 방에 들어가지 못했어요. 방 정보에서 까닭을 볼 수 있어요.")
+                    room.waiting -> tr("초대한 사람과 연결되면 방에 들어가요. 그때까지는 글을 쓸 수 없어요.")
                     !room.joined -> tr("이 방에서 나왔어요. 예전 글은 읽을 수 있어요.")
                     !room.canTalk -> tr("채팅이 막혀 있어요. 방장이나 부방장이 풀어 줘야 쓸 수 있어요.")
                     else -> null
@@ -392,9 +394,9 @@ fun RoomInfoPage(view: View, session: Session, id: Long) {
         val gone = !room.joined || ended
         Confirm(
             if (gone) tr("이 방을 지울까요?") else tr("방에서 나갈까요?"),
-            if (room.next != null) tr("이 폰과 보관함에서 이 방과 더 오래된 이전 방의 글이 지워져요. 새 방에는 그대로 남아요. 되돌릴 수 없어요.")
+            (if (room.next != null) tr("이 폰과 보관함에서 이 방과 더 오래된 이전 방의 글이 지워져요. 새 방에는 그대로 남아요. 되돌릴 수 없어요.")
             else if (gone) tr("이 폰과 보관함에서 방과 글이 지워져요. 되돌릴 수 없어요.")
-            else tr("남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요.") + if (room.previous != null) " " + tr("이어진 이전 방의 글도 함께 지워져요.") else "",
+            else tr("남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요.") + if (room.previous != null) " " + tr("이어진 이전 방의 글도 함께 지워져요.") else "") + "\n\n" + lockNote(),
             if (gone) tr("지우기") else tr("나가기"), { leaving = false },
         ) { session.leaveRoom(id) }
     }

@@ -135,6 +135,11 @@ class ScreenTest {
     private var guarded = true
     @Volatile private var keysFailure: Exception? = null
     @Volatile private var exited = false
+
+    /** 0보다 크면 그 번째 요청에서 [cutFault]가 난다. 그 뒤 앱은 스스로 다시 접속한다. */
+    private val cut = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var cutFault = LoopbackLink.Fault.AFTER
+    @Volatile private var cutDone = false
     @Volatile private var exitReason: String? = null
     private val links = CopyOnWriteArrayList<LoopbackLink>()
     private val alertUpdates = CopyOnWriteArrayList<Boolean>()
@@ -166,7 +171,14 @@ class ScreenTest {
         override fun openDatabase(key: ByteArray) = JdbcDb(dir.resolve("me.db"), durable = false)
         override fun deleteDatabase() = listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("me.db$it")) }
         override suspend fun dial(url: String, listener: LinkListener, unverified: Boolean) =
-            if (reachable) LoopbackLink(core, listener) { Thread.sleep(answerDelayMs); if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE }.also(links::add) else throw LinkLost()
+            if (reachable) LoopbackLink(core, listener) {
+                Thread.sleep(answerDelayMs)
+                when {
+                    !reachable -> LoopbackLink.Fault.BEFORE
+                    cut.get() > 0 && cut.decrementAndGet() == 0 -> cutFault.also { cutDone = true }
+                    else -> LoopbackLink.Fault.NONE
+                }
+            }.also(links::add) else throw LinkLost()
         override fun exit(reason: String?) {
             exited = true
             exitReason = reason
@@ -176,6 +188,10 @@ class ScreenTest {
     /** 상대 폰의 시계가 늦은 정도. */
     private var friendBehindMs = 0L
 
+    /** 켜 두면 상대 폰이 다시 접속하지 못한다. [Engine.run]은 끊기면 0.5초 뒤부터 다시 맺으므로, 끊기만 해서는 꺼진 것이 아니다. */
+    @Volatile
+    private var friendOff = false
+
     /** 화면 없는 상대. */
     private val friend: Engine by lazy {
         runBlocking {
@@ -183,7 +199,7 @@ class ScreenTest {
             lock.join(ServerInvite("test", core.invite()), PASSWORD.toCharArray())
             val access = (lock.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access
             Engine(JdbcDb(dir.resolve("friend.db"), durable = false), access, object : EngineEvents {}, clock = { System.currentTimeMillis() - friendBehindMs }).also {
-                scope.launch { it.run { l -> LoopbackLink(core, l) } }
+                scope.launch { it.run { l -> if (friendOff) throw LinkLost() else LoopbackLink(core, l) } }
                 while (!it.connected) delay(5)
             }
         }
@@ -356,8 +372,11 @@ class ScreenTest {
         picture("16-remove")
         compose.onNodeWithText("상대 지우기").performClick()
         see("지우님을 지울까요?")
+        see("지운 뒤 앱을 잠가요")
+        assertFalse(exited)
         tap("지우기")
         see("상대와 대화를 지웠어요")
+        compose.waitUntil(5_000) { exited }
         gone("같은 사람")
         compose.onNodeWithText("지우 새것").assertExists()
         compose.onNodeWithText("지우").assertDoesNotExist()
@@ -1321,9 +1340,13 @@ class ScreenTest {
         see("모두 안녕")
         tap("방 정보")
         tap("이 방 지우기")
+        // 지운 뒤 앱을 잠근다고 미리 알린다.
+        see("지운 뒤 앱을 잠가요")
+        assertFalse(exited)
         tap("지우기")
         gone("산악회")
         see("지우")
+        compose.waitUntil(5_000) { exited }
     }
 
     @Test
@@ -1333,20 +1356,33 @@ class ScreenTest {
         runBlocking { friend.createRoom("산악회", "지우개", true).also { friend.inviteToRoom(it, friend.contacts().single().id) } }
         see("님이 보낸 방 초대")
         // 초대한 사람이 꺼져 있어서, 들어가도 방에서 아무와도 연결되지 않는다.
+        friendOff = true
         runBlocking { friend.disconnect() }
         tap("산악회")
         field("방에서 쓸 내 이름").performTextInput("나무")
         tap("들어가기")
         see("방 정보")
+        // 기록을 받기 전인 방은 나온 방이 아니다.
+        see("초대한 사람과 연결되면 방에 들어가요")
+        gone("이 방에서 나왔어요")
         compose.onNodeWithContentDescription("뒤로").performClick()
+        see("들어가는 중")
         tap("지우")
         tap("상대 확인")
-        compose.onNodeWithText("상대 지우기").performScrollTo().performClick()
+        // 안전 번호는 화면이 열린 뒤에 나와서 그 아래의 단추를 밀어낸다. 다 나온 뒤에 내려가서 누른다.
+        see("전화로 비교했고 번호가 같아요")
+        compose.onNodeWithText("상대 지우기").performScrollTo()
+        compose.waitForIdle()
+        compose.onNodeWithText("상대 지우기").performClick()
         see("지우님을 지울까요?")
         tap("지우기")
         see("이 연락처는 '산악회' 방으로 가는 유일한 길이에요")
+        // 묻는 동안에는 아무것도 지우지 않았으므로 잠그지 않는다.
+        see("지운 뒤 앱을 잠가요")
+        assertFalse(exited)
         tap("지우고 방에서도 나가기")
         see("상대와 대화를 지웠어요")
+        compose.waitUntil(5_000) { exited }
         gone("산악회")
         compose.onNodeWithText("지우").assertDoesNotExist()
     }
@@ -1395,7 +1431,191 @@ class ScreenTest {
         see("사람 1명")
         compose.waitUntil(10_000) { !friendRoom().joined }
         compose.onNodeWithContentDescription("뒤로").performClick()
-        see("님이 나갔어요")
+        // 내보낸 사람의 이름은 표시에 남는다.
+        see("지우개 (지우)님이 나갔어요")
+        compose.onNodeWithText("나간 사람", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun deletingConversationLocks() {
+        joinAndOpen()
+        meetFriend()
+        friendSends("지워질 글")
+        tap("지우")
+        see("지워질 글")
+        tap("상대 확인")
+        see("전화로 비교했고 번호가 같아요")
+        compose.onNodeWithText("지난 대화 지우기").performScrollTo()
+        compose.waitForIdle()
+        compose.onNodeWithText("지난 대화 지우기").performClick()
+        see("지난 대화를 지울까요?")
+        see("지운 뒤 앱을 잠가요")
+        assertFalse(exited)
+        tap("지우기")
+        compose.waitUntil(5_000) { exited }
+        assertEquals(0, runBlocking { (messenger.stage.value as Stage.Open).session.view.value.messages.size })
+    }
+
+    @Test
+    fun deletingBeforeDisappearingMessagesLocks() {
+        joinAndOpen()
+        meetFriend()
+        friendSends("지워질 글")
+        tap("지우")
+        see("지워질 글")
+        tap("상대 확인")
+        compose.onNodeWithText("사라지는 메시지").assertExists()
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        see("'지우고 켜기'를 고르면 지운 뒤 앱을 잠가요")
+        assertFalse(exited)
+        tap("지우고 켜기")
+        compose.waitUntil(5_000) { exited }
+        // 설정이 저장된 뒤에 잠근다. 다시 열면 켜져 있다.
+        assertTrue((messenger.stage.value as Stage.Open).session.view.value.people.single().contact.burn)
+    }
+
+    @Test
+    fun keepingBeforeDisappearingMessagesDoesNotLock() {
+        joinAndOpen()
+        meetFriend()
+        tap("지우")
+        tap("상대 확인")
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        tap("남겨 두고 켜기")
+        compose.waitUntil(5_000) { (messenger.stage.value as Stage.Open).session.view.value.people.single().contact.burn }
+        assertFalse(exited)
+    }
+
+    /**
+     * 지우는 도중 [n]번째 요청의 답을 잃는다. 서버는 그 요청을 처리했다. 화면의 호출은 끊겼다고 끝나지만,
+     * 다시 접속하면 엔진이 이어서 지운다. 그 뒤에 잠겨야 한다.
+     */
+    private fun cutWhile(n: Int, fault: LoopbackLink.Fault = LoopbackLink.Fault.AFTER, friendWrites: Boolean = false, delete: (Session) -> Unit): Session {
+        val session = (messenger.stage.value as Stage.Open).session
+        cutFault = fault
+        cutDone = false
+        cut.set(n)
+        delete(session)
+        // 끊기자마자 서버를 막아야, 다시 접속하기 전에 상대의 글이 먼저 와 있다.
+        compose.waitUntil(5_000) { cutDone.also { if (it && friendWrites) reachable = false } }
+        if (friendWrites) {
+            Thread.sleep(800)
+            friendSends("끊긴 사이에 온 글")
+            reachable = true
+        }
+        return session
+    }
+
+    /** 끊긴 사이에 상대가 글을 보내면 지워진 대화가 그 글로 다시 생긴다. 그래도 옛 글이 지워졌으면 잠가야 한다. */
+    @Test
+    fun conversationDeleteCutLocksEvenIfFriendWrote() {
+        val id = chatWithText()
+        cutWhile(2, friendWrites = true) { it.deleteConversation(id) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun conversationDeleteCutAtThirdReplyLocksEvenIfFriendWrote() {
+        val id = chatWithText()
+        cutWhile(3, friendWrites = true) { it.deleteConversation(id) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun deleteAndTurnOnCutLocksEvenIfFriendWrote() {
+        val id = chatWithText()
+        val session = cutWhile(2, friendWrites = true) { it.setBurn(id, true, deleteFirst = true) }
+        compose.waitUntil(10_000) { exited }
+        assertTrue(runBlocking { engineOf(session).contacts().single().burn })
+    }
+
+    @Test
+    fun contactDeleteCutLocksEvenIfFriendWrote() {
+        val id = chatWithText()
+        val session = cutWhile(2, friendWrites = true) { it.removeContact(id) }
+        compose.waitUntil(10_000) { exited }
+        assertEquals(0, runBlocking { engineOf(session).contacts().size })
+    }
+
+    /** 화면이 쓰는 엔진. 잠긴 뒤에 폰에 무엇이 남았는지 본다. */
+    private fun engineOf(session: Session): Engine = Session::class.java.getDeclaredField("engine").also { it.isAccessible = true }.get(session) as Engine
+
+    private fun chatWithText(): Long {
+        joinAndOpen()
+        meetFriend()
+        friendSends("지워질 글")
+        tap("지우")
+        see("지워질 글")
+        return (messenger.stage.value as Stage.Open).session.view.value.people.single().contact.id
+    }
+
+    @Test
+    fun conversationDeleteCutAtSecondReplyLocks() {
+        val id = chatWithText()
+        cutWhile(2) { it.deleteConversation(id) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun deleteAndTurnOnCutLocks() {
+        val id = chatWithText()
+        val session = cutWhile(2) { it.setBurn(id, true, deleteFirst = true) }
+        compose.waitUntil(10_000) { exited }
+        // 대화만 지워지고 끊겼어도, 다시 접속해 설정까지 마친 뒤에 잠근다. 꺼진 줄 모르고 쓴 글이 저장되면 안 된다.
+        assertTrue(runBlocking { engineOf(session).contacts().single().burn })
+    }
+
+    @Test
+    fun contactDeleteCutLocks() {
+        val id = chatWithText()
+        val session = cutWhile(3) { it.removeContact(id) }
+        compose.waitUntil(10_000) { exited }
+        // 대화만 지워지고 끊겼어도, 다시 접속해 연락처까지 지운 뒤에 잠근다.
+        assertEquals(0, runBlocking { engineOf(session).contacts().size })
+    }
+
+    @Test
+    fun roomDeleteCutAtSecondReplyLocks() = roomDeleteCut(2)
+
+    /** 글은 보관함에서 지워졌지만 방의 줄은 폰에 남은 채로 끊긴다. 방의 수로는 알 수 없는 경우다. */
+    @Test
+    fun roomDeleteCutAfterTextsAreGoneLocks() = roomDeleteCut(4)
+
+    private fun roomDeleteCut(n: Int) {
+        val fr = joinFriendsRoom()
+        runBlocking {
+            friend.openRoom(fr)
+            friend.sendToRoom(fr, "방의 글")
+        }
+        see("방의 글")
+        val room = (messenger.stage.value as Stage.Open).session.view.value.rooms.single().id
+        val session = cutWhile(n) { it.leaveRoom(room) }
+        compose.waitUntil(10_000) { exited }
+        assertEquals(0, runBlocking { engineOf(session).heldRooms() })
+    }
+
+    @Test
+    fun deleteThatNeverReachedServerDoesNotLockAfterReconnect() {
+        val id = chatWithText()
+        // 첫 요청이 서버에 닿지 못했다. 지워진 것이 없다.
+        val session = cutWhile(1, LoopbackLink.Fault.BEFORE) { it.deleteConversation(id) }
+        compose.waitUntil(10_000) { session.view.value.online && session.view.value.messages.isNotEmpty() }
+        Thread.sleep(1_000)
+        assertFalse(exited)
+        see("지워질 글")
+    }
+
+    @Test
+    fun deletingThatDidNotFinishDoesNotLock() {
+        joinFriendsRoom()
+        val session = (messenger.stage.value as Stage.Open).session
+        val room = session.view.value.rooms.single().id
+        reachable = false
+        links.forEach { it.close() }
+        session.leaveRoom(room)
+        see("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")
+        assertEquals(1, session.view.value.rooms.size)
+        assertFalse(exited)
     }
 
     /** 친구가 만든 방 "산악회"에 "나무"로 들어간다. 돌려주는 것은 친구 폰에서의 방이다. */
@@ -1471,6 +1691,8 @@ class ScreenTest {
         // 친구의 앱이 답하면 방이 닫히고 친구가 새 방의 방장이 된다. 내 폰에서는 방이 사라진다.
         compose.waitUntil(10_000) { runBlocking { friend.rooms().any { it.role == mailbox.core.RoomRole.OWNER && it.members.isEmpty() } } }
         gone("가족")
+        // 넘기고 나간 방은 뒤에서 지워진다. 쓰는 중에 앱이 갑자기 닫히지 않는다.
+        assertFalse(exited)
     }
 
     @Test

@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import mailbox.core.Db
 import mailbox.core.LinkLost
 import mailbox.core.NotTold
+import mailbox.core.RoomEvent
 import mailbox.core.RoomWhy
 import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
@@ -542,5 +543,131 @@ class GroupToldTest {
         assertTrue(b.room(b.top()).joined)
         assertEquals(2L, b.links())
         assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    // 화면에 보이는 방의 상태
+
+    @Test
+    @DisplayName("받아들였지만 기록을 아직 못 받은 방은 나온 방이 아니라 들어가는 중이다. 연결되면 들어간 방이 되고, 내보내지면 나온 방이 된다")
+    fun waitingIsNotLeft() = runBlocking {
+        listOf(a, b).forEach { it.connect() }
+        offline += listOf(c, d)
+        link(a, b)
+        ra = a.engine.createRoom("모임", "A", true)
+        a.engine.inviteToRoom(ra, a.id("b"))
+        b.engine.sync()
+        a.leave()
+        val rb = b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "방", "B")
+        settle()
+        assertTrue(b.room(rb).waiting, "기록을 받기 전인데 들어가는 중이 아니다")
+        assertFalse(b.room(rb).joined)
+        a.back()
+        settle()
+        assertTrue(b.room(rb).joined, "연결됐는데 들어가지 못했다")
+        assertFalse(b.room(rb).waiting)
+        a.engine.removeFromRoom(ra, a.who(ra, "B"))
+        settle()
+        assertFalse(b.room(rb).joined)
+        assertFalse(b.room(rb).waiting, "내보내진 방이 들어가는 중으로 나온다")
+    }
+
+    @Test
+    @DisplayName("나갔거나 내보내진 사람은 명단에서 빠지지만, 그 사람의 표시와 예전 글에 붙일 이름은 남는다")
+    fun formerNamed() = runBlocking {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += d
+        for (p in listOf(b, c)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        val rb = admit(a, ra, b)
+        val rc = admit(a, ra, c)
+        settle()
+        val cInA = a.who(ra, "C")
+        val bInA = a.who(ra, "B")
+        val cInB = b.who(rb, "C")
+        assertTrue(a.room(ra).former.isEmpty())
+        c.engine.leaveRoom(rc, false)
+        settle()
+        a.engine.removeFromRoom(ra, bInA)
+        settle()
+        val room = a.room(ra)
+        assertTrue(room.members.isEmpty())
+        assertEquals(mapOf(bInA to "B", cInA to "C"), room.former.associate { it.id to it.name })
+        // 나갔다는 표시를 쓴 사람이 이름 붙일 수 있는 사람이다.
+        a.engine.openRoom(ra)
+        val marks = a.engine.roomHistory(ra).filter { it.event == RoomEvent.LEFT }.map { it.sender }.toSet()
+        assertEquals(setOf(bInA, cInA), marks)
+        // 내보내진 b도 먼저 나간 c의 이름을 안다.
+        assertEquals(listOf(cInB to "C"), b.room(rb).former.map { it.id to it.name })
+    }
+
+    @Test
+    @DisplayName("기록이 많은 방에 들어가다 첫 봉투만 받고 끊기면, 나를 들인 기록이 올 때까지는 들어가는 중이다")
+    fun partialIsWaiting() = runBlocking {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += d
+        for (p in listOf(b, c)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        admit(a, ra, c)
+        repeat(60) { a.engine.muteRoom(ra, it % 2 == 0) }
+        settle()
+        a.engine.inviteToRoom(ra, a.id("b"))
+        b.engine.sync()
+        val rb = b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "방", "B")
+        b.onStep = { if (it == mailbox.core.Step.ROOM_SYNC_APPLIED) throw Killed(it) }
+        var killed = false
+        for (i in 1..8) {
+            a.engine.sync()
+            try {
+                b.engine.sync()
+            } catch (_: Killed) {
+                killed = true
+                break
+            }
+        }
+        b.onStep = {}
+        b.restart()
+        assertTrue(killed, "첫 봉투에서 멈추지 못했다")
+        assertTrue(b.count("SELECT count(*) FROM room_record") > 0, "기록을 하나도 받지 못했다")
+        assertFalse(b.room(rb).joined)
+        assertTrue(b.room(rb).waiting, "앞의 기록만 받은 방이 나온 방으로 나온다")
+        b.connect()
+        settle()
+        assertTrue(b.room(rb).joined)
+        assertFalse(b.room(rb).waiting)
+    }
+
+    // 지운 뒤 잠그기: 화면이 보는 수
+
+    @Test
+    @DisplayName("이은 방을 지우다 두 번째 방에서 끊기면 폰에 있는 방의 수가 줄어 있고, 다시 지우면 나머지가 지워진다")
+    fun partlyRemoved() = runBlocking {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += d
+        for (p in listOf(b, c)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        admit(a, ra, b)
+        admit(a, ra, c)
+        settle()
+        a.engine.handOverRoom(ra, a.who(ra, "C"), false)
+        settle(8)
+        assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
+        val held = b.engine.heldRooms()
+        assertEquals(2, held)
+        // 첫 방을 지운 뒤부터 서버에 닿지 못한다.
+        b.onStep = { if (it == mailbox.core.Step.ROOM_REMOVED) b.fault = { LoopbackLink.Fault.BEFORE } }
+        val failed = try {
+            b.engine.leaveRoom(b.top())
+            false
+        } catch (_: LinkLost) {
+            true
+        }
+        b.onStep = {}
+        b.fault = { LoopbackLink.Fault.NONE }
+        assertTrue(failed, "도중에 끊기지 않았다")
+        assertEquals(1, b.engine.heldRooms(), "하나만 지워져 있어야 한다")
+        b.connect()
+        b.engine.leaveRoom(b.top())
+        assertEquals(0, b.engine.heldRooms())
+        assertEquals(0L, b.count("SELECT count(*) FROM room_member"))
     }
 }

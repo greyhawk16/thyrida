@@ -100,3 +100,6 @@ fun Confirm(title: String, text: String, action: String, onDismiss: () -> Unit, 
 fun Centered(content: @Composable ColumnScope.() -> Unit) = Column(
     Modifier.fillMaxSize().padding(32.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally, content,
 )
+
+/** 지울지 묻는 창에 붙이는 말. 지운 뒤 앱이 닫히는 것을 고장으로 여기지 않게 한다. */
+fun lockNote(): String = tr("지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요.")
