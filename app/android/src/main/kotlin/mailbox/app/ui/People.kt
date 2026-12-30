@@ -355,12 +355,12 @@ fun PersonPage(view: View, session: Session, id: Long) {
         TurnOnBurn({ turningOn = false }) { deleteFirst -> session.setBurn(id, true, deleteFirst) }
     }
     if (deleting) {
-        Confirm(tr("지난 대화를 지울까요?"), tr("내 보관함에 있는 {0}님과의 대화를 덮어써서 지워요. 되돌릴 수 없어요. 상대의 보관함에 있는 대화는 지워지지 않아요.", c.name), tr("지우기"), { deleting = false }) {
+        Confirm(tr("지난 대화를 지울까요?"), tr("내 보관함에 있는 {0}님과의 대화를 덮어써서 지워요. 되돌릴 수 없어요. 상대의 보관함에 있는 대화는 지워지지 않아요.", c.name) + "\n\n" + lockNote(), tr("지우기"), { deleting = false }) {
             session.deleteConversation(id)
         }
     }
     if (removing) {
-        Confirm(tr("{0}님을 지울까요?", c.name), tr("대화와 이름, 연결에 쓰는 열쇠를 모두 지워요. 되돌릴 수 없고, 다시 대화하려면 새로 연결해야 해요. 상대에게는 알리지 않아서, 상대가 보내는 메시지는 나에게 오지 않아요."), tr("지우기"), { removing = false }) {
+        Confirm(tr("{0}님을 지울까요?", c.name), tr("대화와 이름, 연결에 쓰는 열쇠를 모두 지워요. 되돌릴 수 없고, 다시 대화하려면 새로 연결해야 해요. 상대에게는 알리지 않아서, 상대가 보내는 메시지는 나에게 오지 않아요.") + "\n\n" + lockNote(), tr("지우기"), { removing = false }) {
             session.removeContactChecked(id)
         }
     }
@@ -376,7 +376,7 @@ private fun ContactRooms(ask: ContactAsk, session: Session) {
         (
             ask.only.map { tr("이 연락처는 '{0}' 방으로 가는 유일한 길이에요. 지우면 그 방과 끊겨요.", it.name) } +
                 ask.pending.map { tr("이 사람은 '{0}' 방에 아직 연결되지 않았어요. 지우면 이 사람은 방에 들어오지 못할 수 있어요.", it.name) }
-            ).joinToString("\n\n")
+            ).joinToString("\n\n") + "\n\n" + lockNote()
     }
     AlertDialog(
         onDismissRequest = session::dismissContactAsk,
@@ -404,7 +404,7 @@ private fun ContactRooms(ask: ContactAsk, session: Session) {
 private fun TurnOnBurn(onDismiss: () -> Unit, onChoose: (deleteFirst: Boolean) -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(tr("지난 대화도 지울까요?")) },
-    text = { Text(tr("사라지는 메시지는 지금부터 주고받는 것에만 적용돼요. 이미 저장된 대화는 지우지 않으면 내 보관함에 남아요.")) },
+    text = { Text(tr("사라지는 메시지는 지금부터 주고받는 것에만 적용돼요. 이미 저장된 대화는 지우지 않으면 내 보관함에 남아요.") + "\n\n" + tr("'지우고 켜기'를 고르면 지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요.")) },
     confirmButton = {
         TextButton({ onDismiss(); onChoose(true) }) { Text(tr("지우고 켜기"), color = MaterialTheme.colorScheme.error) }
     },
