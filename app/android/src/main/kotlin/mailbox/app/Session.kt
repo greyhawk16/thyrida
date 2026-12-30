@@ -218,6 +218,7 @@ class Session(
             deadline?.cancel()
             deadline = null
             act(null) { followPage() }
+            act(null) { settleOwed() }
             // 서버가 지켜볼 우편함을 받은 뒤라야 알림 연결이 제대로 맺어진다.
             act(null) { platform.updateAlert() }
         } else {
@@ -466,7 +467,7 @@ class Session(
     fun leaveRoom(room: Long, anyway: Boolean = false) = act(tr("연결이 끊겼어요. 다시 연결되면 한 번 더 해 주세요.")) {
         val held = engine.heldRooms()
         try {
-            engine.leaveRoom(room, anyway)
+            deleting(rooms = lineage(room)) { engine.leaveRoom(room, anyway) }
             state.update { v -> v.copy(pages = v.pages.filter { it != Page.RoomChat(room) && it != Page.RoomInfo(room) && it != Page.RoomAdd(room) }, roomTexts = emptyList()) }
             followPage()
             lockAfterDelete()
@@ -596,14 +597,15 @@ class Session(
 
     /** [deleteFirst]면 지난 대화를 지우고 켠다. 대화를 지운 것이므로, 설정까지 저장된 뒤에 앱을 잠근다. */
     fun setBurn(contact: Long, on: Boolean, deleteFirst: Boolean = false) = act {
-        engine.setBurn(contact, on, deleteFirst)
-        if (deleteFirst) lockAfterDelete()
+        if (!deleteFirst) return@act engine.setBurn(contact, on)
+        deleting(chats = listOf(contact)) { engine.setBurn(contact, on, deleteFirst = true) }
+        lockAfterDelete()
     }
 
     fun confirmBurnStopped(contact: Long) = act { engine.confirmBurnStopped(contact) }
 
     fun deleteConversation(contact: Long) = act(tr("연결이 끊겼어요. 다시 연결되면 이어서 지워요.")) {
-        engine.deleteConversation(contact)
+        deleting(chats = listOf(contact)) { engine.deleteConversation(contact) }
         notify(tr("서버에서 삭제됨"))
         lockAfterDelete()
     }
@@ -613,6 +615,36 @@ class Session(
      * 방장이 넘기고 나갔거나 없앤 방은 뒤에서 지워지므로 여기로 오지 않는다. 쓰는 중에 앱이 갑자기 닫히면 안 된다.
      */
     private fun lockAfterDelete() = state.update { it.copy(lockNow = true) }
+
+    /** 지우다 끊긴 것. true면 방의 글, false면 연락처와의 대화다. */
+    private val owed = java.util.concurrent.ConcurrentHashMap.newKeySet<Pair<Boolean, Long>>()
+
+    /**
+     * [body]가 [chats]의 대화나 [rooms]의 방을 지운다. 도중에 끊기면 무엇을 지우던 중인지 적어 둔다.
+     * "지우는 중"이 서버에 적힌 뒤에 끊겼으면 다시 접속할 때 엔진이 이어서 지운다. 그때는 이 호출이 이미 끝나 있어서
+     * 잠그라고 할 사람이 없다. 다시 접속했을 때 [settleOwed]가 본다.
+     */
+    private suspend fun deleting(chats: List<Long> = emptyList(), rooms: List<Long> = emptyList(), body: suspend () -> Unit) {
+        val held = chats.filter { engine.holdsConversation(it) }.map { false to it } + rooms.filter { engine.holdsRoom(it) }.map { true to it }
+        try {
+            body()
+        } catch (e: LinkLost) {
+            owed += held
+            throw e
+        }
+    }
+
+    /** 다시 접속한 뒤에 부른다. 지우다 끊긴 것 가운데 보관함에서 사라진 것이 있으면 잠근다. 서버에 닿지 못해 그대로 남았으면 잠그지 않는다. */
+    private suspend fun settleOwed() {
+        val list = owed.toList()
+        if (list.isEmpty()) return
+        val gone = list.any { (room, id) -> if (room) !engine.holdsRoom(id) else !engine.holdsConversation(id) }
+        owed -= list.toSet()
+        if (gone) lockAfterDelete()
+    }
+
+    /** [room]과 그 방이 이은 이전 방들. 나가거나 지우면 함께 지워진다. */
+    private fun lineage(room: Long): List<Long> = generateSequence(state.value.room(room)) { r -> r.previous?.let { state.value.room(it) } }.map { it.id }.toList().ifEmpty { listOf(room) }
 
     /** 연락처를 지운다. 이 연락처에 기대고 있는 방이 있으면 지우지 않고 먼저 보여 준다([View.contactAsk]). */
     fun removeContactChecked(contact: Long) = act {
@@ -646,7 +678,7 @@ class Session(
             try {
                 for (room in ask.only) {
                     try {
-                        engine.leaveRoom(room.id, anyway = true)
+                        deleting(rooms = lineage(room.id)) { engine.leaveRoom(room.id, anyway = true) }
                     } catch (_: NotAllowed) {
                         // 방장인 방은 나갈 수 없다. 그대로 둔다.
                     }
@@ -669,7 +701,7 @@ class Session(
         act(tr("연결이 끊겨서 상대를 다 지우지 못했어요. 다시 연결되면 한 번 더 지워 주세요.")) {
             var removed = false
             try {
-                engine.removeContact(contact)
+                deleting(chats = listOf(contact)) { engine.removeContact(contact) }
                 removed = true
                 notify(tr("상대와 대화를 지웠어요."))
             } finally {

@@ -1299,6 +1299,17 @@ class Engine(
         made.id
     }
 
+    /**
+     * 보관함에 이 연락처와의 대화가 있는지. 지우다 끊긴 뒤 다시 접속하면 [connect]가 이어서 지운다.
+     * 화면은 그 뒤에 이것으로 정말 지워졌는지 본다. 지우는 중인 것은 있는 것으로 치지 않는다.
+     */
+    suspend fun holdsConversation(contact: Long): Boolean = online { vault.index.conv(contact)?.deleting == false }
+
+    /** 보관함에 이 방의 글이 있는지. [holdsConversation]과 같은 데 쓴다. 방의 줄이 폰에 남아 있어도 글이 지워졌으면 false다. */
+    suspend fun holdsRoom(room: Long): Boolean = online {
+        if (store.rooms().isEmpty() && store.meta(GROUP_USED) == null) false else groupVault().index.conv(room)?.deleting == false
+    }
+
     /** 이 폰에 있는 방의 수. 이은 이전 방과 뒤에서 지워질 방도 센다. 지우기가 도중에 끊겼을 때 하나라도 지워졌는지 보는 데 쓴다. */
     suspend fun heldRooms(): Int = lock.withLock { store.rooms().size }
 

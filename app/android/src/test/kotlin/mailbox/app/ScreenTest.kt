@@ -135,6 +135,11 @@ class ScreenTest {
     private var guarded = true
     @Volatile private var keysFailure: Exception? = null
     @Volatile private var exited = false
+
+    /** 0보다 크면 그 번째 요청에서 [cutFault]가 난다. 그 뒤 앱은 스스로 다시 접속한다. */
+    private val cut = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var cutFault = LoopbackLink.Fault.AFTER
+    @Volatile private var cutDone = false
     @Volatile private var exitReason: String? = null
     private val links = CopyOnWriteArrayList<LoopbackLink>()
     private val alertUpdates = CopyOnWriteArrayList<Boolean>()
@@ -166,7 +171,14 @@ class ScreenTest {
         override fun openDatabase(key: ByteArray) = JdbcDb(dir.resolve("me.db"), durable = false)
         override fun deleteDatabase() = listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(dir.resolve("me.db$it")) }
         override suspend fun dial(url: String, listener: LinkListener, unverified: Boolean) =
-            if (reachable) LoopbackLink(core, listener) { Thread.sleep(answerDelayMs); if (reachable) LoopbackLink.Fault.NONE else LoopbackLink.Fault.BEFORE }.also(links::add) else throw LinkLost()
+            if (reachable) LoopbackLink(core, listener) {
+                Thread.sleep(answerDelayMs)
+                when {
+                    !reachable -> LoopbackLink.Fault.BEFORE
+                    cut.get() > 0 && cut.decrementAndGet() == 0 -> cutFault.also { cutDone = true }
+                    else -> LoopbackLink.Fault.NONE
+                }
+            }.also(links::add) else throw LinkLost()
         override fun exit(reason: String?) {
             exited = true
             exitReason = reason
@@ -1472,6 +1484,80 @@ class ScreenTest {
         tap("남겨 두고 켜기")
         compose.waitUntil(5_000) { (messenger.stage.value as Stage.Open).session.view.value.people.single().contact.burn }
         assertFalse(exited)
+    }
+
+    /**
+     * 지우는 도중 [n]번째 요청의 답을 잃는다. 서버는 그 요청을 처리했다. 화면의 호출은 끊겼다고 끝나지만,
+     * 다시 접속하면 엔진이 이어서 지운다. 그 뒤에 잠겨야 한다.
+     */
+    private fun cutWhile(n: Int, fault: LoopbackLink.Fault = LoopbackLink.Fault.AFTER, delete: (Session) -> Unit): Session {
+        val session = (messenger.stage.value as Stage.Open).session
+        cutFault = fault
+        cutDone = false
+        cut.set(n)
+        delete(session)
+        compose.waitUntil(5_000) { cutDone }
+        return session
+    }
+
+    private fun chatWithText(): Long {
+        joinAndOpen()
+        meetFriend()
+        friendSends("지워질 글")
+        tap("지우")
+        see("지워질 글")
+        return (messenger.stage.value as Stage.Open).session.view.value.people.single().contact.id
+    }
+
+    @Test
+    fun conversationDeleteCutAtSecondReplyLocks() {
+        val id = chatWithText()
+        cutWhile(2) { it.deleteConversation(id) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun deleteAndTurnOnCutLocks() {
+        val id = chatWithText()
+        cutWhile(2) { it.setBurn(id, true, deleteFirst = true) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun contactDeleteCutLocks() {
+        val id = chatWithText()
+        cutWhile(3) { it.removeContact(id) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun roomDeleteCutAtSecondReplyLocks() = roomDeleteCut(2)
+
+    /** 글은 보관함에서 지워졌지만 방의 줄은 폰에 남은 채로 끊긴다. 방의 수로는 알 수 없는 경우다. */
+    @Test
+    fun roomDeleteCutAfterTextsAreGoneLocks() = roomDeleteCut(4)
+
+    private fun roomDeleteCut(n: Int) {
+        val fr = joinFriendsRoom()
+        runBlocking {
+            friend.openRoom(fr)
+            friend.sendToRoom(fr, "방의 글")
+        }
+        see("방의 글")
+        val room = (messenger.stage.value as Stage.Open).session.view.value.rooms.single().id
+        cutWhile(n) { it.leaveRoom(room) }
+        compose.waitUntil(10_000) { exited }
+    }
+
+    @Test
+    fun deleteThatNeverReachedServerDoesNotLockAfterReconnect() {
+        val id = chatWithText()
+        // 첫 요청이 서버에 닿지 못했다. 지워진 것이 없다.
+        val session = cutWhile(1, LoopbackLink.Fault.BEFORE) { it.deleteConversation(id) }
+        compose.waitUntil(10_000) { session.view.value.online && session.view.value.messages.isNotEmpty() }
+        Thread.sleep(1_000)
+        assertFalse(exited)
+        see("지워질 글")
     }
 
     @Test
