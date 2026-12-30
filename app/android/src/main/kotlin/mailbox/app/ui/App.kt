@@ -94,6 +94,8 @@ private fun OpenPages(session: Session, onLock: () -> Unit, onDeleted: () -> Uni
     BackHandler(enabled = view.pages.size > 1, onBack = session::back)
     // 지운 뒤에는 앱을 잠근다. 화면이 꺼질 때와 같은 길이다. 지운 글이 메모리에 남을 확률을 줄인다.
     LaunchedEffect(view.lockNow) { if (view.lockNow) onDeleted() }
+    // 지운 뒤의 나머지를 못 했으면 그 말을 읽고 닫은 뒤에 잠근다. 어떻게 닫아도 잠근다.
+    view.lockNotice?.let { LockNotice(it, session::lockAfterNotice) }
     // 쓰던 글을 잃지 않게 화면은 두고 그리지만 않는다.
     Box(Modifier.fillMaxSize().drawWithContent { if (!hidden) drawContent() }) {
         when (val page = view.page) {
