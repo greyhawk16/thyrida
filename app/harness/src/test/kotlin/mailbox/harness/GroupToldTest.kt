@@ -589,6 +589,33 @@ class GroupToldTest {
     }
 
     @Test
+    @DisplayName("들인 사람의 인사가 서버에 남아 있어도, 내보내진 사람은 돌아와서 방에 없다는 안내를 본다")
+    fun removedWhileGreetingWaits() = runBlocking {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += d
+        for (p in listOf(b, c)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        admit(a, ra, c)
+        // b가 받아들이고 꺼진 사이에 a가 b를 들이고 인사를 보낸 뒤 내보낸다.
+        a.engine.inviteToRoom(ra, a.id("b"))
+        b.engine.sync()
+        b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "방", "B")
+        b.engine.sync()
+        b.leave()
+        repeat(2) { a.engine.sync() }
+        a.engine.removeFromRoom(ra, a.who(ra, "B"))
+        settle()
+        b.back()
+        settle()
+        // b는 인사를 받아 자기 쪽 연결이 생겼지만 기록은 오지 않는다.
+        assertEquals(0L, b.count("SELECT count(*) FROM room_record"))
+        assertEquals(RoomWhy.OUT, b.why())
+        resent(8)
+        assertEquals(RoomWhy.OUT, b.why())
+        assertFalse(b.room(b.top()).joined)
+    }
+
+    @Test
     @DisplayName("방장이 내보낸 것을 들인 사람의 폰이 받은 때 알린다. 내보낸 방장은 알리지 않는다")
     fun removedByOtherIsTold() = runBlocking {
         lostByVice()
@@ -679,6 +706,8 @@ class GroupToldTest {
         retryNote(b, a, 3)
         settle()
         assertEquals(RoomWhy.OUT, b.why())
+        // 답한 것이 b 앞의 줄을 남기는 표시를 건드리지 않는다.
+        assertEquals(0L, a.count("SELECT count(*) FROM meta WHERE k LIKE 'room-retried-%'"))
         // 고친 앱: 그 방에 들여진 적이 없는 연락처 d와, 방에 있지만 내가 내보낸 적 없는 c가 방 번호를 알아내 청한다.
         val number = a.number()
         for ((i, p) in listOf(d, c).withIndex()) {
