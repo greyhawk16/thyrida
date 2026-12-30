@@ -325,6 +325,7 @@ class Secret {
 
     /**
      * 앱 안의 키보드를 거치지 않은 변경을 버린다. 붙여넣기, 블루투스 키보드, 접근성 서비스의 글 넣기는 진짜 글자를 글 칸에 넣는다.
+     * 커서를 옮기거나 글을 선택하는 것도 버린다.
      * 키보드가 넣는 점은 사용자의 편집이 아니어서 여기를 지나지 않는다.
      */
     val guard = InputTransformation { revertAllChanges() }
@@ -364,7 +365,7 @@ class Secret {
         show()
     }
 
-    /** 점의 수를 글자 수에 맞추고 커서를 끝에 둔다. 사용자가 커서를 옮기거나 선택했을 때도 부른다. */
+    /** 점의 수를 글자 수에 맞추고 커서를 끝에 둔다. */
     internal fun show() {
         val n = length
         if (dots.text.length == n && dots.selection == TextRange(n)) return

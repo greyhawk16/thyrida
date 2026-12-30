@@ -28,7 +28,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
@@ -288,8 +287,6 @@ internal fun PasswordField(secret: Secret, label: String, enabled: Boolean, onLe
     var visible by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     DisposableEffect(secret) { onDispose { secret.clear() } }
-    // 점만 있는 칸에서는 끝에만 넣고 끝에서만 지운다. 커서를 옮기거나 선택하면 끝으로 되돌린다.
-    LaunchedEffect(secret) { snapshotFlow { secret.dots.selection }.collect { secret.show() } }
     PrivateTyping(secret.dots, secret = secret, onDone = onDone) {
         OutlinedTextField(
             secret.dots,
@@ -298,6 +295,7 @@ internal fun PasswordField(secret: Secret, label: String, enabled: Boolean, onLe
                 focused = now.isFocused
             },
             enabled = enabled, label = { Text(label) },
+            // 커서를 옮기거나 선택하는 것도 사용자의 변경이어서 여기서 버려진다. 점만 있는 칸은 끝에만 넣고 끝에서만 지운다.
             inputTransformation = secret.guard,
             outputTransformation = if (visible) secret.reveal else null,
             lineLimits = TextFieldLineLimits.SingleLine,
