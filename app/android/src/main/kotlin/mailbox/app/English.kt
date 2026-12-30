@@ -318,6 +318,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Shuffle keys",
     "자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요." to
         "Keys are being shuffled. They move after every press. This does nothing for text typed before you turned it on.",
+    "보기를 누르면 비밀번호가 메모리에 더 오래 남을 수 있어요." to
+        "Showing the password can make it stay in memory longer.",
     "불러 준 문구로 가입하기" to
         "Join with a spoken phrase",
     "이 문구로 가입하기" to
