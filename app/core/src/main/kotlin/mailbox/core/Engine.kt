@@ -128,6 +128,7 @@ class Engine(
                 rooms.pin()
             }
             vault.unfinishedDeletes().forEach { wipe(it) }
+            settleWatched()
             db.tx { store.pruneReceived(clock()) }
             probe.at(Step.LINK_READY)
             syncAll()
@@ -1299,6 +1300,62 @@ class Engine(
         if (link != null) transmitting { for (c in store.connections()) if (c.mailbox != null) flushNotes(c.id) }
         made.id
     }
+
+    private val watchedChats = HashSet<Long>()
+    private val watchedRooms = HashSet<Long>()
+    private val wipedChats = HashSet<Long>()
+    private val wipedRooms = HashSet<Long>()
+
+    /**
+     * 화면이 지우다가 끊겼다. 다음에 접속했을 때 이 대화와 방의 글이 보관함에서 지워져 있는지 봐 달라고 맡긴다([takeWiped]).
+     * 메모리에만 둔다.
+     */
+    suspend fun watchDeletes(chats: Collection<Long>, rooms: Collection<Long>) = lock.withLock {
+        watchedChats += chats
+        watchedRooms += rooms
+    }
+
+    /** [watchDeletes]로 맡긴 것 가운데, 다시 접속해 끊긴 지우기를 마친 직후에 보관함에 없던 것. 대화와 방의 순서다. 돌려주고 나면 잊는다. */
+    suspend fun takeWiped(): Pair<Set<Long>, Set<Long>> = lock.withLock {
+        (wipedChats.toSet() to wipedRooms.toSet()).also {
+            wipedChats.clear()
+            wipedRooms.clear()
+        }
+    }
+
+    /**
+     * 끊긴 지우기를 마친 뒤, 새 글을 받기 전에 부른다. 새 글을 받고 나면 지워진 대화가 그 글로 다시 생겨서 지워졌는지 알 수 없다.
+     * 그대로 남아 있는 것은 서버에 닿지 못한 것이므로 더 지켜보지 않는다.
+     */
+    private suspend fun settleWatched() {
+        if (watchedChats.isNotEmpty()) {
+            val kept = vault.index.convs.map { it.contact }.toSet()
+            wipedChats += watchedChats.filter { it !in kept }
+            watchedChats.clear()
+        }
+        if (watchedRooms.isNotEmpty()) {
+            val kept = if (store.rooms().isEmpty() && store.meta(GROUP_USED) == null) emptySet() else groupVault().index.convs.map { it.contact }.toSet()
+            wipedRooms += watchedRooms.filter { it !in kept }
+            watchedRooms.clear()
+        }
+    }
+
+    /**
+     * 보관함에 이 연락처와의 대화가 있는지. 화면이 지우기 전에, 지울 글이 있는지 보는 데 쓴다.
+     * 지우는 중인 것은 있는 것으로 치지 않는다.
+     */
+    suspend fun holdsConversation(contact: Long): Boolean = online { vault.index.conv(contact)?.deleting == false }
+
+    /** 보관함에 이 방의 글이 있는지. [holdsConversation]과 같은 데 쓴다. 방의 줄이 폰에 남아 있어도 글이 지워졌으면 false다. */
+    suspend fun holdsRoom(room: Long): Boolean = online {
+        if (store.rooms().isEmpty() && store.meta(GROUP_USED) == null) false else groupVault().index.conv(room)?.deleting == false
+    }
+
+    /** 이 폰에 있는 방의 수. 이은 이전 방과 뒤에서 지워질 방도 센다. 지우기가 도중에 끊겼을 때 하나라도 지워졌는지 보는 데 쓴다. */
+    suspend fun heldRooms(): Int = lock.withLock { store.rooms().size }
+
+    /** 이 폰에 이 방의 줄이 남아 있는지. 글이 보관함에서 지워졌어도 나가지 못했으면 남아 있다. 연결이 없어도 볼 수 있다. */
+    suspend fun hasRoom(room: Long): Boolean = lock.withLock { store.room(room) != null }
 
     /** 방장이 되었다는 알림과 다시 초대할 사람의 알림을 보았다. */
     suspend fun dismissRoomNotice(room: Long) = lock.withLock {

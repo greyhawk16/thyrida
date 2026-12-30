@@ -318,6 +318,20 @@ internal val ENGLISH_TEXTS = mapOf(
         "Shuffle keys",
     "자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요." to
         "Keys are being shuffled. They move after every press. This does nothing for text typed before you turned it on.",
+    "지난 대화는 지웠지만 사라지는 메시지는 켜지 못했어요. 지금은 꺼져 있어서 쓰는 글이 저장돼요. 앱을 다시 연 뒤에 켜 주세요." to
+        "Past messages were deleted, but disappearing messages could not be turned on. They are off now, so what you write is stored. Turn them on after opening the app again.",
+    "대화는 지웠지만 상대는 지우지 못했어요. 앱을 다시 연 뒤에 한 번 더 지워 주세요." to
+        "The chat was deleted, but the contact could not be removed. Remove them once more after opening the app again.",
+    "지난 대화를 다 지우지 못했을 수 있어요. 앱을 다시 연 뒤에 한 번 더 지워 주세요." to
+        "Past messages may not all have been deleted. Delete them once more after opening the app again.",
+    "방의 글은 지웠지만 방에서 나가지 못했어요. 앱을 다시 연 뒤에 한 번 더 해 주세요." to
+        "The room's messages were deleted, but you could not leave the room. Try once more after opening the app again.",
+    "다 하지 못했어요" to
+        "Not finished",
+    "이 창을 닫으면 앱을 잠가요." to
+        "Closing this locks the app.",
+    "닫고 잠그기" to
+        "Close and lock",
     "보기를 누르면 비밀번호가 메모리에 더 오래 남을 수 있어요." to
         "Showing the password can make it stay in memory longer.",
     "불러 준 문구로 가입하기" to
@@ -633,6 +647,10 @@ internal val ENGLISH_TEXTS = mapOf(
         "Could not join",
     "이 방에 들어가지 못했어요. 방 정보에서 까닭을 볼 수 있어요." to
         "You could not join this room. Room info shows why.",
+    "'지우고 켜기'를 고르면 지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요." to
+        "If you choose 'Delete and turn on', the app locks right after deleting. You need your password to open it again.",
+    "지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요." to
+        "The app locks right after deleting. You need your password to open it again.",
     "들어가는 중" to
         "Joining",
     "초대한 사람과 연결되면 방에 들어가요. 그때까지는 글을 쓸 수 없어요." to
