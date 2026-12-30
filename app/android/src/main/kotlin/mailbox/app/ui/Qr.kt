@@ -44,12 +44,45 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.WriterException
+import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import mailbox.app.tr
 
-internal fun qrMatrix(text: String) = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 3))
+/**
+ * 만든 QR을 그대로 다시 읽어 본다. 드물게(초대 3000개에 5개쯤) 읽는 쪽이 자기가 만든 무늬를 못 읽고, 같은 무늬는 다시 읽어도 못 읽는다.
+ * 그런 초대는 저장한 QR 사진이 읽히지 않는다. 그때는 오류 정정 수준을 올려 무늬를 바꾼다. 내용은 같다.
+ */
+internal fun qrMatrix(text: String): BitMatrix {
+    var first: BitMatrix? = null
+    for (level in listOf(ErrorCorrectionLevel.L, ErrorCorrectionLevel.M, ErrorCorrectionLevel.Q, ErrorCorrectionLevel.H)) {
+        val m = try {
+            QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 3, EncodeHintType.ERROR_CORRECTION to level))
+        } catch (e: WriterException) {
+            // 수준을 올리면 너무 긴 글은 들어가지 않는다.
+            if (first == null) throw e else break
+        }
+        if (first == null) first = m
+        val (size, pixels) = qrPixels(m)
+        if (decodeQr(RGBLuminanceSource(size, size, pixels)) == text) return m
+    }
+    return first!!
+}
+
+/** 저장하는 사진과 같은 크기로 그린 점들. */
+internal fun qrPixels(m: BitMatrix): Pair<Int, IntArray> {
+    val cell = maxOf(1, QR_PICTURE / m.width)
+    val size = m.width * cell
+    return size to IntArray(size * size) { if (m[it % size / cell, it / size / cell]) BLACK else WHITE }
+}
+
+private const val QR_PICTURE = 960
+private const val BLACK = 0xFF000000.toInt()
+private const val WHITE = 0xFFFFFFFF.toInt()
 
 /** QR을 그린다. 어두운 화면에서도 읽히도록 항상 흰 바탕에 검게 그린다. */
 @Composable

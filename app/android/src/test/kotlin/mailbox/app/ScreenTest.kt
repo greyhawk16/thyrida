@@ -43,6 +43,9 @@ import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import com.google.zxing.RGBLuminanceSource
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +61,10 @@ import mailbox.app.ui.decodePicture
 import mailbox.app.ui.findLinks
 import mailbox.app.ui.picture
 import mailbox.app.ui.qrBitmap
+import mailbox.app.ui.clearSent
+import mailbox.app.ui.decodeQr
+import mailbox.app.ui.qrPixels
+import mailbox.app.ui.qrMatrix
 import mailbox.app.ui.qrText
 import mailbox.core.AtomicStateFile
 import mailbox.core.DeviceKeys
@@ -444,6 +451,71 @@ class ScreenTest {
         assertEquals(code, BitmapFactory.decodeByteArray(small, 0, small.size).qrText())
         assertNull(Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).qrText())
     }
+
+    /** 만든 QR은 모두 다시 읽힌다. 읽는 쪽이 못 읽는 무늬가 3000개에 5개쯤 나오고, 그런 초대는 저장한 사진이 읽히지 않았다. */
+    @Test
+    fun everyQrReadsBack() {
+        val sample = runBlocking { friend.createInvite("나") }.encode()
+        val random = java.util.Random(5)
+        val letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        repeat(3000) {
+            val code = sample.map { c -> if (c in letters) letters[random.nextInt(64)] else c }.joinToString("")
+            val (size, pixels) = qrPixels(qrMatrix(code))
+            assertEquals(code, decodeQr(RGBLuminanceSource(size, size, pixels)))
+        }
+    }
+
+    /** 답을 기다리는 사이에 새로 친 글은 보낸 글과 함께 지워지지 않는다. */
+    @Test
+    fun textTypedWhileSendingStays() {
+        val field = TextFieldState("보낸 글")
+        field.clearSent("보낸 글")
+        assertEquals("", field.text.toString())
+        field.setTextAndPlaceCursorAtEnd("보낸 글 그리고 더")
+        field.clearSent("보낸 글")
+        assertEquals(" 그리고 더", field.text.toString())
+        field.setTextAndPlaceCursorAtEnd("고쳐 쓴 글")
+        field.clearSent("보낸 글")
+        assertEquals("고쳐 쓴 글", field.text.toString())
+    }
+
+    private fun typedBox() = compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    /** [first]를 보내고, 답이 오기 전에 [during]을, 온 뒤에 [after]를 친다. 답이 온 직후와 끝의 칸을 돌려준다. */
+    private fun typeAroundSend(first: List<String>, during: List<String>, after: List<String>): Pair<String, String> {
+        joinAndOpen()
+        meetFriend()
+        tap("지우")
+        field("메시지").performClick()
+        keys(*first.toTypedArray())
+        val sent = typedBox()
+        answerDelayMs = 600
+        keys("보내기")
+        compose.waitForIdle()
+        keys(*during.toTypedArray())
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(sent).fetchSemanticsNodes().isNotEmpty() && !typedBox().startsWith(sent) }
+        answerDelayMs = 0
+        val answered = typedBox()
+        keys(*after.toTypedArray())
+        compose.waitForIdle()
+        return answered to typedBox()
+    }
+
+    @Test
+    fun jamoTypedWhileSendingDoesNotJoinSentText() =
+        assertEquals("ㄴ" to "나", typeAroundSend(listOf("ㄱ", "ㅏ"), listOf("ㄴ"), listOf("ㅏ")))
+
+    @Test
+    fun vowelTypedWhileSendingDoesNotSplitSentText() =
+        assertEquals("ㅏ" to "ㅏㅁ", typeAroundSend(listOf("ㄱ", "ㅏ", "ㄴ"), listOf("ㅏ"), listOf("ㅁ")))
+
+    @Test
+    fun jamoLeftAfterSendStillJoins() =
+        assertEquals("ㄴ" to "나", typeAroundSend(listOf("ㄱ", "ㅏ", "?"), listOf("ㄴ"), listOf("ㅏ")))
+
+    @Test
+    fun typingAfterSendStartsFresh() =
+        assertEquals("" to "나", typeAroundSend(listOf("ㄱ", "ㅏ"), listOf(), listOf("ㄴ", "ㅏ")))
 
     /** 네 귀퉁이의 색이 다른 사진. */
     private fun testPicture() = picture(Bitmap.createBitmap(IntArray(800 * 600) { if (it % 800 < 400) 0xFF2E7D6B.toInt() else 0xFFE0A030.toInt() }, 800, 600, Bitmap.Config.ARGB_8888))
