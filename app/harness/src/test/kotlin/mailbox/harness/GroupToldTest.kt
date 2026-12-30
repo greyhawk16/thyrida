@@ -781,6 +781,36 @@ class GroupToldTest {
         assertEquals(0, phones.sumOf { it.undecryptable })
     }
 
+    /** 방이 두 번 넘어간 뒤 방장 c가 이어진 방에서 b를 내보내고, [aToo]면 a도 내보낸다. 그 뒤 b가 다시 보낸다. */
+    private suspend fun removedInNextRoom(aToo: Boolean) {
+        lostByVice()
+        val rc = c.top()
+        c.engine.handOverRoom(rc, c.who(rc, "A"), false)
+        settle(8)
+        a.engine.handOverRoom(a.top(), a.who(a.top(), "C"), false)
+        settle(8)
+        c.engine.removeFromRoom(c.top(), c.who(c.top(), "B"))
+        settle(4)
+        if (aToo) {
+            c.engine.removeFromRoom(c.top(), c.who(c.top(), "A"))
+            settle(4)
+        }
+        resent(8)
+        // 이어진 방에서 내보내진 사람은 예전 방의 참여자였으므로 연결해서 기록으로 알린다. 들인 사람이 그 뒤 어떻게 됐는지에 따라 달라지지 않는다.
+        assertEquals(0L, b.whys(), "들인 사람이 방에 있는지에 따라 답이 달라졌다")
+        assertTrue(b.count("SELECT count(*) FROM room_record") > 0, "내보내진 것을 기록으로 알리지 않았다")
+        assertFalse(b.room(b.top()).joined)
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @Test
+    @DisplayName("이어진 방에서 내보내진 사람에게는 기록으로 알린다")
+    fun removedInNextRoomLearnsByRecord() = runBlocking { removedInNextRoom(false) }
+
+    @Test
+    @DisplayName("이어진 방에서 내보내진 사람에게는 들인 사람이 그 뒤 내보내졌어도 똑같이 기록으로 알린다")
+    fun removedInNextRoomLearnsByRecordWhenInviterIsOutToo() = runBlocking { removedInNextRoom(true) }
+
     @Test
     @DisplayName("들인 사람이 내보내진 뒤에도, 그의 기록에서 이미 사라진 사람에게는 방에 있을 때와 같은 답을 한다")
     fun removedInviterAnswersTheSame() = runBlocking {
