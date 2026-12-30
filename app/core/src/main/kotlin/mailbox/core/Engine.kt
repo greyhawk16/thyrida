@@ -1100,7 +1100,8 @@ class Engine(
         store.rooms().filter { !rooms.leaving(it.id) }.map { row ->
             val view = rooms.view(row.id)
             val me = rooms.number(row)
-            val people = store.roomMembers(row.id).filter { view == null || it.number in view.audience }
+            val known = store.roomMembers(row.id)
+            val people = known.filter { view == null || it.number in view.audience }
             val connections = people.associateWith { store.connection(it.id) }
             Room(
                 row.id, row.name, row.myName, joined = view != null && me in view.audience, role = view?.role(me) ?: RoomRole.MEMBER,
@@ -1127,6 +1128,9 @@ class Engine(
                     store.meta("${LocalStore.ROOM_MOVED}-${row.id}")?.let { clock() - ByteReader(it).i64() > DAY_MS } == true,
                 // 실제로 연결되면 안내를 띄우지 않는다.
                 why = if (people.none { connections[it]?.mailbox != null }) RoomWhy.entries[rooms.why(row)] else RoomWhy.NONE,
+                waiting = view == null || !view.admitted(me),
+                // 나갔거나 내보내진 사람의 예전 글과 표시에 이름을 붙이는 데만 쓴다.
+                former = known.filter { it !in people }.map { RoomPerson(it.id, it.name, false, RoomRole.MEMBER, false, it.identity?.let { key -> contacts[key.hex()] }) },
             )
         }
     }

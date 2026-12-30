@@ -613,6 +613,14 @@ internal val ENGLISH_TEXTS = mapOf(
         "Room · {0} people",
     "더 쓸 수 없는 방" to
         "Room can no longer be used",
+    "들어가지 못한 방" to
+        "Could not join",
+    "이 방에 들어가지 못했어요. 방 정보에서 까닭을 볼 수 있어요." to
+        "You could not join this room. Room info shows why.",
+    "들어가는 중" to
+        "Joining",
+    "초대한 사람과 연결되면 방에 들어가요. 그때까지는 글을 쓸 수 없어요." to
+        "You will join once you connect to the person who invited you. You cannot write until then.",
     "나온 방" to
         "You left",
     "채팅 막힘" to

@@ -257,6 +257,10 @@ class Room(
     val cutOff: Boolean = false,
     /** 연결된 사람이 없고, 나를 들인 사람이 까닭을 알려 왔다. 다시 들어오는 방법을 함께 보여 준다. */
     val why: RoomWhy = RoomWhy.NONE,
+    /** 초대를 받아들였지만 나를 들인 기록을 아직 받지 못했다. 기록을 하나도 못 받았거나 앞의 것만 받았다. 나를 들인 사람과 연결되면 들어간다. 나온 것([joined]가 false이고 이것도 false)과 다르다. */
+    val waiting: Boolean = false,
+    /** 내가 아는 사람 가운데 지금은 방에 없는 사람. 나갔거나 내보내졌다. 그 사람이 쓴 예전 글에 이름을 붙이는 데 쓴다. */
+    val former: List<RoomPerson> = emptyList(),
 )
 
 class RoomPerson(
