@@ -113,8 +113,8 @@ class KeyboardHost {
     private val random = SecureRandom()
 
     /**
-     * [secret]은 비밀번호 칸이다. 아직 섞지 않는다. [each]는 단어 목록에서 뽑은 문구처럼 한 번 섞은 판으로는 지켜지지 않는 값을 넣는 칸이다.
-     * 글쇠를 넣을 때마다 다시 섞는다. 나머지 칸은 켤 때 한 번만 섞는다.
+     * [secret]은 비밀번호 칸이다. 늘 섞고 끌 수 없다. [each]는 단어 목록에서 뽑은 문구처럼 한 번 섞은 판으로는 지켜지지 않는 값을 넣는 칸이다.
+     * 둘 다 글쇠를 넣을 때마다 다시 섞는다. 나머지 칸은 켤 때 한 번만 섞는다.
      */
     internal class Target(
         val state: TextFieldState,
@@ -129,17 +129,18 @@ class KeyboardHost {
      * 글자나 띄어쓰기를 넣을 때마다 다시 섞는지. 아니면 켤 때 한 번 섞은 판을 켜져 있는 동안 쓴다.
      * 한 번 섞은 판에서는 같은 글자가 늘 같은 자리라, 무작위 값이 아닌 글은 좌표의 무늬로 풀린다.
      */
-    internal val each get() = target?.each == true
+    internal val each get() = target?.let { it.secret || it.each } == true
 
-    /** [next]에 글을 받는다. 꺼진 채로 연다. */
+    /** [next]에 글을 받는다. 비밀번호 칸은 늘 섞고, 나머지 칸은 꺼진 채로 연다. */
     internal fun focus(next: Target?) {
         touched++
         target = next
-        mix(false)
+        mix(next?.secret == true)
     }
 
+    /** 비밀번호 칸에서는 끌 수 없다. 칸이 점이라 틀린 글자가 보이지 않고, 좌표가 남으면 비밀번호가 통째로 나온다. */
     internal fun mix(on: Boolean) {
-        if (!on && !mixed) return
+        if (!on && (!mixed || target?.secret == true)) return
         mixed = on
         if (on) {
             // 글자판마다 판을 하나씩 만든다. 한 번 섞는 칸은 켜져 있는 동안 이 판들을 쓴다.
@@ -395,8 +396,8 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
             host.settle(drawn)
         }
     }
-    // 비밀번호 칸의 자판은 이 단추로 바꾸지 않는다.
-    if (!target.secret) MixSwitch(mixed, host.each) { host.switch(!mixed) }
+    // 비밀번호 칸은 늘 섞으므로 단추가 없다.
+    if (target.secret) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed, host.each) { host.switch(!mixed) }
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }
