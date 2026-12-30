@@ -694,6 +694,10 @@ class Session(
                         o.undone()
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (e: VaultRolledBack) {
+                        // 확인하다가 알게 되어도 같다. 경고가 먼저다.
+                        rolledBack = true
+                        throw e
                     } catch (_: Exception) {
                         true
                     }
