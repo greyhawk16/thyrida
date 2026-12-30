@@ -1,5 +1,6 @@
 package mailbox.app
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.view.ViewGroup
@@ -38,7 +39,7 @@ import kotlin.time.Duration.Companion.minutes
  * 비밀번호와 메시지 하나는 앱 안의 키보드를 눌러서 친다. 화면 읽기 기능을 쓰면 다른 프로세스에도 글이 남으므로,
  * 누를 것은 이 프로세스 안에서 찾아 부른다. 나머지 글은 화면 뒤의 함수를 바로 불러 보낸다.
  *
- * 방 둘에서도 대화한다. 하나는 잠글 때까지 두고, 하나는 잠그기 직전에 나가서 지운다. 지운 방의 것도 잠근 뒤에 남지 않아야 한다.
+ * 방 둘에서도 대화한다. `delete`를 주면 스크립트가 신호를 보냈을 때 그것을 지운다. 지우면 앱이 스스로 잠가야 하므로 이 시험도 거기서 끝난다.
  */
 @RunWith(AndroidJUnit4::class)
 class ForensicTest {
@@ -48,19 +49,24 @@ class ForensicTest {
     /** 앱이 열려 있는 동안 붙들어 둔다. 그래야 검색이 이 값을 찾을 수 있는지 알 수 있다. */
     private var next = ""
 
+    /** 신호를 받으면 할 일. */
+    private var last: () -> Unit = {}
+
     @Test
     fun talkAndStayOpen() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue("forensic-test.sh로만 돌린다", args.getString("forensic") != null)
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         runBlocking {
-            withTimeout(6.minutes) { talk(args.getString("invite")!!, args.getString("friend")!!, erase = args.getString("erase") != null) }
+            withTimeout(6.minutes) { talk(args.getString("invite")!!, args.getString("friend")!!, args.getString("delete").orEmpty()) }
             instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stage", "ready") })
+            withTimeout(10.minutes) { until { signalled() } }
+            last()
             delay(10.minutes)
         }
     }
 
-    private suspend fun talk(invite: String, friend: String, erase: Boolean) {
+    private suspend fun talk(invite: String, friend: String, delete: String) {
         val messenger = app.messenger
         until { messenger.stage.value == Stage.ChooseLanguage }
         instrumentation.runOnMainSync { messenger.setLanguage(Language.KOREAN) }
@@ -120,19 +126,27 @@ class ForensicTest {
         repeat(3) { exchange(session, id, randomText(), answers = 1) }
         exchangePhotos(session, id)
         val left = talkInRooms(session, id)
-        session.setBurn(id, true)
-        until { session.view.value.person(id)!!.contact.let { it.burn && !it.burnPending } }
-        repeat(3) { exchange(session, id, randomText(), answers = 1) }
-        exchangePhotos(session, id)
-        session.leaveRoom(left)
-        until { session.view.value.room(left) == null }
-        // 앱을 연 채로 대화를 닫고 연락처를 지운다. 읽고 사라진 글과 지운 대화가 잠그기 전까지 얼마나 남는지 재는 회차다.
-        if (erase) {
-            session.back()
-            session.removeContact(id)
-            // 목록에서는 바로 빠지고 보관함과 DB에서는 뒤에서 지운다. 다 지울 때까지 기다린다.
-            until { field<Set<Long>>(session, "removing").isEmpty() }
-            check(session.view.value.person(id) == null) { "연락처를 지우지 못했다" }
+        // 사라지는 메시지를 켜며 지우는 경우에는 켜지 않은 채로 둔다.
+        if (!delete.startsWith("burn")) {
+            session.setBurn(id, true)
+            until { session.view.value.person(id)!!.contact.let { it.burn && !it.burnPending } }
+            repeat(3) { exchange(session, id, randomText(), answers = 1) }
+            exchangePhotos(session, id)
+        }
+        if (delete == "gone-room") {
+            exchange(session, id, "remove me", answers = 0)
+            until { session.view.value.room(left)?.joined == false }
+        }
+        last = when (delete) {
+            "" -> ({})
+            "room", "gone-room" -> ({ session.leaveRoom(left) })
+            "chat" -> ({ session.deleteConversation(id) })
+            "contact" -> ({ session.removeContact(id) })
+            "burn" -> ({ session.setBurn(id, true, deleteFirst = true) })
+            // 아래 둘은 잠기면 안 된다.
+            "burn-keep" -> ({ session.setBurn(id, true, deleteFirst = false) })
+            "handover" -> session.view.value.rooms.single { it.id != left }.let { r -> { session.handOverRoom(r.id, r.members.single().id, leave = true) } }
+            else -> error("모르는 경우: $delete")
         }
         // 화면에 그려질 틈을 준다.
         delay(2_000)
@@ -243,6 +257,11 @@ class ForensicTest {
     private suspend fun until(done: () -> Boolean) {
         while (!done()) delay(50)
     }
+
+    /** 스크립트가 `setprop debug.mailbox.forensic 1`로 보낸다. 다른 길은 앱의 메모리나 다른 프로세스를 더 건드린다. */
+    @SuppressLint("PrivateApi")
+    private fun signalled() =
+        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.mailbox.forensic") == "1"
 
     private fun randomText(): String {
         val random = SecureRandom()

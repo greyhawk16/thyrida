@@ -27,7 +27,7 @@ import kotlin.io.path.writeText
 /**
  * `forensic-test.sh`가 부르는 서버와 상대. 폰에서 찾아볼 값을 [NeedleSearch]가 읽을 목록에 적는다.
  *
- * 방은 둘이다. `room-`은 폰이 만들어 잠글 때까지 있는 방이고, `left-`는 상대가 만들어 폰이 들어왔다가 잠그기 직전에 나가는 방이다.
+ * 방은 둘이다. `room-`은 폰이 만들어 잠글 때까지 있는 방이고, `left-`는 상대가 만들어 폰이 들어왔다가 나중에 지울 수 있는 방이다.
  * 문장은 그때그때 무작위로 만들고 앱의 암호화된 대화로만 오간다. 앱 밖에서 문장이 나오면 앱에서 샌 것이다.
  * 인자: 데이터 폴더, 포트, 초대를 적을 파일, 찾을 값을 적을 파일
  */
@@ -88,6 +88,10 @@ fun main(args: Array<String>) = runBlocking(Dispatchers.Default) {
             note("left-name", alias.toByteArray())
             left = robot.createRoom(name, alias, false)
             robot.inviteToRoom(left, m.contact)
+            continue
+        }
+        if (m.text == "remove me") {
+            robot.removeFromRoom(left, robot.rooms().single { it.id == left }.members.single().id)
             continue
         }
         val kind = if (m.burn) "burn" else "normal"
