@@ -265,8 +265,8 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
         sending = true
         sender.pressed()
         session.sendToRoom(room, text) { stored ->
-            sending = false
-            if (stored) sender.stored(text)
+            // 지우기 전에 단추가 다시 켜지면 같은 글을 또 보낼 수 있다.
+            if (stored) sender.stored(text) { sending = false } else sending = false
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }
