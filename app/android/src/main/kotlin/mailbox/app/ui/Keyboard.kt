@@ -22,7 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +33,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -120,7 +124,7 @@ class KeyboardHost {
         val state: TextFieldState,
         val limit: Int,
         val multiline: Boolean,
-        val secret: Boolean = false,
+        val secret: Secret? = null,
         val each: Boolean = false,
         val onDone: () -> Unit,
     )
@@ -129,18 +133,18 @@ class KeyboardHost {
      * 글자나 띄어쓰기를 넣을 때마다 다시 섞는지. 아니면 켤 때 한 번 섞은 판을 켜져 있는 동안 쓴다.
      * 한 번 섞은 판에서는 같은 글자가 늘 같은 자리라, 무작위 값이 아닌 글은 좌표의 무늬로 풀린다.
      */
-    internal val each get() = target?.let { it.secret || it.each } == true
+    internal val each get() = target?.let { it.secret != null || it.each } == true
 
     /** [next]에 글을 받는다. 비밀번호 칸은 늘 섞고, 나머지 칸은 꺼진 채로 연다. */
     internal fun focus(next: Target?) {
         touched++
         target = next
-        mix(next?.secret == true)
+        mix(next?.secret != null)
     }
 
     /** 비밀번호 칸에서는 끌 수 없다. 칸이 점이라 틀린 글자가 보이지 않고, 좌표가 남으면 비밀번호가 통째로 나온다. */
     internal fun mix(on: Boolean) {
-        if (!on && (!mixed || target?.secret == true)) return
+        if (!on && (!mixed || target?.secret != null)) return
         mixed = on
         if (on) {
             // 글자판마다 판을 하나씩 만든다. 한 번 섞는 칸은 켜져 있는 동안 이 판들을 쓴다.
@@ -225,7 +229,9 @@ class KeyboardHost {
         val state = target?.state ?: return
         touched++
         val limit = target!!.limit
-        state.edit {
+        val secret = target!!.secret
+        // 비밀번호는 글 칸에 넣지 않는다. 글 칸은 글이 바뀔 때마다 그때까지의 글을 새 문자열로 만든다.
+        if (secret != null) secret.type(c) else state.edit {
             val from = selection.min
             val joins = selection.collapsed && from > 0 && composing == state to from && Hangul.isJamo(c)
             val start = if (joins) from - 1 else from
@@ -257,6 +263,7 @@ class KeyboardHost {
     internal fun erase() {
         val state = target?.state ?: return
         touched++
+        target!!.secret?.let { return it.erase() }
         state.edit {
             val to = selection.max
             if (!selection.collapsed) {
@@ -292,6 +299,105 @@ private const val WIDE = 10
 private const val SETTLE = 250L
 
 private val LocalKeyboard = staticCompositionLocalOf { KeyboardHost() }
+
+/**
+ * 비밀번호 칸 하나에 친 글자. 글 칸([dots])에는 글자 수만큼 점만 넣고, 글자는 이 배열 하나에만 둔다.
+ *
+ * 글 칸은 글이 바뀔 때마다 그때까지의 글을 새 문자열로 만들고, 자바의 문자열은 앱이 덮을 수 없다.
+ * 잠근 뒤의 메모리에서 비밀번호가 "한 글자씩 길어진 글들"로 나온 까닭이다. 배열은 덮을 수 있다.
+ * 배열은 한 번만 받는다. 늘릴 때마다 새로 받으면 옛 배열이 그 한 글자씩 길어진 사본이 된다.
+ * 사본이 0이 되는 것은 아니다. 메모리 정리가 배열을 옮길 수 있고, 열쇠를 만들 때는 문자열이 생긴다. 남을 확률을 줄일 뿐이다.
+ */
+class Secret {
+    private val chars = CharArray(LIMIT)
+
+    /** 한글을 모을 때 쓰는 두 칸. 쓰고 나면 덮는다. */
+    private val joined = CharArray(2)
+
+    var length by mutableIntStateOf(0)
+        private set
+
+    /** 마지막에 넣은 것이 낱자였는지. 그 뒤에 지웠거나 다른 것을 넣었으면 앞 글자에 이어 붙이지 않는다. */
+    private var composing = false
+
+    /** 칸에 그리는 점. 글자는 들어가지 않는다. */
+    val dots = TextFieldState()
+
+    /**
+     * 앱 안의 키보드를 거치지 않은 변경을 버린다. 붙여넣기, 블루투스 키보드, 접근성 서비스의 글 넣기는 진짜 글자를 글 칸에 넣는다.
+     * 키보드가 넣는 점은 사용자의 편집이 아니어서 여기를 지나지 않는다.
+     */
+    val guard = InputTransformation { revertAllChanges() }
+
+    /** "보기"를 눌렀을 때만 쓴다. 이때는 문자열이 생긴다. */
+    val reveal = OutputTransformation { replace(0, length, String(chars, 0, this@Secret.length)) }
+
+    val blank get() = (0 until length).all { chars[it].isWhitespace() }
+
+    /** 끝에만 넣는다. 한글은 배열의 마지막 글자를 보고 모아 배열에 바로 쓴다. */
+    internal fun type(c: Char) {
+        val joins = composing && length > 0 && Hangul.isJamo(c)
+        val start = if (joins) length - 1 else length
+        val n = if (joins) Hangul.add(chars[start], c, joined) else 1.also { joined[0] = c }
+        if (start + n <= LIMIT) {
+            for (i in 0 until n) chars[start + i] = joined[i]
+            length = start + n
+            composing = Hangul.isJamo(c)
+        }
+        joined.fill(Hangul.NONE)
+        show()
+    }
+
+    /** 끝에서만 지운다. */
+    internal fun erase() {
+        if (length == 0) return
+        val left = if (composing) Hangul.cut(chars[length - 1]) else Hangul.NONE
+        if (left != Hangul.NONE) {
+            chars[length - 1] = left
+        } else {
+            // 이모지처럼 두 칸을 쓰는 글자는 한 번에 지운다.
+            val from = if (length > 1 && chars[length - 1].isLowSurrogate()) length - 2 else length - 1
+            chars.fill(Hangul.NONE, from, length)
+            length = from
+            composing = false
+        }
+        show()
+    }
+
+    /** 점의 수를 글자 수에 맞추고 커서를 끝에 둔다. 사용자가 커서를 옮기거나 선택했을 때도 부른다. */
+    internal fun show() {
+        val n = length
+        if (dots.text.length == n && dots.selection == TextRange(n)) return
+        dots.edit {
+            while (this.length < n) append('•')
+            if (this.length > n) delete(n, this.length)
+            selection = TextRange(n)
+        }
+    }
+
+    /** 배열을 덮고 칸을 비운다. 화면이 사라질 때, 넘기지 않은 글자가 남지 않게 부른다. */
+    fun clear() {
+        chars.fill(Hangul.NONE)
+        joined.fill(Hangul.NONE)
+        length = 0
+        composing = false
+        show()
+    }
+
+    /** 검사하거나 견줄 때 쓰는, 길이가 꼭 맞는 사본. 부른 쪽이 쓰고 나서 덮는다. */
+    fun copy(): CharArray = chars.copyOf(length)
+
+    /**
+     * 친 글자를 넘기고 칸을 비운다. 넘기는 것은 길이가 꼭 맞는 사본 하나다. 받은 쪽이 열쇠를 다 만든 뒤에 덮는다.
+     * 넘기자마자 덮으면 안 된다. 열쇠는 다른 스레드가 나중에 만들어서, 0으로 찬 비밀번호가 서버로 가거나 그것으로 가입된다.
+     */
+    fun take(): CharArray = copy().also { clear() }
+
+    companion object {
+        /** 비밀번호 칸에 들어가는 글자 수. 이보다 긴 비밀번호는 칠 수 없다. */
+        const val LIMIT = 256
+    }
+}
 
 /** 글을 보내는 칸이 보내기를 누른 때와 답이 온 때를 키보드에 알린다. */
 class Sending internal constructor(private val host: KeyboardHost, private val scope: CoroutineScope, private val state: TextFieldState) {
@@ -362,7 +468,7 @@ fun PrivateTyping(
     multiline: Boolean = false,
     latin: Boolean = false,
     system: Boolean = false,
-    secret: Boolean = false,
+    secret: Secret? = null,
     mixEach: Boolean = false,
     onDone: (() -> Unit)? = null,
     field: @Composable (Modifier) -> Unit,
@@ -375,7 +481,7 @@ fun PrivateTyping(
     DisposableEffect(mine) { onDispose { if (host.target === mine) host.focus(null) } }
     InterceptPlatformTextInput({ _, _ -> awaitCancellation() }) {
         field(
-            Modifier.hidden(state.takeIf { secret }).onFocusChanged {
+            Modifier.hidden(state.takeIf { secret != null }).onFocusChanged {
                 if (it.isFocused) {
                     host.show(if (latin || Language.current != Language.KOREAN) Layer.LATIN else Layer.HANGUL)
                     host.focus(mine)
@@ -431,7 +537,7 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         }
     }
     // 비밀번호 칸은 늘 섞으므로 단추가 없다.
-    if (target.secret) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed, host.each) { host.switch(!mixed) }
+    if (target.secret != null) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed, host.each) { host.switch(!mixed) }
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }

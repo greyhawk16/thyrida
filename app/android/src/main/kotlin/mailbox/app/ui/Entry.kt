@@ -11,12 +11,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -30,8 +28,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -41,6 +41,7 @@ import mailbox.app.Session
 import mailbox.app.Stage
 import mailbox.app.View
 import mailbox.app.tr
+import mailbox.core.Hangul
 import mailbox.core.Passwords
 import mailbox.protocol.ServerPhrase
 
@@ -95,31 +96,36 @@ private fun TypeServerPhrase(busy: Boolean, onPhrase: (ServerPhrase) -> Unit) {
 }
 
 @Composable
-fun NewPasswordPage(stage: Stage.NewPassword, onDone: (String) -> Unit) = FocusPage(tr("비밀번호를 정해 주세요")) {
+fun NewPasswordPage(stage: Stage.NewPassword, onDone: (CharArray) -> Unit) = FocusPage(tr("비밀번호를 정해 주세요")) {
     if (stage.invite == null) Note(tr("가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요."))
     SuggestedPassword()
     Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
     val typed = newPassword(tr("비밀번호"), !stage.busy)
     ErrorNote(stage.error)
-    WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed != null) { onDone(typed!!) }
+    WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed.filled) { if (typed.check()) onDone(typed.take()) }
 }
 
 @Composable
 fun ChangePasswordPage(view: View, session: Session) = PageFrame(tr("비밀번호 바꾸기"), session::back) { padding ->
     Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
         val busy = view.changingPassword
-        val current = remember { TextFieldState() }
+        val current = remember { Secret() }
         val focus = LocalFocusManager.current
         PasswordField(current, tr("지금 비밀번호"), !busy) { focus.moveFocus(FocusDirection.Down) }
         SuggestedPassword()
         Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
         val next = newPassword(tr("새 비밀번호"), !busy)
-        val unchanged = next != null && Passwords.normalize(next) == Passwords.normalize(current.text.toString())
+        // 글쇠마다 견주지 않는다. 견줄 때마다 문자열이 생긴다. 단추를 누를 때 한 번 본다.
+        var unchanged by remember { mutableStateOf(false) }
+        LaunchedEffect(current.length, next.first.length) { unchanged = false }
         if (unchanged) ErrorNote(tr("지금 비밀번호와 같아요."))
         Note(tr("바꾸면 대화는 그대로 있고, 예전 비밀번호로는 열 수 없어요."))
         ErrorNote(view.passwordError)
-        WideButton(if (busy) tr("바꾸는 중") else tr("바꾸기"), !busy && next != null && !unchanged && current.text.isNotBlank()) {
-            session.changePassword(current.text.toString(), next!!)
+        WideButton(if (busy) tr("바꾸는 중") else tr("바꾸기"), !busy && next.filled && !current.blank) {
+            if (next.check()) {
+                unchanged = same(current, next.first)
+                if (!unchanged) session.changePassword(current.take(), next.take())
+            }
         }
     }
 }
@@ -143,20 +149,65 @@ private fun SuggestedPassword() {
     Text(tr("이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요."))
 }
 
-/** 새 비밀번호를 두 번 받는다. 쓸 수 있고 둘이 같을 때만 돌려준다. */
+/** 새 비밀번호를 받는 두 칸과 마지막으로 검사한 결과. */
+private class NewPassword {
+    val first = Secret()
+    val second = Secret()
+    var problem by mutableStateOf<Passwords.Problem?>(null)
+    var differ by mutableStateOf(false)
+
+    val filled get() = first.length > 0 && second.length > 0
+
+    /** 첫 칸을 떠날 때. */
+    fun checkFirst() {
+        problem = if (first.length == 0) null else first.read(Passwords::check)
+    }
+
+    /** 둘째 칸을 떠날 때. 첫 칸이 쓸 수 없는 비밀번호면 그것부터 고쳐야 하므로 견주지 않는다. */
+    fun checkSecond() {
+        differ = problem == null && filled && !same(first, second)
+    }
+
+    /** 단추를 누를 때. 쓸 수 있고 둘이 같으면 true. */
+    fun check(): Boolean {
+        checkFirst()
+        checkSecond()
+        return filled && problem == null && !differ
+    }
+
+    /** 비밀번호를 넘기고 두 칸을 비운다. 받은 쪽이 다 쓴 뒤에 덮는다. */
+    fun take(): CharArray = first.take().also { second.clear() }
+}
+
+/** 문자열이 있어야 하는 검사에 쓴다. 문자열은 덮을 수 없으므로 글쇠마다 부르지 않는다. */
+private fun <T> Secret.read(use: (String) -> T): T {
+    val chars = copy()
+    try {
+        return use(String(chars))
+    } finally {
+        chars.fill(Hangul.NONE)
+    }
+}
+
+/** 정규화한 뒤에 견준다. 날 배열로 견주면 앞뒤 공백에서 판정이 달라진다. */
+private fun same(a: Secret, b: Secret): Boolean = a.read(Passwords::normalize) == b.read(Passwords::normalize)
+
+/**
+ * 새 비밀번호를 두 번 받는다. 쓸 수 있는지와 둘이 같은지는 칸을 떠날 때와 단추를 누를 때만 본다([NewPassword.check]).
+ * 글쇠마다 보면 그때마다 그때까지 친 글이 문자열로 생긴다.
+ */
 @Composable
-private fun newPassword(label: String, enabled: Boolean): String? {
-    val first = remember { TextFieldState() }
-    val second = remember { TextFieldState() }
-    val typed = first.text.toString()
-    val problem = if (typed.isEmpty()) null else Passwords.check(typed)
+private fun newPassword(label: String, enabled: Boolean): NewPassword {
+    val typed = remember { NewPassword() }
     val focus = LocalFocusManager.current
-    PasswordField(first, label, enabled) { focus.moveFocus(FocusDirection.Down) }
-    ErrorNote(problem?.let(::explain))
-    PasswordField(second, tr("한 번 더"), enabled) { focus.clearFocus() }
-    val same = Passwords.normalize(typed) == Passwords.normalize(second.text.toString())
-    if (problem == null && typed.isNotEmpty() && second.text.length >= typed.length && !same) ErrorNote(tr("두 비밀번호가 달라요."))
-    return typed.takeIf { it.isNotEmpty() && problem == null && same }
+    // 고쳐 치기 시작하면 지난 검사의 결과를 거둔다.
+    LaunchedEffect(typed.first.length) { typed.problem = null }
+    LaunchedEffect(typed.first.length, typed.second.length) { typed.differ = false }
+    PasswordField(typed.first, label, enabled, typed::checkFirst) { focus.moveFocus(FocusDirection.Down) }
+    ErrorNote(typed.problem?.let(::explain))
+    PasswordField(typed.second, tr("한 번 더"), enabled, typed::checkSecond) { focus.clearFocus() }
+    if (typed.differ) ErrorNote(tr("두 비밀번호가 달라요."))
+    return typed
 }
 
 private fun explain(problem: Passwords.Problem) = when (problem) {
@@ -168,8 +219,8 @@ private fun explain(problem: Passwords.Problem) = when (problem) {
 }
 
 @Composable
-fun LockedPage(stage: Stage.Locked, onPassword: (String) -> Unit) = FocusPage(tr("잠겨 있어요")) {
-    val password = remember { TextFieldState() }
+fun LockedPage(stage: Stage.Locked, onPassword: (CharArray) -> Unit) = FocusPage(tr("잠겨 있어요")) {
+    val password = remember { Secret() }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(stage.waitUntil) {
         while (now < stage.waitUntil) {
@@ -178,11 +229,12 @@ fun LockedPage(stage: Stage.Locked, onPassword: (String) -> Unit) = FocusPage(tr
         }
     }
     val left = (stage.waitUntil - now + 999) / 1000
-    val ready = !stage.busy && left <= 0 && password.text.isNotBlank()
-    PasswordField(password, tr("비밀번호"), !stage.busy) { if (ready) onPassword(password.text.toString()) }
+    val ready = !stage.busy && left <= 0 && !password.blank
+    // 넘기면 칸이 빈다. 틀렸으면 처음부터 다시 친다.
+    PasswordField(password, tr("비밀번호"), !stage.busy) { if (ready) onPassword(password.take()) }
     ErrorNote(stage.error)
     if (left > 0) Note(tr("{0} 뒤에 다시 시도할 수 있어요.", duration(left)))
-    WideButton(if (stage.busy) tr("여는 중") else tr("열기"), ready) { onPassword(password.text.toString()) }
+    WideButton(if (stage.busy) tr("여는 중") else tr("열기"), ready) { onPassword(password.take()) }
 }
 
 /** 앱을 켤 때마다 묻는다. 허락한 것을 저장하지 않으므로 다른 사람이 몰래 루팅해도 다음에 켤 때 드러난다. */
@@ -227,14 +279,30 @@ fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage(tr("열 수 없
     }
 }
 
+/**
+ * 비밀번호 칸. 글 칸에는 점만 있고 글자는 [secret]에 있다. [onLeave]는 칸을 떠날 때 부른다.
+ * 화면에서 사라지면 넘기지 않은 글자를 덮는다.
+ */
 @Composable
-private fun PasswordField(state: TextFieldState, label: String, enabled: Boolean, onDone: () -> Unit) {
+private fun PasswordField(secret: Secret, label: String, enabled: Boolean, onLeave: () -> Unit = {}, onDone: () -> Unit) {
     var visible by remember { mutableStateOf(false) }
-    PrivateTyping(state, secret = true, onDone = onDone) {
-        OutlinedSecureTextField(
-            state, it.fillMaxWidth(), enabled = enabled, label = { Text(label) },
-            textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+    var focused by remember { mutableStateOf(false) }
+    DisposableEffect(secret) { onDispose { secret.clear() } }
+    // 점만 있는 칸에서는 끝에만 넣고 끝에서만 지운다. 커서를 옮기거나 선택하면 끝으로 되돌린다.
+    LaunchedEffect(secret) { snapshotFlow { secret.dots.selection }.collect { secret.show() } }
+    PrivateTyping(secret.dots, secret = secret, onDone = onDone) {
+        OutlinedTextField(
+            secret.dots,
+            it.fillMaxWidth().onFocusChanged { now ->
+                if (focused && !now.isFocused) onLeave()
+                focused = now.isFocused
+            },
+            enabled = enabled, label = { Text(label) },
+            inputTransformation = secret.guard,
+            outputTransformation = if (visible) secret.reveal else null,
+            lineLimits = TextFieldLineLimits.SingleLine,
             trailingIcon = { TextButton({ visible = !visible }) { Text(if (visible) tr("숨기기") else tr("보기")) } },
+            supportingText = { Text(tr("보기를 누르면 비밀번호가 메모리에 더 오래 남을 수 있어요.")) },
             onKeyboardAction = { onDone() },
         )
     }

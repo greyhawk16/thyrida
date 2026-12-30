@@ -270,8 +270,8 @@ class ScreenTest {
         scanned = ServerInvite("test", core.invite()).encode()
         tap("시험용 카메라")
         see("비밀번호를 정해")
-        field("비밀번호").performTextInput(PASSWORD)
-        field("한 번 더").performTextInput(PASSWORD)
+        typePassword("비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
         picture("2-password")
         compose.onNodeWithText("가입하기").performScrollTo().performClick()
         see("아직 연결한 상대가 없어요")
@@ -651,8 +651,9 @@ class ScreenTest {
 
     private fun changePassword(current: String, next: String) {
         for ((label, text) in listOf("지금 비밀번호" to current, "새 비밀번호" to next, "한 번 더" to next)) {
-            field(label).performScrollTo().performTextReplacement(text)
+            typePassword(label, text)
         }
+        rested()
         compose.onNodeWithText("바꾸기").performScrollTo().performClick()
     }
 
@@ -667,10 +668,8 @@ class ScreenTest {
         see("지금 비밀번호가 달라요. 4번 더")
         picture("27-change-password")
         // 같은 비밀번호로는 바꿀 수 없다.
-        for (label in listOf("새 비밀번호", "한 번 더")) field(label).performScrollTo().performTextReplacement(PASSWORD)
-        field("지금 비밀번호").performScrollTo().performTextReplacement(PASSWORD)
+        changePassword(PASSWORD, PASSWORD)
         see("지금 비밀번호와 같아요")
-        compose.onNodeWithText("바꾸기").assertIsNotEnabled()
         changePassword(PASSWORD, next)
         see("비밀번호를 바꿨어요")
         see("내 가입자 번호")
@@ -694,6 +693,60 @@ class ScreenTest {
         changePassword("틀린 비밀번호", "새로 정한 비밀번호")
         compose.waitUntil(5_000) { exited }
     }
+
+    /**
+     * 비밀번호 칸에는 앱 안의 키보드로만 넣을 수 있다. 칸에 남은 것을 지우고 [text]를 글쇠로 친다.
+     * 한글은 낱자로 풀어 치고, 영문과 숫자는 글자판을 바꿔 친다.
+     */
+    private fun typePassword(label: String, text: String) {
+        val box = field(label)
+        box.performScrollTo().performClick()
+        compose.waitForIdle()
+        // 마지막 글자가 한글이면 낱자씩 지워지므로 빌 때까지 누른다.
+        while (box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isNotEmpty()) keys(tr("지우기"))
+        val initials = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+        val vowels = listOf("ㅏ", "ㅐ", "ㅑ", "ㅒ", "ㅓ", "ㅔ", "ㅕ", "ㅖ", "ㅗ", "ㅗㅏ", "ㅗㅐ", "ㅗㅣ", "ㅛ", "ㅜ", "ㅜㅓ", "ㅜㅔ", "ㅜㅣ", "ㅠ", "ㅡ", "ㅡㅣ", "ㅣ")
+        val finals = listOf("", "ㄱ", "ㄲ", "ㄱㅅ", "ㄴ", "ㄴㅈ", "ㄴㅎ", "ㄷ", "ㄹ", "ㄹㄱ", "ㄹㅁ", "ㄹㅂ", "ㄹㅅ", "ㄹㅌ", "ㄹㅍ", "ㄹㅎ", "ㅁ", "ㅂ", "ㅂㅅ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ")
+        // 칸을 누르면 글자판은 언어에 맞는 것으로 열린다.
+        var layer = if (Language.current == Language.KOREAN) 'k' else 'a'
+        fun letters(want: Char) {
+            // 기호에서 돌아오면 앞서 쓰던 글자판이다.
+            if (layer == '1') {
+                shuffledKeys(tr("기호와 숫자"))
+                layer = lettersWas
+            }
+            if (layer != want) {
+                shuffledKeys("한/영")
+                layer = want
+            }
+        }
+        fun jamo(j: Char) = if (j in "ㄲㄸㅃㅆㅉㅒㅖ") shuffledKeys(tr("윗글자"), "$j") else shuffledKeys("$j")
+        for (c in text) when {
+            c == ' ' -> shuffledKeys(tr("띄어쓰기"))
+            c in ",.?" -> shuffledKeys("$c")
+            c in '가'..'힣' -> {
+                letters('k')
+                val n = c - '가'
+                jamo(initials[n / (21 * 28)])
+                vowels[n / 28 % 21].forEach(::jamo)
+                finals[n % 28].forEach(::jamo)
+            }
+            c in 'a'..'z' -> letters('a').also { shuffledKeys("$c") }
+            c in 'A'..'Z' -> letters('a').also { shuffledKeys(tr("윗글자"), "$c") }
+            c in '0'..'9' -> {
+                if (layer != '1') {
+                    lettersWas = layer
+                    shuffledKeys(tr("기호와 숫자"))
+                    layer = '1'
+                }
+                shuffledKeys("$c")
+            }
+            else -> error("no key for $c")
+        }
+        rested()
+    }
+
+    private var lettersWas = 'k'
 
     private fun keys(vararg labels: String) = labels.forEach { compose.onNodeWithContentDescription(it).performClick() }
 
@@ -963,8 +1016,8 @@ class ScreenTest {
         scanned = ServerInvite("test", core.invite()).encode()
         tap("시험용 카메라")
         see("Suggested password")
-        field(tr("비밀번호")).performTextInput(PASSWORD)
-        field(tr("한 번 더")).performTextInput(PASSWORD)
+        typePassword(tr("비밀번호"), PASSWORD)
+        typePassword(tr("한 번 더"), PASSWORD)
         picture("en/2-password")
         compose.onNodeWithText(tr("가입하기")).performScrollTo().performClick()
         see(tr("아직 연결한 상대가 없어요"))
@@ -1019,8 +1072,8 @@ class ScreenTest {
         picture("29-server-phrase")
         type(phrase)
         see("비밀번호를 정해")
-        field("비밀번호").performTextInput(PASSWORD)
-        field("한 번 더").performTextInput(PASSWORD)
+        typePassword("비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
         compose.onNodeWithText("가입하기").performScrollTo().performClick()
         see("아직 연결한 상대가 없어요")
     }
@@ -1331,10 +1384,10 @@ class ScreenTest {
         keysFailure = KeysBusy(Exception())
         start()
         messenger.readInvite(ServerInvite("test", core.invite()).encode())
-        messenger.setPassword(PASSWORD)
+        messenger.setPassword(PASSWORD.toCharArray())
         see("보안 칩이 지금 답하지 않아요")
         keysFailure = null
-        messenger.setPassword(PASSWORD)
+        messenger.setPassword(PASSWORD.toCharArray())
         compose.waitUntil(10_000) { messenger.stage.value is Stage.Open }
 
         keysFailure = KeysBusy(Exception())
@@ -1347,12 +1400,12 @@ class ScreenTest {
         compose.waitUntil(5_000) { messenger.stage.value is Stage.Locked }
 
         keysFailure = KeysBusy(Exception())
-        messenger.tryPassword(PASSWORD)
+        messenger.tryPassword(PASSWORD.toCharArray())
         see("보안 칩이 지금 답하지 않아요")
         assertTrue(messenger.stage.value is Stage.Locked)
 
         keysFailure = KeysGone()
-        messenger.tryPassword(PASSWORD)
+        messenger.tryPassword(PASSWORD.toCharArray())
         see("이 폰의 데이터 지우기")
     }
 
@@ -1412,7 +1465,7 @@ class ScreenTest {
         compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
         repeat(9) { i ->
             val before = again.stage.value
-            again.tryPassword("틀린 비밀번호 $i")
+            again.tryPassword("틀린 비밀번호 $i".toCharArray())
             // 5번째부터 틀린 횟수와 남은 횟수를 보여 준다.
             val expected = if (i < 4) "비밀번호가 달라요." else "비밀번호를 ${i + 1}번 틀렸어요. ${9 - i}번 더 틀리면 모든 대화와 계정이 영구히 지워져요."
             compose.waitUntil(5_000) { (again.stage.value as? Stage.Locked)?.let { it !== before && !it.busy } == true }
@@ -1420,7 +1473,7 @@ class ScreenTest {
             now += 3_600_000
             ShadowSystemClock.advanceBy(Duration.ofHours(1))
         }
-        again.tryPassword("틀린 비밀번호")
+        again.tryPassword("틀린 비밀번호".toCharArray())
         compose.waitUntil(5_000) { again.stage.value == Stage.Destroyed }
         assertTrue(dir.toFile().list()!!.none { it.startsWith("me.") })
     }
