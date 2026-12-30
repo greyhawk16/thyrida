@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
@@ -253,6 +252,7 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
     val typed = remember { TextFieldState() }
     val text = typed.text.toString()
     var sending by remember { mutableStateOf(false) }
+    val sender = rememberSending(typed)
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
     val mixing = rememberMixing()
     PrivateTyping(typed, multiline = true, system = view.systemKeyboard) {
@@ -265,12 +265,13 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
     FilledIconButton({
         sending = true
         val mark = mixing.mark()
+        sender.pressed()
         session.sendToRoom(room, text) { stored ->
-            sending = false
-            if (stored) {
-                typed.clearText()
+            // 지우기 전에 단추가 다시 켜지면 같은 글을 또 보낼 수 있다. 섞기는 글을 지운 다음에 끈다.
+            if (stored) sender.stored(text) {
+                sending = false
                 mixing.sent(mark)
-            }
+            } else sending = false
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }

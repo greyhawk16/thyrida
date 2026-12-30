@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -162,6 +161,7 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
     val typed = remember { TextFieldState() }
     val text = typed.text.toString()
     var sending by remember { mutableStateOf(false) }
+    val sender = rememberSending(typed)
     var attaching by remember { mutableStateOf(false) }
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
     val mixing = rememberMixing()
@@ -181,12 +181,13 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
     FilledIconButton({
         sending = true
         val mark = mixing.mark()
+        sender.pressed()
         session.send(contact, text) { stored ->
-            sending = false
-            if (stored) {
-                typed.clearText()
+            // 지우기 전에 단추가 다시 켜지면 같은 글을 또 보낼 수 있다. 섞기는 글을 지운 다음에 끈다.
+            if (stored) sender.stored(text) {
+                sending = false
                 mixing.sent(mark)
-            }
+            } else sending = false
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }

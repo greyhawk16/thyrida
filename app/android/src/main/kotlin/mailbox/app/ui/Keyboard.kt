@@ -239,6 +239,20 @@ class KeyboardHost {
         shift = false
     }
 
+    /** 보내기를 눌렀다. 보낸 글의 끝 글자에 다음 낱자를 이어 붙이지 않는다. 붙으면 답이 왔을 때 보낸 글을 가려낼 수 없다. */
+    internal fun pressedSend(state: TextFieldState) {
+        if (composing?.first === state) composing = null
+    }
+
+    /** 보낸 글을 칸에서 지우고, 낱자를 이어 붙일 자리도 지운 만큼 당긴다. 화면 스레드에서 부른다. */
+    internal fun clearSent(state: TextFieldState, sent: String) {
+        val before = state.text.length
+        state.clearSent(sent)
+        val cut = before - state.text.length
+        val (at, where) = composing ?: return
+        if (at === state && cut > 0) composing = if (where > cut) state to where - cut else null
+    }
+
     internal fun erase() {
         val state = target?.state ?: return
         touched++
@@ -277,6 +291,26 @@ private const val WIDE = 10
 private const val SETTLE = 250L
 
 private val LocalKeyboard = staticCompositionLocalOf { KeyboardHost() }
+
+/** 글을 보내는 칸이 보내기를 누른 때와 답이 온 때를 키보드에 알린다. */
+class Sending internal constructor(private val host: KeyboardHost, private val scope: CoroutineScope, private val state: TextFieldState) {
+    fun pressed() = host.pressedSend(state)
+
+    /** 답은 다른 스레드에서 온다. 칸은 글쇠와 같은 화면 스레드에서만 고친다. [then]은 지운 다음에 부른다. */
+    fun stored(sent: String, then: () -> Unit) {
+        scope.launch {
+            host.clearSent(state, sent)
+            then()
+        }
+    }
+}
+
+@Composable
+fun rememberSending(state: TextFieldState): Sending {
+    val host = LocalKeyboard.current
+    val scope = rememberCoroutineScope()
+    return remember(host, scope, state) { Sending(host, scope, state) }
+}
 
 /** 글을 치는 칸이 있는 화면을 감싼다. 칸을 누르면 아래에 키보드가 나온다. */
 @Composable

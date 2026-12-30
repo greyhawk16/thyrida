@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,6 +90,14 @@ fun ErrorNote(text: String?) {
 /** 문구를 넣는 칸 아래에 둔다. 단추가 있는 줄 모르면 고를 수 없다. */
 @Composable
 fun MixHint() = Note(tr("이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요."))
+
+/**
+ * 보낸 글을 칸에서 지운다. 답을 기다리는 사이에 새로 친 글은 남긴다.
+ * 보낸 글 뒤에 이어 쳤으면 보낸 만큼만 지우고, 고쳐 썼으면 그대로 둔다.
+ */
+fun TextFieldState.clearSent(sent: String) = edit {
+    if (toString().startsWith(sent)) delete(0, sent.length)
+}
 
 @Composable
 fun Confirm(title: String, text: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
