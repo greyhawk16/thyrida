@@ -508,24 +508,37 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val view = view(first.id) ?: return null
         val identity = store.peerIdentity(p.id) ?: return null
         val key = identity.serialize()
-        val joined = store.roomMembers(first.id).find { it.number in view.audience && it.identity?.contentEquals(key) == true } ?: return null
+        val now = clock()
+        fun recent(stamp: String) = store.meta(stamp)?.let { now - ByteReader(it).i64() < Engine.DAY_MS } == true
+        val joined = store.roomMembers(first.id).find { it.number in view.audience && it.identity?.contentEquals(key) == true }
+        if (joined == null) {
+            // 그 사람의 줄이 지금 명단에 하나도 없다. 내가 들였던 사람이면 방에 없다고만 알린다. 방이 그 뒤 어떻게 됐는지, 내가 아직 있는지는 알리지 않는다.
+            // 연결은 맺지 않는다. 방에 들어온 적이 없는 사람에게 방의 기록을 줄 까닭이 없다.
+            val was = admittedOnce(view, number(first), first, key) ?: return null
+            val gate = "${LocalStore.ROOM_RETRIED}-${was.id}"
+            if (recent(gate)) return null
+            store.addNote(p.id, Kind.ROOM_NOTE.code, state(first.number, WHY_OUT))
+            store.setMeta(gate, ByteWriter().i64(now).done())
+            return null
+        }
         if (!admitted(view, number(first), joined)) return null
+        // 내가 이 방에서 내보내졌다. 그 뒤의 일을 모르므로 연결하지 않는다. 연결하면 상대는 아무와도 이어지지 못할 방을 연결된 방으로 본다.
+        val out = number(first) !in view.audience
         // 기록으로 알릴 길이 없는 것은 1대1 대화로 까닭을 알린다([Note.State]). 이것도 하루에 한 번이다.
         val why = when {
+            out -> WHY_GONE
             view.state.dead || view.state.frozen -> WHY_BROKEN
             // 이어진 방의 첫 명단에 그 사람은 있고 나는 없다. 내가 아직 옮기지 않은 것과는 다르다.
             else -> view.state.closed?.let { store.nextRoom(first.id, it) }?.let { RecordFormat.open(it).act as? Genesis }?.roster?.map { it.member }
                 ?.takeIf { joined.number in it && number(first) !in it }?.let { WHY_ABSENT }
         }
-        val now = clock()
-        fun recent(stamp: String) = store.meta(stamp)?.let { now - ByteReader(it).i64() < Engine.DAY_MS } == true
         val gate = "${LocalStore.ROOM_RETRIED}-${joined.id}"
         val noted = why != null && !recent(gate)
         if (why != null && noted) {
             store.addNote(p.id, Kind.ROOM_NOTE.code, state(first.number, why))
             store.setMeta(gate, ByteWriter().i64(now).done())
         }
-        if (view.state.dead) return null
+        if (out || view.state.dead) return null
         var room = first
         var member = joined
         var gone = false
@@ -574,7 +587,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         if (!current(room)) 0 else lineage(room.id).firstNotNullOfOrNull { store.meta("${LocalStore.ROOM_WHY}-${it.id}") }?.get(0)?.toInt() ?: 0
 
     /** 방을 지우기 전에 1대1 대화로 알릴 것 하나. [room]은 그 사람이 있는 방 가운데 내가 가진 가장 새 방이다. */
-    class Farewell(val contact: Long, val name: String, val room: RoomRow, val plain: ByteArray)
+    class Farewell(val contact: Long, val name: String, val room: RoomRow, val plain: ByteArray, val member: Long = 0)
 
     /**
      * [rows]의 방에 내가 들였는데 아직 나와 방의 연결이 없는 사람들. 연락처로 남아 있는 사람만이다. [only]를 주면 그 연락처만 본다.
@@ -604,7 +617,7 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
                 val present = view(last.id)?.audience?.contains(there.number) == true
                 if (!present && (store.parted(there.id).told || inside(last, p.id))) continue
                 seen += p.id to row.number
-                out += Farewell(p.id, m.name, last, state(row.number, if (present) WHY_GONE else WHY_OUT))
+                out += Farewell(p.id, m.name, last, state(row.number, if (present) WHY_GONE else WHY_OUT), there.id)
             }
         }
         return out
@@ -619,6 +632,25 @@ internal class Rooms(private val db: Db, private val store: LocalStore, private 
         val last = generateSequence(row) { store.successor(it.id) }.last()
         last.takeIf { store.roomMembers(last.id).none { store.connection(it.id)?.mailbox != null } }
     }.distinctBy { it.id }
+
+    /** 신원 키가 [key]인 사람을 이 방에 들이는 기록을 [me]가 쓴 적이 있으면 그 사람의 줄. 인정되지 않은 기록도 센다. 그 사람도 방에 없다. */
+    private fun admittedOnce(view: View, me: Id, room: RoomRow, key: ByteArray): RoomMember? {
+        val mine = view.records.values.filter { it.writer == me }.mapNotNull { (it.act as? Add)?.target }.toSet()
+        return store.roomMembers(room.id).find { it.number in mine && it.identity?.contentEquals(key) == true }
+    }
+
+    /**
+     * 명단에서 막 사라진 [m]에게 1대1 대화로 "당신은 이 방에 없다"를 알려야 하면 그 연락처. 줄 세운 쪽지는 [state]다.
+     * 내가 들였고, 방에서 연결된 적이 없고, 연락처로 남아 있고, 다른 번호로 다시 들어와 있지 않은 사람이다([farewells]와 같은 조건).
+     * 연결된 사람은 기록으로 안다. 반드시 [Db.tx] 안에서 부른다.
+     */
+    fun tellRemoved(room: RoomRow, m: RoomMember): Long? {
+        val key = m.identity ?: return null
+        val p = store.peers().find { it.mailbox != null && store.peerIdentity(it.id)?.serialize()?.contentEquals(key) == true } ?: return null
+        val f = farewells(listOf(room), p.id).find { it.room.id == room.id && it.member == m.id && it.plain.last().toInt() == WHY_OUT } ?: return null
+        store.addNote(p.id, Kind.ROOM_NOTE.code, f.plain)
+        return p.id
+    }
 
     /** [m]을 이 방에 들이는 기록을 [me]가 썼는지. 이어 만든 방의 첫 명단에 있는 사람은 아무도 들이지 않은 것으로 본다. */
     private fun admitted(view: View, me: Id, m: RoomMember): Boolean = view.state.members[m.number]?.let { it.act is Add && it.writer == me } == true
