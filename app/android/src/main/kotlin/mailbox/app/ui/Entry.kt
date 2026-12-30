@@ -123,7 +123,9 @@ fun ChangePasswordPage(view: View, session: Session) = PageFrame(tr("비밀번�
         WideButton(if (busy) tr("바꾸는 중") else tr("바꾸기"), !busy && next.filled && !current.blank) {
             if (next.check()) {
                 unchanged = same(current, next.first)
-                if (!unchanged) session.changePassword(current.take(), next.take())
+                // 지금 비밀번호가 틀리면 그 칸만 빈다. 새 비밀번호 두 칸은 바꾸고 나서 이 화면이 사라질 때 덮는다.
+                // 글쇠마다 섞이는 자판에서 새 비밀번호를 두 번 다시 치게 하지 않는다.
+                if (!unchanged) session.changePassword(current.take(), next.first.copy())
             }
         }
     }

@@ -688,13 +688,19 @@ class ScreenTest {
         compose.onNodeWithContentDescription("설정").performClick()
         compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
         see("앱이 뽑은 비밀번호")
-        changePassword("틀린 비밀번호", next)
-        see("지금 비밀번호가 달라요. 4번 더")
-        picture("27-change-password")
         // 같은 비밀번호로는 바꿀 수 없다.
         changePassword(PASSWORD, PASSWORD)
         see("지금 비밀번호와 같아요")
-        changePassword(PASSWORD, next)
+        changePassword("틀린 비밀번호", next)
+        see("지금 비밀번호가 달라요. 4번 더")
+        picture("27-change-password")
+        // 틀리면 지금 비밀번호 칸만 빈다. 새 비밀번호는 섞인 자판에서 다시 치지 않는다.
+        fun dots(label: String) = field(label).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("", dots("지금 비밀번호"))
+        assertEquals("•".repeat(next.length), dots("새 비밀번호"))
+        assertEquals("•".repeat(next.length), dots("한 번 더"))
+        typePassword("지금 비밀번호", PASSWORD)
+        compose.onNodeWithText("바꾸기").performScrollTo().performClick()
         see("비밀번호를 바꿨어요")
         see("내 가입자 번호")
         val lock = testLock(dir, "me") { LoopbackLink(core, NoListener) }
