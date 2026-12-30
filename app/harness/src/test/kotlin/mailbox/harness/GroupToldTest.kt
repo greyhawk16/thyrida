@@ -599,4 +599,40 @@ class GroupToldTest {
         // 내보내진 b도 먼저 나간 c의 이름을 안다.
         assertEquals(listOf(cInB to "C"), b.room(rb).former.map { it.id to it.name })
     }
+
+    @Test
+    @DisplayName("기록이 많은 방에 들어가다 첫 봉투만 받고 끊기면, 나를 들인 기록이 올 때까지는 들어가는 중이다")
+    fun partialIsWaiting() = runBlocking {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += d
+        for (p in listOf(b, c)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        admit(a, ra, c)
+        repeat(60) { a.engine.muteRoom(ra, it % 2 == 0) }
+        settle()
+        a.engine.inviteToRoom(ra, a.id("b"))
+        b.engine.sync()
+        val rb = b.engine.acceptRoomInvite(b.engine.roomInvites().single().id, "방", "B")
+        b.onStep = { if (it == mailbox.core.Step.ROOM_SYNC_APPLIED) throw Killed(it) }
+        var killed = false
+        for (i in 1..8) {
+            a.engine.sync()
+            try {
+                b.engine.sync()
+            } catch (_: Killed) {
+                killed = true
+                break
+            }
+        }
+        b.onStep = {}
+        b.restart()
+        assertTrue(killed, "첫 봉투에서 멈추지 못했다")
+        assertTrue(b.count("SELECT count(*) FROM room_record") > 0, "기록을 하나도 받지 못했다")
+        assertFalse(b.room(rb).joined)
+        assertTrue(b.room(rb).waiting, "앞의 기록만 받은 방이 나온 방으로 나온다")
+        b.connect()
+        settle()
+        assertTrue(b.room(rb).joined)
+        assertFalse(b.room(rb).waiting)
+    }
 }

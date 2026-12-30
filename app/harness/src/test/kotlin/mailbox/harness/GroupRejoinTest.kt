@@ -1414,6 +1414,7 @@ class GroupRejoinTest {
         repeat(3) { pass(70, TimeUnit.MINUTES) }
         assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
         assertEquals(false, b.room(b.top()).joined, "내보내진 것으로 보이지 않는다")
+        assertEquals(false, b.room(b.top()).waiting, "내보내진 방이 들어가는 중으로 나온다")
         // b가 새 방에 대해 받은 것은 뺀 기록과 그 앞 기록뿐이다. 뒤의 기록, 뒤에 들어온 사람의 명함, 글은 없다.
         val records = "SELECT count(*) FROM room_record WHERE room = (SELECT max(id) FROM room)"
         assertEquals(true, b.count(records) < a.count(records), "뒤의 기록까지 받았다")
@@ -1456,6 +1457,7 @@ class GroupRejoinTest {
         resent()
         assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
         assertEquals(false, b.room(b.top()).joined, "내보내진 것으로 보이지 않는다")
+        assertEquals(false, b.room(b.top()).waiting, "내보내진 방이 들어가는 중으로 나온다")
         val records = "SELECT count(*) FROM room_record WHERE room = (SELECT max(id) FROM room)"
         assertEquals(true, b.count(records) < a.count(records), "뒤의 기록까지 받았다")
         assertEquals(0, phones.sumOf { it.undecryptable })
@@ -1508,6 +1510,7 @@ class GroupRejoinTest {
         repeat(2) { pass(70, TimeUnit.MINUTES) }
         assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
         assertEquals(false, b.room(b.top()).joined, "내보내진 것으로 보이지 않는다")
+        assertEquals(false, b.room(b.top()).waiting, "내보내진 방이 들어가는 중으로 나온다")
         assertEquals(0, phones.sumOf { it.undecryptable })
     }
 
@@ -1524,6 +1527,7 @@ class GroupRejoinTest {
         resent()
         assertEquals(1L, b.moved(), "내보내진 방으로 옮기지 않았다")
         assertEquals(false, b.room(b.top()).joined, "내보내진 것으로 보이지 않는다")
+        assertEquals(false, b.room(b.top()).waiting, "내보내진 방이 들어가는 중으로 나온다")
         // 그 뒤의 방은 b와 상관없다.
         assertEquals(2L, b.count("SELECT count(*) FROM room"))
         repeat(8) { pass(1, TimeUnit.DAYS) }
@@ -1544,6 +1548,7 @@ class GroupRejoinTest {
         resent()
         assertEquals(2L, b.moved(), "둘째 방까지 옮기지 않았다")
         assertEquals(false, b.room(b.top()).joined, "내보내진 것으로 보이지 않는다")
+        assertEquals(false, b.room(b.top()).waiting, "내보내진 방이 들어가는 중으로 나온다")
         assertEquals(0, phones.sumOf { it.undecryptable })
     }
 
@@ -1631,6 +1636,7 @@ class GroupRejoinTest {
         pass(70, TimeUnit.MINUTES)
         assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
         assertEquals(false, b.room(b.top()).joined, "내보내진 것으로 보이지 않는다")
+        assertEquals(false, b.room(b.top()).waiting, "내보내진 방이 들어가는 중으로 나온다")
         assertEquals(0, phones.sumOf { it.undecryptable })
     }
 
