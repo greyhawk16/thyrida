@@ -301,7 +301,14 @@ fun RoomInfoPage(view: View, session: Session, id: Long) {
                     RoomWhy.INVITER_ABSENT -> ErrorNote(tr("나를 초대한 사람이 이 방에 없어 연결해 줄 수 없다고 알려 왔어요.") + " " + back)
                     RoomWhy.UNUSABLE -> ErrorNote(tr("나를 초대한 사람이 이 방은 더 쓸 수 없다고 알려 왔어요."))
                     RoomWhy.INVITER_GONE -> ErrorNote(tr("나를 초대한 사람이 더 연결해 줄 수 없다고 알려 왔어요.") + " " + back)
-                    RoomWhy.OUT -> ErrorNote(tr("나를 초대한 사람이 내가 이 방에서 나가졌다고 알려 왔어요."))
+                    RoomWhy.OUT -> {
+                        ErrorNote(tr("나를 초대한 사람이 내가 이 방에서 나가졌다고 알려 왔어요."))
+                        // 지우지 않으면 이 방이 폰에 남아 초대를 계속 다시 보내고, 같은 방의 새 초대는 저절로 거절된다.
+                        if (!room.joined) {
+                            Note(tr("다시 들어오려면 이 방을 지운 뒤에 다시 초대받아야 해요."))
+                            InlineButton(tr("이 방 지우기"), danger = true) { leaving = true }
+                        }
+                    }
                 }
                 if (room.noOne) ErrorNote(tr("하루가 지났는데 아직 아무와도 연결되지 않았어요. 나를 초대한 사람이 접속해야 이어져요."))
                 if (room.cutOff) ErrorNote(tr("이 방으로 옮겨 온 지 하루가 지났는데 아무와도 연결되지 않았어요. 방에서 내보내졌거나 방이 없어졌을 수 있어요."))
@@ -400,9 +407,9 @@ fun RoomInfoPage(view: View, session: Session, id: Long) {
         val gone = !room.joined || ended
         Confirm(
             if (gone) tr("이 방을 지울까요?") else tr("방에서 나갈까요?"),
-            if (room.next != null) tr("이 폰과 보관함에서 이 방과 더 오래된 이전 방의 글이 지워져요. 새 방에는 그대로 남아요. 되돌릴 수 없어요.")
+            (if (room.next != null) tr("이 폰과 보관함에서 이 방과 더 오래된 이전 방의 글이 지워져요. 새 방에는 그대로 남아요. 되돌릴 수 없어요.")
             else if (gone) tr("이 폰과 보관함에서 방과 글이 지워져요. 되돌릴 수 없어요.")
-            else tr("남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요.") + if (room.previous != null) " " + tr("이어진 이전 방의 글도 함께 지워져요.") else "",
+            else tr("남은 사람들에게 나갔다고 알리고, 이 폰과 보관함에서 방과 글을 지워요. 다시 들어오려면 초대를 받아야 해요.") + if (room.previous != null) " " + tr("이어진 이전 방의 글도 함께 지워져요.") else "") + "\n\n" + lockNote(),
             if (gone) tr("지우기") else tr("나가기"), { leaving = false },
         ) { session.leaveRoom(id) }
     }

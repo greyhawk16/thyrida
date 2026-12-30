@@ -347,6 +347,7 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
         for (m in roomMembers(id)) {
             removeConnection(m.id)
             setMeta("$ROOM_PARTED-${m.id}", null)
+            setMeta("$ROOM_ANSWERED-${m.id}", null)
         }
         for (row in invites().filter { it.room == id }) removeInvite(row.id)
         for (table in listOf("room_member", "room_record", "room_waiting", "room_intro", "room_asked", "room_failed", "room_next", "room_carry")) {
@@ -590,6 +591,13 @@ internal class LocalStore(val db: Db, val vaultKey: Secret) {
 
         /** 내가 방에 들인 참여자마다 적는다: 그 사람이 1대1 대화로 다시 보낸 초대를 마지막으로 받은 때. 하루에 한 번만 받는다. */
         const val ROOM_RETRIED = "room-retried"
+
+        /**
+         * 내가 들였지만 지금 명단에 없는 참여자마다 적는다: 그 사람이 다시 보낸 초대에 "당신은 이 방에 없다"로 마지막으로 답한 때. 하루에 한 번만 답한다.
+         * [ROOM_RETRIED]와 따로 둔다. 그 표시는 그 사람 앞의 줄과 연결을 7일 남기는 데도 쓰여서, 답할 때마다 새로 적으면 줄이 끝없이 남는다.
+         * 연결을 지워도 남고 방을 지울 때 지운다.
+         */
+        const val ROOM_ANSWERED = "room-answered"
 
         /** 방에서 사라진 참여자마다 적는다: 다시 보낸 초대를 받은 횟수(1바이트)와 그 사람을 뺀 기록을 다 보냈는지(1바이트). 연결을 지워도 남고 방을 지울 때 지운다. */
         const val ROOM_PARTED = "room-parted"
