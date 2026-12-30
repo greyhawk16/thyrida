@@ -73,10 +73,12 @@ robot=$!
 CANARY_PAGES=256
 : >"$out/canaries"
 canary() {
-    local text
+    local text command
     text=$(openssl rand -hex 16)
     echo "canary-$1 $(printf %s "$text" | xxd -p | tr -d '\n')" >>"$out/canaries"
-    echo "$text" | root "CLASSPATH=\$(pm path mailbox.app.test | cut -d: -f2) app_process /system/bin mailbox.app.Canary $CANARY_PAGES" >"$out/canary-$1" 2>&1 &
+    command="CLASSPATH=\$(pm path mailbox.app.test | cut -d: -f2) app_process /system/bin mailbox.app.Canary $CANARY_PAGES"
+    # exec-out은 표준 입력을 폰에 넘기지 않는다.
+    echo "$text" | phone shell "${su:+su -c }$([[ -n $su ]] && printf %q "$command" || printf %s "$command")" >"$out/canary-$1" 2>&1 &
     for _ in $(seq 100); do grep -q '^ready' "$out/canary-$1" && return; sleep 0.1; done
     cat "$out/canary-$1"
     return 1

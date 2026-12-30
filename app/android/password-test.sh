@@ -51,7 +51,8 @@ finish() {
 trap finish EXIT
 canary=$(openssl rand -hex 16)
 echo "canary-live $(printf %s "$canary" | xxd -p | tr -d '\n')" >"$out/canaries"
-echo "$canary" | phone exec-out "CLASSPATH=\$(pm path mailbox.app.test | cut -d: -f2) app_process /system/bin mailbox.app.Canary $CANARY_PAGES" >"$out/canary" 2>&1 &
+# exec-out은 표준 입력을 폰에 넘기지 않는다.
+echo "$canary" | phone shell "CLASSPATH=\$(pm path mailbox.app.test | cut -d: -f2) app_process /system/bin mailbox.app.Canary $CANARY_PAGES" >"$out/canary" 2>&1 &
 for _ in $(seq 100); do grep -q '^ready' "$out/canary" && break; sleep 0.1; done
 live=$(sed -n 's/^ready \([0-9]*\).*/\1/p' "$out/canary")
 [[ -n $live ]] || { cat "$out/canary"; exit 1; }
@@ -71,10 +72,13 @@ reached() {
     exit 1
 }
 search() { java -cp "server/*" mailbox.harness.PasswordSearchKt "$out/words" "$1" 2>"$out/$2.where" | sed "s/^/$2 /" | tee "$out/$2" -a "$out/counts"; }
-go() { phone shell setprop debug.mailbox.forensic "$1"; }
+# 앱은 5분 동안 손대지 않으면 잠근다. 시험이 누르는 것은 손댄 것으로 치지 않으므로, 글자를 넣지 않는 글쇠를 한 번 보낸다.
+touch_app() { phone shell input keyevent KEYCODE_SHIFT_LEFT; }
+go() { touch_app; phone shell setprop debug.mailbox.forensic "$1"; }
 # 앱이 가진 메모리만 본다. 앱이 아직 놓지 않은 자바의 쓰레기도 여기 있다.
 app_memory() {
     reached "$1"
+    touch_app
     local app
     app=$(phone shell pidof mailbox.app | tr -d '\r')
     phone exec-out "CLASSPATH=\$(pm path mailbox.app.test | cut -d: -f2) app_process /system/bin mailbox.app.MemoryDump $app 2>/data/local/tmp/memory-dump" >"$out/app.mem"

@@ -81,7 +81,11 @@ class PasswordTest {
         fingers.press(field)
         delay(500)
         fingers.press("한/영")
-        for (c in args.getString(password)!!) fingers.press("${'a' + (c - 'a' + 13) % 26}")
+        for (c in args.getString(password)!!) {
+            // 비밀번호 자판은 글쇠마다 섞이고, 섞은 뒤 0.25초 동안 누른 글쇠를 버린다. 하나라도 빠지면 가입하거나 열 수 없어 시험이 멈춘다.
+            delay(600)
+            fingers.press("${'a' + (c - 'a' + 13) % 26}")
+        }
     }
 
     /** 다 됐다고 알리고, 스크립트가 같은 이름을 보낼 때까지 그대로 있는다. */
