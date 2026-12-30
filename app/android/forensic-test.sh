@@ -63,8 +63,9 @@ memory open
 echo "== 알림 프로세스의 메모리"
 alert=$(phone shell pidof mailbox.app:alert | tr -d '\r' || true)
 [[ -n $alert ]] || { echo "알림 프로세스가 없다"; exit 1; }
-phone exec-out "grep ' rw' /proc/$alert/maps | grep -v ' /dev/' | cut -d' ' -f1 | while IFS=- read from to; do
-    dd if=/proc/$alert/mem bs=4096 iflag=skip_bytes skip=\$((0x\$from)) count=\$(((0x\$to - 0x\$from) / 4096)) 2>/dev/null; done" >"$out/alert.mem"
+phone exec-out "CLASSPATH=\$(pm path mailbox.app.test | cut -d: -f2) app_process /system/bin mailbox.app.MemoryDump $alert 2>/data/local/tmp/memory-dump" >"$out/alert.mem"
+phone shell 'cat /data/local/tmp/memory-dump; rm -f /data/local/tmp/memory-dump' | tr -d '\r' | tee "$out/alert.read"
+grep -qx 'read [0-9]* failed 0' "$out/alert.read" || { echo "알림 프로세스의 메모리를 다 읽지 못했다"; exit 1; }
 [[ $(wc -c <"$out/alert.mem") -gt 10000000 ]] || { echo "알림 프로세스의 메모리를 읽지 못했다"; exit 1; }
 search "$out/alert.mem" 2>"$out/alert.where" | tee "$out/alert"
 rm "$out/alert.mem"
