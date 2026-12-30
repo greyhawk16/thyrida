@@ -761,6 +761,27 @@ class GroupToldTest {
     }
 
     @Test
+    @DisplayName("들인 사람이 이어 만든 방에서 내보내졌어도 연결하지 않고 더 연결해 줄 수 없다고만 답한다")
+    fun removedInNextRoomDoesNotConnect() = runBlocking {
+        lostByVice()
+        val rc = c.top()
+        // 방이 a에게, 다시 c에게 넘어간 뒤 c가 a를 내보낸다. a는 첫 방의 명단에는 그대로 있다.
+        c.engine.handOverRoom(rc, c.who(rc, "A"), false)
+        settle(8)
+        a.engine.handOverRoom(a.top(), a.who(a.top(), "C"), false)
+        settle(8)
+        c.engine.removeFromRoom(c.top(), c.who(c.top(), "A"))
+        settle(8)
+        assertFalse(a.room(a.top()).joined)
+        assertEquals(0L, b.whys())
+        resent(8)
+        assertEquals(1L, b.whys(), "까닭을 받지 못했다")
+        assertEquals(0L, b.links(), "내보내진 뒤에 연결했다")
+        assertEquals(0L, b.count("SELECT count(*) FROM room_record"))
+        assertEquals(0, phones.sumOf { it.undecryptable })
+    }
+
+    @Test
     @DisplayName("들인 사람이 내보내진 뒤에도, 그의 기록에서 이미 사라진 사람에게는 방에 있을 때와 같은 답을 한다")
     fun removedInviterAnswersTheSame() = runBlocking {
         lostByVice()
