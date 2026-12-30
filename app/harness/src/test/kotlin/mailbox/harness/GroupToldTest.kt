@@ -635,4 +635,39 @@ class GroupToldTest {
         assertTrue(b.room(rb).joined)
         assertFalse(b.room(rb).waiting)
     }
+
+    // 지운 뒤 잠그기: 화면이 보는 수
+
+    @Test
+    @DisplayName("이은 방을 지우다 두 번째 방에서 끊기면 폰에 있는 방의 수가 줄어 있고, 다시 지우면 나머지가 지워진다")
+    fun partlyRemoved() = runBlocking {
+        listOf(a, b, c).forEach { it.connect() }
+        offline += d
+        for (p in listOf(b, c)) link(a, p)
+        ra = a.engine.createRoom("모임", "A", true)
+        admit(a, ra, b)
+        admit(a, ra, c)
+        settle()
+        a.engine.handOverRoom(ra, a.who(ra, "C"), false)
+        settle(8)
+        assertEquals(1L, b.moved(), "새 방으로 옮기지 않았다")
+        val held = b.engine.heldRooms()
+        assertEquals(2, held)
+        // 첫 방을 지운 뒤부터 서버에 닿지 못한다.
+        b.onStep = { if (it == mailbox.core.Step.ROOM_REMOVED) b.fault = { LoopbackLink.Fault.BEFORE } }
+        val failed = try {
+            b.engine.leaveRoom(b.top())
+            false
+        } catch (_: LinkLost) {
+            true
+        }
+        b.onStep = {}
+        b.fault = { LoopbackLink.Fault.NONE }
+        assertTrue(failed, "도중에 끊기지 않았다")
+        assertEquals(1, b.engine.heldRooms(), "하나만 지워져 있어야 한다")
+        b.connect()
+        b.engine.leaveRoom(b.top())
+        assertEquals(0, b.engine.heldRooms())
+        assertEquals(0L, b.count("SELECT count(*) FROM room_member"))
+    }
 }

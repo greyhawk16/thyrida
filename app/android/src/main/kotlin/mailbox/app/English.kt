@@ -617,6 +617,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Could not join",
     "이 방에 들어가지 못했어요. 방 정보에서 까닭을 볼 수 있어요." to
         "You could not join this room. Room info shows why.",
+    "'지우고 켜기'를 고르면 지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요." to
+        "If you choose 'Delete and turn on', the app locks right after deleting. You need your password to open it again.",
     "지운 뒤 앱을 잠가요. 다시 열려면 비밀번호가 필요해요." to
         "The app locks right after deleting. You need your password to open it again.",
     "들어가는 중" to
