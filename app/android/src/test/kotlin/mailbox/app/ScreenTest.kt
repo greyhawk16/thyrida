@@ -164,8 +164,11 @@ class ScreenTest {
     /** 처음 설치한 폰은 null. */
     private var chosenLanguage: String? = "ko"
 
+    /** 이 폰의 칩이 키 합의를 하는지. 못 하면 예전 계산(잠금 version 2)으로 가입한다. */
+    private var chip = true
+
     private inner class FakePlatform : Platform {
-        private val soft = SoftKeys(dir.resolve("me.keys"))
+        private val soft = SoftKeys(dir.resolve("me.keys"), chip)
         private fun soft() = soft.also { keysFailure?.let { throw it } }
         override val keys = object : DeviceKeys by soft {
             override fun sign(data: ByteArray) = soft().sign(data)
@@ -291,6 +294,24 @@ class ScreenTest {
         compose.waitForIdle()
         val file = File("build/screens/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** 설정에 이 계정이 어느 계산으로 잠금을 푸는지 한 줄이 있다. 그 값은 잠금을 푼 뒤의 [Session]에만 있어 잠금 화면은 알 수 없다. */
+    @Test
+    fun settingsTellHowTheAccountUnlocks() {
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        see("값을 가려서 보안 칩에 맡겨요")
+        compose.onAllNodesWithText("예전 계산으로", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun settingsTellTheOldComputation() {
+        chip = false
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        see("이 계정은 예전 계산으로 잠금을 풀어요.")
+        compose.onAllNodesWithText("보안 칩에 맡겨요", substring = true).assertCountEquals(0)
     }
 
     private fun joinAndOpen(offlineLimitMs: Long = 30_000) {
@@ -2562,5 +2583,27 @@ class ScreenTest {
         see("지우개 (지우)")
         gone("연결하는 중")
         picture("25-room-renewed")
+    }
+
+    /**
+     * 연결이 Session의 생성자가 끝나기 전에 맺어진다. 다른 스레드가 먼저 달린 것과 같다.
+     * 생성자의 init보다 뒤에 만들어지는 것을 연결이 읽으면 연결하는 일이 죽고 "연결하는 중"에 멈췄다.
+     */
+    @Test
+    fun linkBeforeConstructorEnds() {
+        val early = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                val thread = Thread(block)
+                thread.start()
+                thread.join(300)
+            }
+        }
+        val first = Messenger(FakePlatform(), scope, io = early)
+        messenger = first
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        compose.waitUntil(5_000) { first.stage.value is Stage.NewPassword }
+        first.setPassword(PASSWORD.toCharArray())
+        compose.waitUntil(15_000) { (first.stage.value as? Stage.Open)?.session?.view?.value?.online == true }
+        assertEquals(emptyList<Throwable>(), crashes)
     }
 }

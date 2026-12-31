@@ -217,7 +217,7 @@ fun PasswordKeysChoice(onChange: (Boolean) -> Unit) =
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(tr("비밀번호 자판 섞기"), style = MaterialTheme.typography.titleMedium)
-            Note(tr("켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 폰을 분석하는 사람이 남은 터치 기록으로 비밀번호를 알아낼 수 있어요."))
+            Note(tr("켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 누른 자리가 폰에 남아 비밀번호가 드러날 수 있어요. 문질러서 열기는 이것을 줄일 뿐이에요."))
         }
         // 화면을 읽어 주는 기능이 어느 스위치인지 말하게 한다.
         val title = tr("비밀번호 자판 섞기")

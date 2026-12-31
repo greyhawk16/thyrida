@@ -449,18 +449,46 @@ abstract class LockTests(private val chip: Boolean) {
     }
 
     @Test
-    @DisplayName("가입할 때 칩이 답하지 않으면 예전 계산으로 내려가지 않고 멈춘다. 다시 가입하면 된다")
-    fun busyChipDoesNotDowngrade() = runBlocking {
-        var busy = true
-        val keys = chipKeys("b") { real, point -> if (busy) throw KeysBusy(IllegalStateException("busy")) else real.agree(point) }
-        val l = lock("b", keys)
-        assertThrows<KeysBusy> { runBlocking { l.join() } }
-        assertEquals(Lock.State.NEW, l.state())
-        assertEquals(0, world.core.members.list().size)
-        busy = false
+    @DisplayName("가입할 때 칩이 답하지 않으면 쉬었다 한 번 더 해 보고, 그래도 안 되면 가입을 막지 않고 예전 계산으로 가입한다")
+    fun busyChipJoinsTheOldWay() = runBlocking {
+        var calls = 0
+        val l = lock("b", chipKeys("b") { _, _ -> calls++; throw KeysBusy(IllegalStateException("busy")) })
         l.join()
-        assertEquals(3, l.version())
-        assertTrue(l.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+        assertEquals(2, calls)
+        assertEquals(2, l.version())
+        assertFalse(Files.exists(world.dir.resolve("b.keys.agree")))
+        val opened = l.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked
+        assertEquals(2, opened.access.version)
+        assertEquals(2, calls)
+        // 한 번만 답하지 않은 칩은 새 계산으로 가입한다.
+        var once = true
+        val later = lock("c", chipKeys("c") { real, point -> if (once) { once = false; throw KeysBusy(IllegalStateException("busy")) } else real.agree(point) })
+        later.join()
+        assertEquals(3, later.version())
+        assertEquals(3, (later.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access.version)
+    }
+
+    @Test
+    @DisplayName("이어 하던 가입을 예전 계산으로 고쳐 적은 직후에 꺼져도 다시 이어진다")
+    fun killedWhileFallingBack() = runBlocking {
+        faults += Fault.BEFORE
+        assertThrows<LinkLost> { runBlocking { lock("f").join() } }
+        if (!chip) return@runBlocking
+        assertEquals(3, versionOf("f"))
+        val real = SoftKeys(world.dir.resolve("f.keys"))
+        var calls = 0
+        val dying = object : DeviceKeys by real {
+            override fun agree(point: ByteArray) = real.agree(point).let { if (calls++ % 2 == 1) real.agree(blindPoint(it)) else it }
+            override fun destroyAgreement() = throw Killed()
+        }
+        assertThrows<Killed> { runBlocking { lock("f", dying).resumeJoin(PASSWORD.toCharArray()) } }
+        // 키는 아직 있고, 적힌 것은 이미 예전 계산이다. 키가 지워진 뒤에 꺼졌어도 마찬가지로 이어진다.
+        assertEquals(2, versionOf("f"))
+        real.destroyAgreement()
+        val again = lock("f")
+        again.resumeJoin(PASSWORD.toCharArray())
+        assertEquals(2, again.version())
+        assertTrue(again.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
     }
 
     @Test
