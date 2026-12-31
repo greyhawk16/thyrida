@@ -891,7 +891,7 @@ class ScreenTest {
         joinAndOpen()
         meetFriend()
         compose.onNodeWithContentDescription("설정").performClick()
-        see("대화에 친 글은 폰을 분석하면 되살릴 수 있어요")
+        see("대화와 이름 칸에 친 글은 폰을 분석하면 되살릴 수 있어요")
         compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
         compose.onAllNodes(hasSetTextAction()).onFirst().performClick()
         compose.onNodeWithContentDescription("띄어쓰기").assertExists()
