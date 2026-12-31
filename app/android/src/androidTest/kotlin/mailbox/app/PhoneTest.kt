@@ -145,6 +145,8 @@ class PhoneTest {
         report("폰이 알리는 별도 칩(StrongBox): " + if (strongBox) "있음" else "없음")
         val keys = KeystoreKeys("trial-agree", strongBox)
         keys.destroy()
+        // securityLevels는 다른 키 셋도 읽는다. 없으면 KeysGone이다.
+        keys.create()
         val able = keys.createAgreement()
         report("키 합의용 키: " + if (able) "칩 안에 만들어짐 (${levelName(keys.securityLevels()["agree"])})" else "만들지 못했거나 칩 밖에 있음. 이 폰은 예전 계산으로 가입한다")
 
