@@ -1696,6 +1696,42 @@ class ScreenTest {
         runBlocking { assertTrue(lock.unlock(digits.toCharArray()) is UnlockResult.Unlocked) }
     }
 
+    /** 직접 지은 여섯 자리 숫자로 가입한다. 막히면 무엇 때문인지 화면이 따로 말해 준다. */
+    @Test
+    fun ownSixDigits() {
+        start()
+        see("서버 초대 QR")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        tap("숫자로")
+        fun first(digits: String) {
+            val box = field("비밀번호")
+            box.performScrollTo().performClick()
+            compose.waitForIdle()
+            while (box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isNotEmpty()) shuffledKeys(tr("지우기"))
+            shuffledKeys(*digits.map { "$it" }.toTypedArray())
+            field("한 번 더").performScrollTo().performClick()
+            compose.waitForIdle()
+        }
+        first("990312")
+        see("날짜로 읽히는 숫자예요.")
+        first("112211")
+        see("서로 다른 숫자가 4개 이상 들어 있어야 해요.")
+        first("147258")
+        see("많은 사람이 쓰는 숫자예요.")
+        first("48291")
+        see("숫자만이면 6자리 이상이어야 해요.")
+        val digits = "482915"
+        first(digits)
+        for (refusal in listOf("날짜로", "서로 다른 숫자가", "많은 사람이", "6자리 이상이어야")) compose.onAllNodesWithText(refusal, substring = true).assertCountEquals(0)
+        shuffledKeys(*digits.map { "$it" }.toTypedArray())
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("아직 연결한 상대가 없어요")
+        val lock = testLock(dir, "me") { LoopbackLink(core, NoListener) }
+        runBlocking { assertTrue(lock.unlock(digits.toCharArray()) is UnlockResult.Unlocked) }
+    }
+
     /** 숫자 비밀번호인 계정의 잠금 화면은 숫자판으로 열린다. 단어 비밀번호로 바꾸면 글자판으로 돌아간다. */
     @Test
     fun digitPasswordOnTheLockScreen() {

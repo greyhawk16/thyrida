@@ -340,8 +340,14 @@ internal val ENGLISH_TEXTS = mapOf(
         "A number password cannot contain spaces.",
     "숫자만이면 {0}자리 이상이어야 해요." to
         "A number password needs at least {0} digits.",
-    "맞히기 쉬운 숫자예요. 차례로 이어지거나 되풀이되거나 날짜로 읽혀요." to
-        "That number is easy to guess. It runs in order, repeats, or reads as a date.",
+    "서로 다른 숫자가 4개 이상 들어 있어야 해요." to
+        "It needs at least 4 different digits.",
+    "맞히기 쉬운 숫자예요. 차례로 이어지거나 같은 토막이 되풀이돼요." to
+        "That number is easy to guess. It runs in order or repeats the same piece.",
+    "날짜로 읽히는 숫자예요. 생일이나 기념일은 아는 사람이 맞히기 쉬워요." to
+        "That number reads as a date. Someone who knows you can guess a birthday or an anniversary.",
+    "많은 사람이 쓰는 숫자예요." to
+        "Many people use that number.",
     "숫자판이에요. 열 때마다 자리가 바뀌어요." to
         "Number pad. The places change each time it opens.",
     "숫자판" to
