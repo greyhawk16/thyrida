@@ -138,7 +138,7 @@ A room is a chat for several people. Rooms carry text only (`Rooms.kt`, `group/`
 
 ## Locking and destruction
 
-- Opening takes all three of the password, the phone's security chip and the server share. The order of the computation is in `Lock.kt`
+- Opening takes all three of the password, the phone's security chip and the server share. The order of the computation is in `Lock.kt`. The part done by the chip is one of two computations, chosen when joining by looking at the phone (see "Blinded computation" below)
 - **Checking:** the failure count is raised on disk first, and only then is the password compared. The other way round, cutting the power right after the comparison would get around the limit
 - **Changing the password:** the master key that opens the chats stays the same and is locked again with the new password and a new server share. The phone saves the old and the new entry side by side and checks that the new one opens → the server overwrites the share and the verifier hash at once, within one sector → the phone deletes the old entry. Until the server makes the change only the old password works, and afterwards only the new one. If the response is lost, the app finds out which it is on the next connection. The salt does not change. The old password cannot open old copies of the entry left on the phone, but a copy of the server disk (a snapshot) taken before the change still holds the old share. Five wrong entries of the current password in an open app lock the app
 - **Destruction on the server:** mark for destruction → overwrite the server share → overwrite the vault → delete the member. If interrupted, it finishes at the next start
@@ -236,6 +236,28 @@ On Linux 7.0 in QEMU (2 GB of memory), about 10,000 to 12,000 pages were freed i
 - Someone who gets both the hash left in Keystore and the salt on the phone can guess passwords without the server's attempt limit. Then only Argon2id and the length of the password stand in the way
 - The signature used to join has changed, so joining now needs app25 or later and server 0.1.7 or later. Existing accounts are not affected
 - The signature used to join changed once more (it now signs a hash of the whole original). The server accepts only the new form. Apps up to 0.35 and servers up to 0.1.13 cannot complete a join with a server or app from after this change. Existing accounts are not affected
+
+**Blinded computation (lock version 3):** to stop the guessing from "the hash left in Keystore plus the salt" described above, accounts that join from now on hide the value derived from the password behind a fresh random number each time before handing it to the chip (`Blind.kt`).
+
+```
+A = Argon2id(password, the phone's salt)
+P = point(A)         x = SHA-256("mailbox-blind-point-v1" ‖ A ‖ counter), counter raised from 0 until x is on P-256. y is even
+R = r·P              r is a new random number each time. Only R goes to the chip
+S = k·R              k is the key-agreement key inside the chip. Only the x coordinate comes back
+M = x(r⁻¹·S) = x(k·P)
+B = HKDF(A + M)      the rest is as before
+```
+
+- Only the coordinates of R and S pass through Keystore. Without r they are unrelated to A, so what is left there, together with the salt, cannot tell whether a password guess is right. Whether that holds in practice has not been measured yet
+- The counter is 4 bytes big-endian, and coordinates and random numbers are always 32 bytes. The counter also goes up when the hash is not below the curve's prime. The point is never made by multiplying the base point by a hash: then k·P would follow from the public half of the chip key and the chip would not be needed
+- Every point multiplication is done by the platform's ECDH. The app itself only picks the x coordinate, recovers y from x (one square root) and inverts r. The multiplications by the random number use a software key, and the code stops if the implementation chosen for them is Keystore, because then the random number would pass through Keystore
+- Test vectors are in `app/core/src/test/resources/blind-vectors.txt`, made by `blind_vectors.py`, which does the point arithmetic separately with the standard library only. They include an x with leading zeros, counters raised several times, and a result with a leading zero (`BlindTest`)
+- **The phone is checked before this is used.** When joining, the app tries to create a key-agreement key inside the chip and looks at whether its security level is TEE or StrongBox (`KeystoreKeys.createAgreement`). It then hands over an arbitrary value twice, hidden behind different random numbers, and checks that the results are equal (`Lock.blindable`). If any of these fails, the key is deleted and the account joins with the earlier computation (version 2). The choice is written to the lock file, and resuming a join and unlocking follow what is written. A chip that does not answer for a moment is not read as unable: joining stops and is tried again
+- StrongBox is treated the same way. It is requested only when the phone reports a separate chip (`FEATURE_STRONGBOX_KEYSTORE`), and if the request fails the key is made in the TEE
+- Joining, unlocking and changing the password each compute twice with different random numbers and use the result only when both are equal. If they differ, or the chip returns a value that is not on the curve, it is an error and not a wrong password (the same path as "the security chip is not answering"), and nothing is sent to the server. During a join the file is rewritten as version 2 and the join starts over
+- Existing accounts are not moved. Changing the password works as before, and an account's computation never changes
+- Limits: if the random number r and the point R are both left in the app's memory, the same guessing is possible as before. `BigInteger` and key objects cannot be overwritten and may stay until the app locks. All this change does is move the values from a process the app cannot erase into one it erases on locking. Nothing changes for someone who holds both the phone and the server. A phone that joined with version 2 (one that cannot agree keys inside the chip) is as before
+- Not yet run on a real phone. Whether a Galaxy A37 or an emulator makes this key inside the chip, how long one operation takes, and how much slower unlocking gets is reported by `PhoneTest.blindedUnlock`. Every unlock calls the chip twice
 
 **What remained in tests (Android 17):** app18: 1 of 2 runs, one page with the database and vault keys. app19 and app20: 0 of 6 runs each. app23: 1 of the first 2 runs, one sent burn-after-read message (free memory), and 1 of 9 runs under changed conditions, the password proof (`keystore2`). What remained in free memory with app18 and app23 looks like the result of the moves described above, but physical addresses were not followed in those two runs, so this is not confirmed.
 

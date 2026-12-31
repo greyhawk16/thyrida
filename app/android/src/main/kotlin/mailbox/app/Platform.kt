@@ -1,6 +1,7 @@
 package mailbox.app
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Process
 import mailbox.core.AtomicStateFile
 import mailbox.core.Db
@@ -57,7 +58,8 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
     private val dir = context.noBackupFilesDir
     private val database = File(dir, "phone.db")
 
-    override val keys = KeystoreKeys()
+    // 별도 칩이 있다고 알리는 폰에서만 그 칩을 청한다.
+    override val keys = KeystoreKeys(strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
     override val state = AtomicStateFile(File(dir, "lock"))
     override val hash = Argon2
     private val chosen = File(dir, "language")
