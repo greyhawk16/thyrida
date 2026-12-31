@@ -158,6 +158,8 @@ private fun suggestedPassword(): Boolean {
         onDispose { screen.keepScreenOn = false }
     }
     var digits by remember { mutableStateOf(false) }
+    // 숫자를 보다가 돌아와도 외우던 단어가 그대로 있게, 숫자를 고르기 전에 뽑아 둔다.
+    var suggestion by remember { mutableStateOf(Passwords.suggest(Language.current.words)) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(!digits, { digits = false }, { Text(tr("단어로")) })
         FilterChip(digits, { digits = true }, { Text(tr("숫자로")) })
@@ -166,7 +168,6 @@ private fun suggestedPassword(): Boolean {
         SuggestedDigits()
         return true
     }
-    var suggestion by remember { mutableStateOf(Passwords.suggest(Language.current.words)) }
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text(tr("앱이 뽑은 비밀번호"), style = MaterialTheme.typography.labelLarge)

@@ -539,18 +539,23 @@ fun PrivateTyping(
     val focus = LocalFocusManager.current
     val done by rememberUpdatedState(onDone ?: { focus.clearFocus() })
     val mine = remember(state, limit, multiline, secret, mixEach, digits) { KeyboardHost.Target(state, limit, multiline, secret, mixEach, digits) { done() } }
-    DisposableEffect(mine) { onDispose { if (host.target === mine) host.focus(null) } }
+    var focused by remember { mutableStateOf(false) }
+    fun open() {
+        host.show(if (latin || Language.current != Language.KOREAN) Layer.LATIN else Layer.HANGUL)
+        // 글자판을 먼저 정해 두어야 숫자판에서 돌아갈 곳이 있다.
+        if (mine.digits) host.show(Layer.DIGITS)
+        host.focus(mine)
+    }
+    DisposableEffect(mine) {
+        // 칸에 포커스가 있는 채로 받는 것이 바뀌면(단어에서 숫자로) 포커스가 다시 오지 않는다. 새것으로 자판을 다시 연다.
+        if (focused && host.target !== mine) open()
+        onDispose { if (host.target === mine) host.focus(null) }
+    }
     InterceptPlatformTextInput({ _, _ -> awaitCancellation() }) {
         field(
             Modifier.hidden(state.takeIf { secret != null }).onFocusChanged {
-                if (it.isFocused) {
-                    host.show(if (latin || Language.current != Language.KOREAN) Layer.LATIN else Layer.HANGUL)
-                    // 글자판을 먼저 정해 두어야 숫자판에서 돌아갈 곳이 있다.
-                    if (mine.digits) host.show(Layer.DIGITS)
-                    host.focus(mine)
-                } else if (host.target === mine) {
-                    host.focus(null)
-                }
+                focused = it.isFocused
+                if (it.isFocused) open() else if (host.target === mine) host.focus(null)
             },
         )
     }

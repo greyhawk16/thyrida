@@ -101,7 +101,13 @@ class PasswordsTest {
         }
         // 날짜가 못 되는 것은 받는다. 13월, 32일, 1899년.
         for (notDate in listOf("481537", "18991345", "48133299")) assertEquals(null, Passwords.check(notDate), notDate)
-        for (common in listOf("147258", "159753", "3141592653")) assertEquals(Problem.GUESSABLE_DIGITS, Passwords.check(common), common)
+        // 연월로 읽히는 여섯 자리.
+        for (month in listOf("199812", "121998", "203607")) assertEquals(Problem.GUESSABLE_DIGITS, Passwords.check(month), month)
+        assertEquals(null, Passwords.check("189912"))
+        // 널리 쓰이는 숫자. 공개된 목록에서 가져온 것과 손으로 더한 것.
+        for (common in listOf("147258", "159753", "3141592653", "789456123", "123654", "147852369", "142536", "5201314", "123789", "2718281828")) {
+            assertEquals(Problem.GUESSABLE_DIGITS, Passwords.check(common), common)
+        }
         // 숫자 사이에 띄어쓰기가 있으면 숫자 비밀번호가 아니다. 숫자판에는 띄어쓰기가 없다.
         assertEquals(Problem.DIGITS_ONLY, Passwords.check("4829 1506"))
         // 전각 숫자는 같은 비밀번호다.

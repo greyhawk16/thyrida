@@ -1602,7 +1602,25 @@ class ScreenTest {
         scanned = ServerInvite("test", core.invite()).encode()
         tap("시험용 카메라")
         see("비밀번호를 정해")
-        tap("숫자로")
+        // 칸에 자판이 열린 채로 "숫자로"를 누르면 그 자리에서 숫자판으로 바뀌고, "단어로"를 누르면 글자판으로 돌아온다.
+        fun words() = compose.onAllNodes(hasText(" ", substring = true)).fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }.first { it.split(" ").size == Passwords.WORDS && Passwords.check(it) == null }
+        val suggested = words()
+        field("비밀번호").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("한/영").assertExists()
+        compose.onNodeWithText("숫자로").performScrollTo().performClick()
+        see(padNote)
+        compose.onAllNodesWithContentDescription("한/영").assertCountEquals(0)
+        rested()
+        shuffledKeys("4")
+        assertEquals("•", field("비밀번호").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        shuffledKeys("지우기")
+        compose.onNodeWithText("단어로").performScrollTo().performClick()
+        gone(padNote)
+        compose.onNodeWithContentDescription("한/영").assertExists()
+        // 숫자를 보다 돌아와도 외우던 단어는 그대로다.
+        assertEquals(suggested, words())
+        compose.onNodeWithText("숫자로").performScrollTo().performClick()
         see("14자리")
         // 뽑은 숫자는 네 자리씩 띄어 보여 준다.
         fun shown() = compose.onAllNodes(hasText(" ", substring = true)).fetchSemanticsNodes()

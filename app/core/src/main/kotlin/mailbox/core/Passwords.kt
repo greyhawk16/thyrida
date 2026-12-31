@@ -71,7 +71,7 @@ object Passwords {
         text.length < MIN_DIGITS -> Problem.TOO_FEW_DIGITS
         // 글자가 섞인 비밀번호는 다섯 가지지만 숫자는 네 가지다. 다섯이면 무작위 여섯 자리의 40%가 버려진다.
         text.toSet().size < 4 -> Problem.REPEATED
-        steps(text) || repeats(text) || date(text) || text in commonDigits || text in common -> Problem.GUESSABLE_DIGITS
+        steps(text) || repeats(text) || date(text) || text in commonDigits -> Problem.GUESSABLE_DIGITS
         else -> null
     }
 
@@ -84,7 +84,7 @@ object Passwords {
         (1..text.length / 2).any { period -> (period until text.length).all { text[it] == text[it - period] } } ||
             (text.length % 2 == 0 && (text.indices step 2).all { text[it] == text[it + 1] })
 
-    /** 여섯 자리와 여덟 자리가 날짜로 읽힌다. 연도 네 자리는 1900~2099만 본다. */
+    /** 여섯 자리와 여덟 자리가 날짜로 읽힌다. 연도 네 자리는 1900~2099만 본다. 여섯 자리는 연월(199812, 121998)도 본다. */
     private fun date(text: String): Boolean {
         fun day(month: String, day: String) = month.toInt() in 1..12 && day.toInt() in 1..DAYS[month.toInt() - 1]
         fun year(year: String) = year.toInt() in 1900..2099
@@ -94,21 +94,18 @@ object Passwords {
                 (year(text.substring(4, 8)) && (day(text.substring(0, 2), text.substring(2, 4)) || day(text.substring(2, 4), text.substring(0, 2))))
             else -> return false
         }
-        // 연월일, 월일연, 일월연.
-        return day(b, c) || day(a, b) || day(b, a)
+        fun month(month: String) = month.toInt() in 1..12
+        // 연월일, 월일연, 일월연, 연월, 월연.
+        return day(b, c) || day(a, b) || day(b, a) || (year(a + b) && month(c)) || (month(a) && year(b + c))
     }
 
     private val DAYS = intArrayOf(31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
-    /** 사람들이 흔히 고르는 숫자. 위의 꼴에 걸리지 않는 것만 손으로 적었다. 자판의 줄과 대각선, 원주율 같은 것이다. */
-    private val commonDigits = setOf(
-        "147258", "258369", "147369", "159753", "357159", "951753", "753951", "159357", "147852", "741852", "852963", "963852",
-        "789456", "456123", "321654", "654987", "246810", "135790", "024680", "135791", "102030", "314159", "271828", "141421",
-        "147258369", "369258147", "741852963", "963852741", "123654789", "789654123", "159753468", "1029384756", "5647382910",
-        "1357924680", "2468013579", "1357902468", "0246813579", "3141592653", "31415926", "314159265", "2718281828", "27182818",
-        "12345678910", "1234567891", "0123456788", "1234512345", "1234554321", "123454321", "12344321", "123321", "1234321",
-        "1122334455", "1020304050", "1213141516", "0102030405",
-    )
+    /**
+     * 사람들이 흔히 고르는 숫자. 영국 NCSC가 공개한 "가장 많이 쓰인 비밀번호 10만 개" 가운데 숫자만 6자리 이상인 2만여 개에,
+     * 거기에 없는 자판의 줄과 대각선, 원주율 같은 것 몇 개를 손으로 더했다. [common]에는 숫자만인 것이 없다.
+     */
+    private val commonDigits by lazy { lines("common-digits.txt").toHashSet() }
 
     /** 입력하던 마지막 단어를 이어 줄 후보. 한글은 글자를 만드는 중에도 맞춘다. */
     fun complete(typed: String, limit: Int = 4): List<String> {

@@ -187,6 +187,11 @@ class Session(
     private val removing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     private val engine = Engine(access.databaseKey.use { platform.openDatabase(it) }, access, this)
 
+    // init이 다른 스레드에서 연결을 시작하고, 연결되면 비밀번호 바꾸기의 결과가 올 수 있다. 그 전에 만들어 둔다.
+    /** 바꾸려는 새 비밀번호가 숫자만인지. 바꾸기가 끝난 것을 안 뒤에 적는다. 그 전에 적으면 끊겼을 때 옛 비밀번호와 어긋난다. */
+    @Volatile
+    private var nextDigits: Boolean? = null
+
     init {
         engine.alert = platform.alert
         startDeadline()
@@ -925,10 +930,6 @@ class Session(
     }
 
     private fun passwordError(text: String) = state.update { it.copy(passwordError = text) }
-
-    /** 바꾸려는 새 비밀번호가 숫자만인지. 바꾸기가 끝난 것을 안 뒤에 적는다. 그 전에 적으면 끊겼을 때 옛 비밀번호와 어긋난다. */
-    @Volatile
-    private var nextDigits: Boolean? = null
 
     private fun passwordResult(changed: Boolean) {
         if (!changed) return notify(NOT_CHANGED)
