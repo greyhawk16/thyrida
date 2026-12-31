@@ -3,7 +3,7 @@
 // `flush-lab.sh`가 에뮬레이터에서 root로 부른다. 인자: 방법, 표식(16글자), 쓸 MB, 옮긴 뒤 기다릴 초.
 //   none 덮지 않는다, now 지금의 flush_free, twice 두 번, huge 2MB짜리 큰 페이지부터 받고 flush_free, hugeonly 큰 페이지만
 //   mix flush_free를 하고, 받은 것을 한 장 걸러 돌려준 뒤 큰 페이지로 받기를 되풀이한다.
-// `fill 표식 MB`로 부르면 빈 메모리를 그만큼 표식으로 채우고 지우지 않은 채 죽는다. 그 뒤에 덮으면 덮기가 빈 메모리의
+// `hold MB`로 부르면 빈 메모리가 그만큼 남을 때까지 쥐고 있는다. `fill 표식 MB`로 부르면 빈 메모리를 그만큼 표식으로 채우고 지우지 않은 채 죽는다. 그 뒤에 덮으면 덮기가 빈 메모리의
 // 어느 만큼에 닿지 못했는지가 회차마다 나온다. 진짜로 새는 일은 드물어서 샌 횟수로는 방법을 견줄 수 없다.
 #include "../../main/jni/wipe.c"
 
@@ -98,7 +98,26 @@ static int fill(const char *mark, size_t mb) {
     return 1;
 }
 
+// 빈 메모리가 [leave] MB만 남을 때까지 받아 쥐고 있는다. 진짜 앱이 잠글 때는 빈 메모리가 적고 파일 캐시가 많다.
+static int hold(long leave) {
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE), chunk = 4 << 20;
+    write_file("/proc/self/oom_score_adj", "-1000");
+    long held = 0;
+    // 0이 아닌 값을 적는다. 커널이 비슷한 페이지를 합치거나 줄이지 못하게 자리마다 다르다.
+    while (free_kb() > leave * 1024 + 4096) {
+        char *p = mmap(NULL, chunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) die("mmap");
+        madvise(p, chunk, MADV_NOHUGEPAGE);
+        for (size_t at = 0; at < chunk; at += page) *(uintptr_t *)(p + at) = (uintptr_t)(p + at);
+        held += (long)(chunk >> 20);
+    }
+    printf("holding %ld free %ld pid %d\n", held, free_kb(), getpid());
+    fflush(stdout);
+    for (;;) sleep(60);
+}
+
 int main(int count, char **args) {
+    if (count == 3 && strcmp(args[1], "hold") == 0) return hold(atol(args[2]));
     if (count == 4 && strcmp(args[1], "fill") == 0 && strlen(args[2]) == 16) return fill(args[2], (size_t)atol(args[3]));
     if (count != 5 || strlen(args[2]) != 16) return 2;
     const char *way = args[1];
