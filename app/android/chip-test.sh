@@ -17,10 +17,18 @@ for app in mailbox.app mailbox.app.test; do
 done
 installed=() server= reversed=
 clean_up() {
+    local left
     [[ -z $server ]] || kill "$server" 2>/dev/null || true
+    # 껐다 켠 뒤에는 adb가 잠깐 끊길 수 있다.
+    for _ in $(seq 60); do [[ $(a get-state 2>/dev/null) == device ]] && break; sleep 2; done
     [[ -z $reversed ]] || a reverse --remove "tcp:$PORT" 2>/dev/null || true
     for app in ${installed[@]+"${installed[@]}"}; do a uninstall "$app" || true; done
-    echo "남은 시험용 앱: $(a shell pm list packages | tr -d '\r' | grep -xE 'package:mailbox\.app(\.test)?' || echo 없음)"
+    left=$(a shell pm list packages 2>/dev/null | tr -d '\r') || left=
+    if [[ -z $left ]]; then
+        echo "폰에 닿지 못해 시험용 앱이 남았는지 모른다. 직접 지운다: ${installed[*]-}"
+    else
+        echo "남은 시험용 앱: $(grep -xE 'package:mailbox\.app(\.test)?' <<<"$left" || echo 없음)"
+    fi
 }
 trap clean_up EXIT
 rm -rf "$out/server" "$out/invites"
@@ -55,10 +63,13 @@ echo "지금 폰을 껐다 켜고 잠금을 풀면 된다"
 now=$was
 for _ in $(seq 600); do
     now=$(boot || true)
-    [[ -n $now && $now != "$was" && $(a shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]] && a shell dumpsys user 2>/dev/null | grep -q RUNNING_UNLOCKED && break
+    [[ -n $now && $now != "$was" && $(a shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]] && [[ $(a shell dumpsys user 2>/dev/null) == *RUNNING_UNLOCKED* ]] && break
     sleep 2
 done
 if [[ -n $now && $now != "$was" ]]; then
+    # 막 켜진 폰은 adb가 한 번 더 끊겼다 붙을 수 있다.
+    sleep 20
+    a wait-for-device
     a reverse "tcp:$PORT" "tcp:$PORT"
     step again; passed "껐다 켠 뒤"
 else
