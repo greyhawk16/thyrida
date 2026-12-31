@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
@@ -140,6 +141,8 @@ private fun RubBar(label: String, enabled: Boolean, typed: Int, onFull: () -> Un
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(28.dp)).background(colors.surfaceVariant)
+            // 화면 가장자리에서 시작한 문지르기는 뒤로 가기 몸짓이 가져가 누름만 오고 움직임이 오지 않는다. 막대 자리에서는 그 몸짓을 뺀다.
+            .systemGestureExclusion()
             .semantics(mergeDescendants = true) {
                 progressBarRangeInfo = ProgressBarRangeInfo(filled, 0f..1f)
                 // 문지를 수 없는 사람(스위치 제어, 음성 제어)이 갇히지 않게 접근성 서비스의 누르기는 바로 넘긴다.
@@ -170,7 +173,7 @@ fun RubChoice(onChange: (Boolean) -> Unit) =
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(tr("문질러서 열기"), style = MaterialTheme.typography.titleMedium)
-            Note(tr("비밀번호를 친 뒤 문질러야 열려요. 폰에 남는 비밀번호 터치 기록이 줄어요. 자판 섞기를 껐다면 켜 두세요."))
+            Note(tr("비밀번호를 친 뒤 문질러야 열려요. 폰에 남는 터치 기록이 줄지만 없어지지는 않아요. 자판 섞기를 대신하지 못해요."))
         }
         val title = tr("문질러서 열기")
         Switch(PasswordKeys.rub, onChange, Modifier.semantics { contentDescription = title })

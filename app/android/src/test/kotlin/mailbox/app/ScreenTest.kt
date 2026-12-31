@@ -2572,4 +2572,26 @@ class ScreenTest {
         gone("연결하는 중")
         picture("25-room-renewed")
     }
+
+    /**
+     * 연결이 Session의 생성자가 끝나기 전에 맺어진다. 다른 스레드가 먼저 달린 것과 같다.
+     * 생성자의 init보다 뒤에 만들어지는 것을 연결이 읽으면 연결하는 일이 죽고 "연결하는 중"에 멈췄다.
+     */
+    @Test
+    fun linkBeforeConstructorEnds() {
+        val early = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                val thread = Thread(block)
+                thread.start()
+                thread.join(300)
+            }
+        }
+        val first = Messenger(FakePlatform(), scope, io = early)
+        messenger = first
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        compose.waitUntil(5_000) { first.stage.value is Stage.NewPassword }
+        first.setPassword(PASSWORD)
+        compose.waitUntil(15_000) { (first.stage.value as? Stage.Open)?.session?.view?.value?.online == true }
+        assertEquals(emptyList<Throwable>(), crashes)
+    }
 }
