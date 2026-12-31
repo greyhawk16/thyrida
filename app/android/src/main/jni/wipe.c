@@ -40,6 +40,8 @@
 // 커널이 앱에 내주지 않고 비워 두는 양보다 커야 한다.
 #define SWAP_KB (128L << 10)
 #define SWAPS 4
+// 꼭 하는 바퀴가 끝난 뒤, 빈 메모리를 다시 보기 전에 쉬는 시간.
+#define REFILL_PAUSE_MS 50
 #define MAX_HELPERS 16
 #define MAX_CHUNKS 32768
 
@@ -354,6 +356,24 @@ static void drop_tables(void) {
     for (int i = 0; i < 30 && free_kb() < before + SWAP_KB / 2; i++) sleep_ms(1);
 }
 
+// 바꿔 받기 한 번. 표를 놓고 그만큼 보통 페이지로 받은 다음, 먼저 받은 페이지를 놓고 CPU 몫과 표를 다시 받는다.
+static void swap_pages(void) {
+    drop_tables();
+    take_pages(SWAP_KB + FLUSH_EXTRA_KB);
+    drop_pages(SWAP_KB * 2);
+    take_own();
+    take_tables();
+}
+
+// 바꿔 받는 사이에 새로 풀린 빈 메모리를 받는다. 받았으면 1이다. 받은 것은 놓지 않는다.
+// 빈 메모리가 SWAP_KB 아래면 받지 않는다. 처음에 되풀이해 받을 때와 같은 조건이다.
+static int refill(void) {
+    const long kb = free_kb();
+    if (kb <= SWAP_KB || now_ms() >= state.end) return 0;
+    take_pages(kb);
+    return 1;
+}
+
 // 비어 있는 메모리를 받는다. 받은 것은 끝날 때 0인 채로 돌아간다. 시간 안에 못 받은 것은 남는다.
 //
 // 커널은 구역마다 얼마쯤을 비워 두고 앱에는 내주지 않는다. 막 돌아온 페이지부터 다시 내주므로, 받고 돌려주기를
@@ -367,11 +387,17 @@ static void flush_free(void) {
     take_pages(free_kb() + FLUSH_EXTRA_KB);
     for (int i = 0; i < SWAPS && free_kb() > SWAP_KB && now_ms() < state.end; i++) take_pages(free_kb());
     for (int i = 0; i < SWAPS && now_ms() < state.end; i++) {
-        drop_tables();
-        take_pages(SWAP_KB + FLUSH_EXTRA_KB);
-        drop_pages(SWAP_KB * 2);
-        take_own();
-        take_tables();
+        swap_pages();
+        refill();
+    }
+    // 잠그는 동안 다른 프로세스나 캐시가 내놓는 메모리는 한꺼번에 오지 않는다. 받은 것이 없는 바퀴가 두 번 이어질 때까지 다시 본다.
+    // 새로 풀린 페이지가 많으면 받기가 그쪽에서 먼저 채워져, 전부터 비어 있던 쪽이 덜 덮인다. 그래서 받았으면 바꿔 받기도 한 번 더 한다.
+    for (int dry = 0; dry < 2 && now_ms() < state.end;) {
+        sleep_ms(REFILL_PAUSE_MS);
+        if (refill()) {
+            dry = 0;
+            swap_pages();
+        } else dry++;
     }
 }
 
