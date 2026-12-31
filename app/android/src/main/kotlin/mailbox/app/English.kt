@@ -54,6 +54,10 @@ internal val ENGLISH_TEXTS = mapOf(
         "This is not a server invite. Make sure you got this QR code from the person who runs the server.",
     "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요. 새 초대도 안 되면 앱과 서버가 서로 맞는 버전인지 확인해 주세요." to
         "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one. If a new one fails too, check that the app and the server are versions that work together.",
+    "이 계정은 잠금을 풀 때 비밀번호에서 나온 값을 가려서 보안 칩에 맡겨요." to
+        "When unlocking, this account hides the value made from the password before handing it to the security chip.",
+    "이 계정은 예전 계산으로 잠금을 풀어요." to
+        "This account unlocks with the earlier computation.",
     "Thyrida는 ‘티리다’라고 읽어요." to
         "Thyrida is pronounced “tee-ree-da”.",
     "비밀번호가 달라요." to

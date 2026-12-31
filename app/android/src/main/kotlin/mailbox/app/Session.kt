@@ -167,6 +167,9 @@ class Session(
     private val scope = parent + SupervisorJob(parent.coroutineContext[Job])
     val guarded = platform.guarded
     val memberNumber: String = access.member.bytes.hex()
+
+    /** 값을 가려서 보안 칩에 맡기는 계산으로 가입한 계정인지. 잠금을 푼 뒤에만 알 수 있다. */
+    val blinded: Boolean = access.version >= 3
     private val state = MutableStateFlow(View(alert = platform.alert))
     val view: StateFlow<View> = state.asStateFlow()
 

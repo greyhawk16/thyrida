@@ -65,7 +65,8 @@ class KeyLedger {
 
 const val SERVER_VERSION = "0.1.12"
 
-class World(val dir: Path) : AutoCloseable {
+/** [chip]이 false면 폰들이 키 합의를 칩 안에서 하지 못한다. 그런 폰은 예전 계산(잠금 version 2)으로 가입한다. */
+class World(val dir: Path, val chip: Boolean = true) : AutoCloseable {
     var now = TimeUnit.DAYS.toMillis(20_000)
     var onDestroyStep: (DestroyStep) -> Unit = {}
     var onServerStep: (VaultStep) -> Unit = {}
@@ -93,7 +94,7 @@ class World(val dir: Path) : AutoCloseable {
 class Phone(val world: World, val name: String, file: StateFile = AtomicStateFile(world.dir.resolve("$name.lock").toFile())) : EngineEvents, Probe {
     private val path = world.dir.resolve("$name.db")
     var fault: () -> LoopbackLink.Fault = { LoopbackLink.Fault.NONE }
-    val lock = testLock(world.dir, name, file = file) { LoopbackLink(world.core, NoListener) { fault() } }
+    val lock = testLock(world.dir, name, SoftKeys(world.dir.resolve("$name.keys"), world.chip), file) { LoopbackLink(world.core, NoListener) { fault() } }
 
     val access: Access = runBlocking {
         lock.join(ServerInvite("test", world.core.invite()), PASSWORD.toCharArray())

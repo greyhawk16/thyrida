@@ -3,7 +3,9 @@ package mailbox.harness
 import kotlinx.coroutines.runBlocking
 import mailbox.core.AccessRefused
 import mailbox.core.AtomicStateFile
+import mailbox.core.BlindFailed
 import mailbox.core.DeviceKeys
+import mailbox.core.KeysBusy
 import mailbox.core.Passwords
 import mailbox.core.Link
 import mailbox.core.LinkLost
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.signal.libsignal.protocol.kdf.HKDF
+import java.math.BigInteger
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.text.Normalizer
@@ -38,12 +41,23 @@ import kotlin.text.Charsets.ISO_8859_1
 
 private const val NEW = "새로 정한 비밀번호"
 
-class LockTest {
-    private val world = World(tempDir())
+/** 키 합의를 칩 안에서 하지 못하는 폰. 예전 계산(version 2)으로 가입하고, 같은 시험을 모두 통과해야 한다. */
+class OldLockTest : LockTests(chip = false)
+
+/** 키 합의를 칩 안에서 하는 폰. 새 계산(version 3)으로 가입한다. */
+class LockTest : LockTests(chip = true)
+
+abstract class LockTests(private val chip: Boolean) {
+    private val world = World(tempDir(), chip)
+
+    private fun keys(name: String) = SoftKeys(world.dir.resolve("$name.keys"), chip)
+    private fun lock(name: String, keys: DeviceKeys = keys(name)) = testLock(world.dir, name, keys) { dial() }
+    private fun saved(name: String) = keys(name).unwrap(Files.readAllBytes(world.dir.resolve("$name.lock")))
+    private fun versionOf(name: String) = saved(name)[0].toInt()
 
     /** 서버에 보낸 요청마다 순서대로 적용할 고장. 다 쓰면 고장이 없다. */
     private val faults = ArrayDeque<Fault>()
-    private val lock = testLock(world.dir, "p") { dial() }
+    private val lock = lock("p")
 
     private fun dial(): Link = LoopbackLink(world.core, NoListener) { faults.removeFirstOrNull() ?: Fault.NONE }
     private fun invite() = ServerInvite("test", world.core.invite())
@@ -59,7 +73,7 @@ class LockTest {
         lock.join()
         val a = unlock() as UnlockResult.Unlocked
         world.restartServer()
-        val b = testLock(world.dir, "p") { dial() }.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked
+        val b = lock("p").unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked
         assertArrayEquals(a.access.databaseKey.use { it.copyOf() }, b.access.databaseKey.use { it.copyOf() })
     }
 
@@ -85,11 +99,13 @@ class LockTest {
     @DisplayName("열쇠 저장소에는 비밀번호에서 나온 값도 서버에 내는 증명도 그대로 주지 않는다")
     fun keyStoreSeesNoSecrets() = runBlocking {
         val seen = mutableListOf<ByteArray>()
-        val real = SoftKeys(world.dir.resolve("q.keys"))
+        val agreed = mutableListOf<ByteArray>()
+        val real = keys("q")
         val keys = object : DeviceKeys by real {
             override fun sign(data: ByteArray) = real.sign(data).also { seen += data.copyOf() }
             override fun hmac(data: ByteArray) = real.hmac(data).also { seen += data.copyOf(); seen += it.copyOf() }
             override fun wrap(plain: ByteArray) = real.wrap(plain).also { seen += plain.copyOf() }
+            override fun agree(point: ByteArray) = real.agree(point).also { agreed += point.copyOf(); agreed += it.copyOf() }
         }
         val sent = mutableListOf<Request>()
         val challenges = mutableListOf<ByteArray>()
@@ -114,9 +130,23 @@ class LockTest {
         val stretched = stretched(Files.readAllBytes(world.dir.resolve("q.lock")).let(real::unwrap).let(::saltOf))
         val verifier = proofs.last()
         assertFalse(verifier.all { it.toInt() == 0 })
-        assertTrue(seen.size >= 8)
-        for (secret in listOf(stretched, verifier, hkdf(real.hmac(stretched), "verifier"))) {
+        assertEquals(if (chip) 3 else 2, versionOf("q"))
+        assertTrue(seen.size >= if (chip) 4 else 8)
+        seen += agreed
+        val mixed = mixed(real, stretched)
+        assertArrayEquals(verifier, hkdf(hkdf(stretched + mixed, "device"), "verifier"))
+        // 예전 계산에서는 칩이 준 값(HMAC)이 저장소를 그대로 지난다. 새 계산에서는 그 자리의 값도 지나지 않는다.
+        for (secret in listOfNotNull(stretched, verifier, mixed.takeIf { chip }, hkdf(real.hmac(stretched), "verifier"), blindPoint(stretched).copyOf(32))) {
             assertFalse(seen.any { String(secret, ISO_8859_1) in String(it, ISO_8859_1) })
+        }
+        if (chip) {
+            // 가입할 때 확인 한 번(두 번 계산), 가입과 열기에 두 번씩. 칩이 받은 점은 매번 다르다.
+            assertEquals(12, agreed.size)
+            assertEquals(12, agreed.map { it.toList() }.toSet().size)
+            // 칩이 준 값을 그대로 섞어서는 증명이 나오지 않는다.
+            assertFalse(agreed.any { it.size == 32 && hkdf(hkdf(stretched + it, "device"), "verifier").contentEquals(verifier) })
+        } else {
+            assertTrue(agreed.isEmpty())
         }
         // 가입 서명에는 원문 전체의 해시만 간다. 증명의 해시도, 가입한 연결의 서버 난수도 저장소를 지나지 않는다.
         assertEquals(listOf("Join", "Auth", "Unlock"), sent.map { it::class.simpleName })
@@ -170,7 +200,7 @@ class LockTest {
         assertTrue(unlock("48291507") is UnlockResult.Wrong)
         assertEquals(Passwords.normalize(wide) == digits, unlock(wide) is UnlockResult.Unlocked)
         // 전각 숫자로 정한 비밀번호도 같은 길로 열린다.
-        val other = testLock(world.dir, "wide") { dial() }
+        val other = lock("wide")
         other.join(invite(), wide.toCharArray())
         assertTrue(other.unlock(wide.toCharArray()) is UnlockResult.Unlocked)
     }
@@ -208,10 +238,10 @@ class LockTest {
     fun resumesJoin() = runBlocking {
         for (f in listOf(Fault.BEFORE, Fault.AFTER)) {
             val name = "r$f"
-            val l = testLock(world.dir, name) { dial() }
+            val l = lock(name)
             faults += f
             assertThrows<LinkLost> { runBlocking { l.join() } }
-            val again = testLock(world.dir, name) { dial() }
+            val again = lock(name)
             assertEquals(Lock.State.JOINING, again.state())
             again.resumeJoin("다른 비밀번호를 넣음".toCharArray())
             assertTrue(again.unlock(PASSWORD.toCharArray()) is UnlockResult.Wrong)
@@ -309,7 +339,7 @@ class LockTest {
             changing = false
             world.restartServer()
 
-            val lock = testLock(world.dir, name) { dial() }
+            val lock = lock(name)
             val (works, not) = if (at >= Kill.AFTER_COMMIT) NEW to PASSWORD else PASSWORD to NEW
             val wrong = lock.unlock(not.toCharArray()) as UnlockResult.Wrong
             assertEquals(at != Kill.BEFORE_BOTH, wrong.changing, "$at")
@@ -350,9 +380,159 @@ class LockTest {
 
     private fun seats() = String(Files.readAllBytes(world.dir.resolve("server/seats.bin")), ISO_8859_1)
     private fun proof(p: Phone, password: String): ByteArray {
-        val keys = SoftKeys(world.dir.resolve("${p.name}.keys"))
-        val a = MessageDigest.getInstance("SHA-256").digest(saltOf(keys.unwrap(Files.readAllBytes(world.dir.resolve("${p.name}.lock")))) + password.toByteArray())
-        return hkdf(hkdf(a + keys.hmac(hkdf(a, "keystore")), "device"), "verifier")
+        val keys = keys(p.name)
+        val a = MessageDigest.getInstance("SHA-256").digest(saltOf(saved(p.name)) + password.toByteArray())
+        return hkdf(hkdf(a + mixed(keys, a), "device"), "verifier")
+    }
+
+    /** 칩에서 나와 [a]와 섞이는 값. 잠금의 코드와 따로, 가리지 않고 계산한다. */
+    private fun mixed(keys: SoftKeys, a: ByteArray): ByteArray = if (chip) keys.agree(blindPoint(a)) else keys.hmac(hkdf(a, "keystore"))
+
+    /** [a]에서 정해지는 P-256 위의 점 (x ‖ y). `Blind.point`와 따로 짠 것이다. */
+    private fun blindPoint(a: ByteArray): ByteArray {
+        val p = BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
+        val b = BigInteger("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b", 16)
+        fun bytes(n: BigInteger) = n.toByteArray().let { raw -> ByteArray(32).also { out -> for (i in 0 until minOf(32, raw.size)) out[31 - i] = raw[raw.size - 1 - i] } }
+        var counter = 0
+        while (true) {
+            val x = BigInteger(1, MessageDigest.getInstance("SHA-256").digest("mailbox-blind-point-v1".toByteArray() + a + ByteWriter().i32(counter++).done()))
+            if (x >= p) continue
+            val right = (x.pow(3) - x * BigInteger.valueOf(3) + b).mod(p)
+            val y = right.modPow((p + BigInteger.ONE) / BigInteger.valueOf(4), p)
+            if (y.pow(2).mod(p) != right) continue
+            return bytes(x) + bytes(if (y.testBit(0)) p - y else y)
+        }
+    }
+
+    @Test
+    @DisplayName("가입할 때 폰이 할 수 있는 계산을 골라 적고, 그 뒤로는 적힌 것만 따른다")
+    fun versionIsChosenOnceWhenJoining() = runBlocking {
+        lock.join()
+        assertEquals(if (chip) 3 else 2, versionOf("p"))
+        assertEquals(if (chip) 3 else 2, lock.version())
+        assertEquals(chip, Files.exists(world.dir.resolve("p.keys.agree")))
+        // 폰이 달라진 것처럼 보여도 열 때 다시 판단하지 않는다.
+        val other = testLock(world.dir, "p", SoftKeys(world.dir.resolve("p.keys"), !chip)) { dial() }
+        assertTrue(other.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+        assertEquals(if (chip) 3 else 2, versionOf("p"))
+        assertEquals(chip, Files.exists(world.dir.resolve("p.keys.agree")))
+    }
+
+    /** 키 합의를 하는 폰의 키. [agree]로 칩의 답을 바꿔 끼운다. */
+    private fun chipKeys(name: String, created: Boolean = true, agree: (SoftKeys, ByteArray) -> ByteArray): DeviceKeys {
+        val real = SoftKeys(world.dir.resolve("$name.keys"), created)
+        return object : DeviceKeys by real {
+            override fun agree(point: ByteArray) = agree(real, point)
+        }
+    }
+
+    private fun flipped(answer: ByteArray) = answer.copyOf().also { it[31] = (it[31].toInt() xor 1).toByte() }
+
+    @Test
+    @DisplayName("가입할 때 두 번 맡긴 결과가 다르면 예전 계산으로 가입하고 키 합의용 키를 지운다")
+    fun unreliableChipJoinsTheOldWay() = runBlocking {
+        var calls = 0
+        // 곡선 위에 있지만 부를 때마다 다른 값.
+        val keys = chipKeys("u") { real, point -> real.agree(point).let { if (calls++ % 2 == 0) it else real.agree(blindPoint(it)) } }
+        val l = lock("u", keys)
+        l.join()
+        assertEquals(2, calls)
+        assertEquals(2, l.version())
+        assertFalse(Files.exists(world.dir.resolve("u.keys.agree")))
+        assertTrue(l.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+        // 값을 한 비트 바꿔 주는 칩. 절반은 곡선 위에 없고, 나머지는 두 결과가 다르다. 어느 쪽이든 예전 계산으로 간다.
+        val off = lock("o", chipKeys("o") { real, point -> flipped(real.agree(point)) })
+        off.join()
+        assertEquals(2, off.version())
+        assertFalse(Files.exists(world.dir.resolve("o.keys.agree")))
+        assertTrue(off.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+    }
+
+    @Test
+    @DisplayName("가입할 때 칩이 답하지 않으면 쉬었다 한 번 더 해 보고, 그래도 안 되면 가입을 막지 않고 예전 계산으로 가입한다")
+    fun busyChipJoinsTheOldWay() = runBlocking {
+        var calls = 0
+        val l = lock("b", chipKeys("b") { _, _ -> calls++; throw KeysBusy(IllegalStateException("busy")) })
+        l.join()
+        assertEquals(2, calls)
+        assertEquals(2, l.version())
+        assertFalse(Files.exists(world.dir.resolve("b.keys.agree")))
+        val opened = l.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked
+        assertEquals(2, opened.access.version)
+        assertEquals(2, calls)
+        // 한 번만 답하지 않은 칩은 새 계산으로 가입한다.
+        var once = true
+        val later = lock("c", chipKeys("c") { real, point -> if (once) { once = false; throw KeysBusy(IllegalStateException("busy")) } else real.agree(point) })
+        later.join()
+        assertEquals(3, later.version())
+        assertEquals(3, (later.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access.version)
+    }
+
+    @Test
+    @DisplayName("이어 하던 가입을 예전 계산으로 고쳐 적은 직후에 꺼져도 다시 이어진다")
+    fun killedWhileFallingBack() = runBlocking {
+        faults += Fault.BEFORE
+        assertThrows<LinkLost> { runBlocking { lock("f").join() } }
+        if (!chip) return@runBlocking
+        assertEquals(3, versionOf("f"))
+        val real = SoftKeys(world.dir.resolve("f.keys"))
+        var calls = 0
+        val dying = object : DeviceKeys by real {
+            override fun agree(point: ByteArray) = real.agree(point).let { if (calls++ % 2 == 1) real.agree(blindPoint(it)) else it }
+            override fun destroyAgreement() = throw Killed()
+        }
+        assertThrows<Killed> { runBlocking { lock("f", dying).resumeJoin(PASSWORD.toCharArray()) } }
+        // 키는 아직 있고, 적힌 것은 이미 예전 계산이다. 키가 지워진 뒤에 꺼졌어도 마찬가지로 이어진다.
+        assertEquals(2, versionOf("f"))
+        real.destroyAgreement()
+        val again = lock("f")
+        again.resumeJoin(PASSWORD.toCharArray())
+        assertEquals(2, again.version())
+        assertTrue(again.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+    }
+
+    @Test
+    @DisplayName("열 때 두 번 맡긴 결과가 다르면 틀린 비밀번호가 아니라 오류이고, 서버에 아무것도 보내지 않는다")
+    fun mismatchWhenUnlockingAsksNoServer() = runBlocking {
+        var broken = false
+        var calls = 0
+        val keys = chipKeys("m") { real, point -> real.agree(point).let { if (broken && calls++ % 2 == 1) real.agree(blindPoint(it)) else it } }
+        var dials = 0
+        val l = testLock(world.dir, "m", keys) { dials++; dial() }
+        l.join()
+        assertEquals(3, l.version())
+        assertTrue(l.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+        val before = dials
+        broken = true
+        assertThrows<BlindFailed> { runBlocking { l.unlock(PASSWORD.toCharArray()) } }
+        assertThrows<BlindFailed> { runBlocking { l.unlock("틀린 비밀번호".toCharArray()) } }
+        assertEquals(before, dials)
+        // 저장한 방법은 그대로이고, 칩이 돌아오면 다시 열린다. 틀린 횟수는 쓰지 않았다.
+        assertEquals(3, l.version())
+        broken = false
+        assertEquals(9, (l.unlock("틀린 비밀번호".toCharArray()) as UnlockResult.Wrong).remaining)
+        assertTrue(l.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+    }
+
+    @Test
+    @DisplayName("끊긴 가입을 이을 때는 적힌 계산을 따르고, 그 계산이 어긋나면 예전 계산으로 고쳐 적고 처음부터 한다")
+    fun resumedJoinFollowsTheSavedVersion() = runBlocking {
+        var broken = false
+        var calls = 0
+        val keys = chipKeys("j") { real, point -> real.agree(point).let { if (broken && calls++ % 2 == 1) real.agree(blindPoint(it)) else it } }
+        faults += Fault.BEFORE
+        assertThrows<LinkLost> { runBlocking { lock("j", keys).join() } }
+        assertEquals(3, versionOf("j"))
+        // 키 합의를 못 하는 폰처럼 보여도 다시 판단하지 않고 이어서 한다.
+        faults += Fault.BEFORE
+        assertThrows<LinkLost> { runBlocking { lock("j", chipKeys("j", created = false) { real, point -> real.agree(point) }).resumeJoin(PASSWORD.toCharArray()) } }
+        assertEquals(3, versionOf("j"))
+        broken = true
+        val again = lock("j", keys)
+        again.resumeJoin(PASSWORD.toCharArray())
+        assertEquals(2, again.version())
+        assertFalse(Files.exists(world.dir.resolve("j.keys.agree")))
+        assertTrue(again.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
     }
 
     @Test
