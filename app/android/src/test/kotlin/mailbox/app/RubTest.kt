@@ -7,7 +7,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -197,6 +207,43 @@ class RubTest {
         compose.waitForIdle()
         compose.onAllNodesWithText("열기").assertCountEquals(0)
         compose.onNodeWithText("문질러서 열기").assertExists()
+    }
+
+    /** 세로로 미는 화면 안에서 위아래로 크게 흔들며 문질러도 그 화면이 몸짓을 가져가지 않는다. */
+    @Test
+    fun fillsInsideAScrollingScreen() {
+        secret.type('a')
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Spacer(Modifier.height(300.dp))
+                SubmitPassword("열기", "문질러서 열기", enabled, secret) { submitted++ }
+                Spacer(Modifier.height(1500.dp))
+            }
+        }
+        // xhdpi라 1dp는 2px다. 세로로 25dp까지 흔든다.
+        compose.onNodeWithText("문질러서 열기").performTouchInput {
+            down(center)
+            repeat(900) { i -> moveTo(Offset(100f + (i % 40) * 10f, centerY + (if (i / 8 % 2 == 0) 1 else -1) * (i % 8) / 7f * 50f), delayMillis = 1) }
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, submitted)
+    }
+
+    /** 문지를 수 없는 사람의 접근성 서비스는 누르기로 넘긴다. 넘길 수 없는 때에는 누르기도 듣지 않는다. */
+    @Test
+    fun accessibilityClickSubmits() {
+        secret.type('a')
+        show()
+        compose.onNodeWithText("문질러서 열기").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, submitted)
+        enabled = false
+        compose.waitForIdle()
+        assertTrue(compose.onNodeWithText("문질러서 열기").fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick) == null)
+        // 손가락으로 누르는 것은 넘기지 않는다.
+        enabled = true
+        compose.onNodeWithText("문질러서 열기").performClick()
+        assertEquals(1, submitted)
     }
 
     /** 처음 값과 다를 때만 파일이 있고, 읽을 수 없는 파일은 처음 값이다. */
