@@ -293,6 +293,15 @@ class ScreenTest {
         file.outputStream().use { compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** 설정에 이 계정이 어느 계산으로 잠금을 푸는지 한 줄이 있다. 그 값은 잠금을 푼 뒤의 [Session]에만 있어 잠금 화면은 알 수 없다. */
+    @Test
+    fun settingsTellHowTheAccountUnlocks() {
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        see("값을 가려서 보안 칩에 맡겨요")
+        compose.onAllNodesWithText("예전 계산으로", substring = true).assertCountEquals(0)
+    }
+
     private fun joinAndOpen(offlineLimitMs: Long = 30_000) {
         start(offlineLimitMs)
         see("서버 초대 QR")

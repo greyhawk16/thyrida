@@ -1,5 +1,6 @@
 package mailbox.core
 
+import kotlinx.coroutines.delay
 import mailbox.protocol.ByteReader
 import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
@@ -41,6 +42,8 @@ class Access internal constructor(
     private val lock: Lock,
     @Volatile private var entry: Entry,
     master: ByteArray,
+    /** 이 계정이 가입할 때 정한 계산 방법. 3이면 값을 가려서 칩에 맡긴다([Blind]). */
+    val version: Int,
 ) {
     /** 비밀번호 하나로 들어오는 길. [wrapped]는 그 비밀번호와 서버 조각으로 잠근 마스터 키다. */
     internal class Entry(val verifier: Secret, val wrapped: ByteArray)
@@ -252,19 +255,26 @@ class Lock(
      * 새 계산(version 3)을 이 폰에서 쓸 수 있는지, 쓰기 전에 확인한다.
      * 칩 안에 키 합의용 키가 만들어지고([DeviceKeys.createAgreement]), 같은 값을 서로 다른 난수로 두 번 가려 맡긴 결과가 같아야 한다.
      * 아니면 그 키를 지우고 version 2로 가입한다.
-     * 칩이 답하지 않는 것([KeysBusy])도 여기서는 못 하는 것으로 본다. 키 저장소는 이미 여러 번 다시 해 본 뒤에 그것을 던진다.
-     * 그대로 던지면 키는 만들어지는데 키 합의가 늘 실패하는 폰은 영영 가입하지 못한다.
+     *
+     * 폰이 못 한다고 알리거나([DeviceKeys.createAgreement]가 false) 두 결과가 다르면 바로 내려간다.
+     * 칩이 답하지 않으면([KeysBusy]) 잠깐 쉬었다가 한 번 더 해 보고, 그래도 안 되면 내려간다.
+     * 키 저장소는 이미 여러 번 다시 해 본 뒤에 그것을 던진다. 끝까지 던지기만 하면 키는 만들어지는데 키 합의가 늘 실패하는 폰은 영영 가입하지 못한다.
      */
-    private fun blindable(): Boolean {
+    private suspend fun blindable(): Boolean {
         if (!keys.createAgreement()) return false
         val probe = randomBytes(Blind.SIZE)
-        try {
-            Blind.twice(probe, keys::agree).fill(0)
-            return true
-        } catch (_: KeysBusy) {
-            keys.destroyAgreement()
-            return false
+        for (last in listOf(false, true)) {
+            try {
+                Blind.twice(probe, keys::agree).fill(0)
+                return true
+            } catch (_: BlindFailed) {
+                break
+            } catch (_: KeysBusy) {
+                if (!last) delay(BUSY_PAUSE)
+            }
         }
+        keys.destroyAgreement()
+        return false
     }
 
     /**
@@ -367,7 +377,7 @@ class Lock(
                 } ?: throw AccessRefused()
                 if (s.next != null) keepOnly(wrapped)
                 val entry = Access.Entry(Secret(verifier.copyOf()), wrapped)
-                UnlockResult.Unlocked(Access(s.url, member, keys, this, entry, master)).also { master.fill(0) }
+                UnlockResult.Unlocked(Access(s.url, member, keys, this, entry, master, s.version)).also { master.fill(0) }
             }
             is Response.WrongPassword -> UnlockResult.Wrong(res.remaining, res.waitSeconds, changing = s.next != null)
             is Response.TooSoon -> UnlockResult.Wait(res.waitSeconds)
@@ -479,6 +489,9 @@ class Lock(
         private const val RETRIES = 3
         /** 가입할 때 고를 수 있는 가장 새 계산. */
         private const val VERSION = 3
+
+        /** 가입할 때 칩이 답하지 않으면 이만큼 쉬었다가 한 번 더 해 본다. */
+        private const val BUSY_PAUSE = 2_000L
 
         /** 키 합의를 칩 안에서 하지 못하는 폰이 쓰는 계산. */
         private const val HMAC_VERSION = 2

@@ -14,6 +14,7 @@ import java.security.Key
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.KeyStoreException
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
@@ -123,7 +124,16 @@ class KeystoreKeys(prefix: String = "mailbox", private val strongBox: Boolean = 
         return false
     }
 
-    override fun destroyAgreement() = store.deleteEntry(agreement)
+    /**
+     * 칩이 답하지 않아 예전 계산으로 내려가는 중에 불린다. 그때는 지우는 것도 실패할 수 있다.
+     * 실패해도 던지지 않는다. 던지면 가입하던 앱이 꺼진다. 남은 키는 쓰이지 않고, 계정을 지울 때 [destroy]가 지운다.
+     */
+    override fun destroyAgreement() {
+        try {
+            store.deleteEntry(agreement)
+        } catch (_: KeyStoreException) {
+        }
+    }
 
     /** 키가 없는지는 [key]로만 판단한다. 인증서를 읽는 쪽은 저장소의 어떤 오류든 null로 알려서, 잠깐의 오류가 키를 잃은 것으로 읽힌다. */
     override fun agree(point: ByteArray): ByteArray = patiently {

@@ -425,6 +425,11 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         HorizontalDivider()
         Text(tr("비밀번호"), style = MaterialTheme.typography.titleMedium)
         WideButton(tr("비밀번호 바꾸기")) { session.go(Page.ChangePassword) }
+        // 어느 계산으로 가입했는지는 가입할 때 폰을 보고 정했고 바뀌지 않는다. 잠금 화면에는 보이지 않는다.
+        Note(
+            if (session.blinded) tr("이 계정은 잠금을 풀 때 비밀번호에서 나온 값을 가려서 보안 칩에 맡겨요.")
+            else tr("이 계정은 예전 계산으로 잠금을 풀어요. 가입할 때 이 폰의 보안 칩이 새 계산을 하지 못했어요."),
+        )
         // 다음에 비밀번호 자판이 열릴 때부터 따른다. 잠금 화면도 같은 값을 쓴다.
         PasswordKeysChoice(session::setPasswordKeysMixed)
         RubChoice(session::setRubToOpen)

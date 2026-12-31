@@ -449,16 +449,23 @@ abstract class LockTests(private val chip: Boolean) {
     }
 
     @Test
-    @DisplayName("키는 만들어지는데 키 합의가 계속 실패하는 폰도 가입이 막히지 않고 예전 계산으로 가입한다")
+    @DisplayName("가입할 때 칩이 답하지 않으면 쉬었다 한 번 더 해 보고, 그래도 안 되면 가입을 막지 않고 예전 계산으로 가입한다")
     fun busyChipJoinsTheOldWay() = runBlocking {
         var calls = 0
         val l = lock("b", chipKeys("b") { _, _ -> calls++; throw KeysBusy(IllegalStateException("busy")) })
         l.join()
-        assertEquals(1, calls)
+        assertEquals(2, calls)
         assertEquals(2, l.version())
         assertFalse(Files.exists(world.dir.resolve("b.keys.agree")))
-        assertTrue(l.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
-        assertEquals(1, calls)
+        val opened = l.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked
+        assertEquals(2, opened.access.version)
+        assertEquals(2, calls)
+        // 한 번만 답하지 않은 칩은 새 계산으로 가입한다.
+        var once = true
+        val later = lock("c", chipKeys("c") { real, point -> if (once) { once = false; throw KeysBusy(IllegalStateException("busy")) } else real.agree(point) })
+        later.join()
+        assertEquals(3, later.version())
+        assertEquals(3, (later.unlock(PASSWORD.toCharArray()) as UnlockResult.Unlocked).access.version)
     }
 
     @Test
