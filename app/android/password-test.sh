@@ -71,7 +71,7 @@ reached() {
     echo "$1 까지 가지 못했다"
     exit 1
 }
-search() { java -cp "server/*" mailbox.harness.PasswordSearchKt "$out/words" "$1" 2>"$out/$2.where" | sed "s/^/$2 /" | tee "$out/$2" -a "$out/counts"; }
+search() { java -cp "server/*" mailbox.harness.PasswordSearchKt "$out/words" "$1" 2>"$out/$2.where" | sed "s/^/$2 /" | tee "$out/$2" | tee -a "$out/counts"; }
 # 앱은 5분 동안 손대지 않으면 잠근다. 시험이 누르는 것은 손댄 것으로 치지 않으므로, 글자를 넣지 않는 글쇠를 한 번 보낸다.
 touch_app() { phone shell input keyevent KEYCODE_SHIFT_LEFT; }
 go() { touch_app; phone shell setprop debug.mailbox.forensic "$1"; }
