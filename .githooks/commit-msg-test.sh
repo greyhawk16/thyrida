@@ -62,6 +62,12 @@ echo text >"$naver"
 git add "$naver"
 blocked "file name" "file names" commit -m x
 git rm -qf "$naver"
+echo text >"$naver"
+git add "$naver"
+commit --no-verify -m "a file name with an address"
+git rm -q "$naver"
+allowed "removing a file with an address in its name" env GIT_EDITOR='sed -i.bak "1s/^/remove it/"' git commit -q
+
 echo "$gmail" >file
 git add file
 
