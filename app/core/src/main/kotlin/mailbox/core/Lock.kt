@@ -252,7 +252,8 @@ class Lock(
      * 새 계산(version 3)을 이 폰에서 쓸 수 있는지, 쓰기 전에 확인한다.
      * 칩 안에 키 합의용 키가 만들어지고([DeviceKeys.createAgreement]), 같은 값을 서로 다른 난수로 두 번 가려 맡긴 결과가 같아야 한다.
      * 아니면 그 키를 지우고 version 2로 가입한다.
-     * 칩이 잠시 답하지 않는 것([KeysBusy])은 못 하는 것으로 읽지 않고 그대로 던진다. 아직 아무것도 저장하지 않았으므로 가입을 다시 하면 된다.
+     * 칩이 답하지 않는 것([KeysBusy])도 여기서는 못 하는 것으로 본다. 키 저장소는 이미 여러 번 다시 해 본 뒤에 그것을 던진다.
+     * 그대로 던지면 키는 만들어지는데 키 합의가 늘 실패하는 폰은 영영 가입하지 못한다.
      */
     private fun blindable(): Boolean {
         if (!keys.createAgreement()) return false
@@ -260,7 +261,7 @@ class Lock(
         try {
             Blind.twice(probe, keys::agree).fill(0)
             return true
-        } catch (_: BlindFailed) {
+        } catch (_: KeysBusy) {
             keys.destroyAgreement()
             return false
         }
@@ -293,9 +294,10 @@ class Lock(
             stretch(password, s)
         } catch (_: BlindFailed) {
             // 새 계산이 어긋났다. 아직 아무것도 잠그지 않았으므로 예전 계산으로 고쳐 적고 처음부터 다시 한다.
-            keys.destroyAgreement()
+            // 먼저 적는다. 키부터 지우면 그 사이에 꺼졌을 때 새 계산이라고 적혀 있는데 키가 없다.
             s = Saved(HMAC_VERSION, s.state, s.url, s.salt, s.invite, s.member, s.wrapped)
             save(s)
+            keys.destroyAgreement()
             stretch(password, s)
         }
         val verifier = derive(b, "verifier")

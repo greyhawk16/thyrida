@@ -449,18 +449,39 @@ abstract class LockTests(private val chip: Boolean) {
     }
 
     @Test
-    @DisplayName("가입할 때 칩이 답하지 않으면 예전 계산으로 내려가지 않고 멈춘다. 다시 가입하면 된다")
-    fun busyChipDoesNotDowngrade() = runBlocking {
-        var busy = true
-        val keys = chipKeys("b") { real, point -> if (busy) throw KeysBusy(IllegalStateException("busy")) else real.agree(point) }
-        val l = lock("b", keys)
-        assertThrows<KeysBusy> { runBlocking { l.join() } }
-        assertEquals(Lock.State.NEW, l.state())
-        assertEquals(0, world.core.members.list().size)
-        busy = false
+    @DisplayName("키는 만들어지는데 키 합의가 계속 실패하는 폰도 가입이 막히지 않고 예전 계산으로 가입한다")
+    fun busyChipJoinsTheOldWay() = runBlocking {
+        var calls = 0
+        val l = lock("b", chipKeys("b") { _, _ -> calls++; throw KeysBusy(IllegalStateException("busy")) })
         l.join()
-        assertEquals(3, l.version())
+        assertEquals(1, calls)
+        assertEquals(2, l.version())
+        assertFalse(Files.exists(world.dir.resolve("b.keys.agree")))
         assertTrue(l.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    @DisplayName("이어 하던 가입을 예전 계산으로 고쳐 적은 직후에 꺼져도 다시 이어진다")
+    fun killedWhileFallingBack() = runBlocking {
+        faults += Fault.BEFORE
+        assertThrows<LinkLost> { runBlocking { lock("f").join() } }
+        if (!chip) return@runBlocking
+        assertEquals(3, versionOf("f"))
+        val real = SoftKeys(world.dir.resolve("f.keys"))
+        var calls = 0
+        val dying = object : DeviceKeys by real {
+            override fun agree(point: ByteArray) = real.agree(point).let { if (calls++ % 2 == 1) real.agree(blindPoint(it)) else it }
+            override fun destroyAgreement() = throw Killed()
+        }
+        assertThrows<Killed> { runBlocking { lock("f", dying).resumeJoin(PASSWORD.toCharArray()) } }
+        // 키는 아직 있고, 적힌 것은 이미 예전 계산이다. 키가 지워진 뒤에 꺼졌어도 마찬가지로 이어진다.
+        assertEquals(2, versionOf("f"))
+        real.destroyAgreement()
+        val again = lock("f")
+        again.resumeJoin(PASSWORD.toCharArray())
+        assertEquals(2, again.version())
+        assertTrue(again.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
     }
 
     @Test
