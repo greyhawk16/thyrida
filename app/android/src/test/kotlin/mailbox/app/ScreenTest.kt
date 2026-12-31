@@ -28,6 +28,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -174,6 +175,11 @@ class ScreenTest {
         override val hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) }
         override var language: String? = chosenLanguage
         override var alert = false
+        override var mixPasswordKeys: Boolean
+            get() = !Files.exists(dir.resolve("me.plain-keys"))
+            set(on) {
+                if (on) Files.deleteIfExists(dir.resolve("me.plain-keys")) else Files.write(dir.resolve("me.plain-keys"), ByteArray(0))
+            }
         override fun updateAlert() {
             alertUpdates += alert
         }
@@ -291,8 +297,8 @@ class ScreenTest {
         scanned = ServerInvite("test", core.invite()).encode()
         tap("시험용 카메라")
         see("비밀번호를 정해")
-        field("비밀번호").performTextInput(PASSWORD)
-        field("한 번 더").performTextInput(PASSWORD)
+        typePassword("비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
         picture("2-password")
         compose.onNodeWithText("가입하기").performScrollTo().performClick()
         see("아직 연결한 상대가 없어요")
@@ -675,8 +681,9 @@ class ScreenTest {
 
     private fun changePassword(current: String, next: String) {
         for ((label, text) in listOf("지금 비밀번호" to current, "새 비밀번호" to next, "한 번 더" to next)) {
-            field(label).performScrollTo().performTextReplacement(text)
+            typePassword(label, text)
         }
+        rested()
         compose.onNodeWithText("바꾸기").performScrollTo().performClick()
     }
 
@@ -687,15 +694,19 @@ class ScreenTest {
         compose.onNodeWithContentDescription("설정").performClick()
         compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
         see("앱이 뽑은 비밀번호")
+        // 같은 비밀번호로는 바꿀 수 없다.
+        changePassword(PASSWORD, PASSWORD)
+        see("지금 비밀번호와 같아요")
         changePassword("틀린 비밀번호", next)
         see("지금 비밀번호가 달라요. 4번 더")
         picture("27-change-password")
-        // 같은 비밀번호로는 바꿀 수 없다.
-        for (label in listOf("새 비밀번호", "한 번 더")) field(label).performScrollTo().performTextReplacement(PASSWORD)
-        field("지금 비밀번호").performScrollTo().performTextReplacement(PASSWORD)
-        see("지금 비밀번호와 같아요")
-        compose.onNodeWithText("바꾸기").assertIsNotEnabled()
-        changePassword(PASSWORD, next)
+        // 틀리면 지금 비밀번호 칸만 빈다. 새 비밀번호는 섞인 자판에서 다시 치지 않는다.
+        fun dots(label: String) = field(label).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("", dots("지금 비밀번호"))
+        assertEquals("•".repeat(next.length), dots("새 비밀번호"))
+        assertEquals("•".repeat(next.length), dots("한 번 더"))
+        typePassword("지금 비밀번호", PASSWORD)
+        compose.onNodeWithText("바꾸기").performScrollTo().performClick()
         see("비밀번호를 바꿨어요")
         see("내 가입자 번호")
         val lock = testLock(dir, "me") { LoopbackLink(core, NoListener) }
@@ -719,6 +730,60 @@ class ScreenTest {
         compose.waitUntil(5_000) { exited }
     }
 
+    /**
+     * 비밀번호 칸에는 앱 안의 키보드로만 넣을 수 있다. 칸에 남은 것을 지우고 [text]를 글쇠로 친다.
+     * 한글은 낱자로 풀어 치고, 영문과 숫자는 글자판을 바꿔 친다.
+     */
+    private fun typePassword(label: String, text: String) {
+        val box = field(label)
+        box.performScrollTo().performClick()
+        compose.waitForIdle()
+        // 마지막 글자가 한글이면 낱자씩 지워지므로 빌 때까지 누른다.
+        while (box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isNotEmpty()) keys(tr("지우기"))
+        val initials = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+        val vowels = listOf("ㅏ", "ㅐ", "ㅑ", "ㅒ", "ㅓ", "ㅔ", "ㅕ", "ㅖ", "ㅗ", "ㅗㅏ", "ㅗㅐ", "ㅗㅣ", "ㅛ", "ㅜ", "ㅜㅓ", "ㅜㅔ", "ㅜㅣ", "ㅠ", "ㅡ", "ㅡㅣ", "ㅣ")
+        val finals = listOf("", "ㄱ", "ㄲ", "ㄱㅅ", "ㄴ", "ㄴㅈ", "ㄴㅎ", "ㄷ", "ㄹ", "ㄹㄱ", "ㄹㅁ", "ㄹㅂ", "ㄹㅅ", "ㄹㅌ", "ㄹㅍ", "ㄹㅎ", "ㅁ", "ㅂ", "ㅂㅅ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ")
+        // 칸을 누르면 글자판은 언어에 맞는 것으로 열린다.
+        var layer = if (Language.current == Language.KOREAN) 'k' else 'a'
+        fun letters(want: Char) {
+            // 기호에서 돌아오면 앞서 쓰던 글자판이다.
+            if (layer == '1') {
+                shuffledKeys(tr("기호와 숫자"))
+                layer = lettersWas
+            }
+            if (layer != want) {
+                shuffledKeys("한/영")
+                layer = want
+            }
+        }
+        fun jamo(j: Char) = if (j in "ㄲㄸㅃㅆㅉㅒㅖ") shuffledKeys(tr("윗글자"), "$j") else shuffledKeys("$j")
+        for (c in text) when {
+            c == ' ' -> shuffledKeys(tr("띄어쓰기"))
+            c in ",.?" -> shuffledKeys("$c")
+            c in '가'..'힣' -> {
+                letters('k')
+                val n = c - '가'
+                jamo(initials[n / (21 * 28)])
+                vowels[n / 28 % 21].forEach(::jamo)
+                finals[n % 28].forEach(::jamo)
+            }
+            c in 'a'..'z' -> letters('a').also { shuffledKeys("$c") }
+            c in 'A'..'Z' -> letters('a').also { shuffledKeys(tr("윗글자"), "$c") }
+            c in '0'..'9' -> {
+                if (layer != '1') {
+                    lettersWas = layer
+                    shuffledKeys(tr("기호와 숫자"))
+                    layer = '1'
+                }
+                shuffledKeys("$c")
+            }
+            else -> error("no key for $c")
+        }
+        rested()
+    }
+
+    private var lettersWas = 'k'
+
     private fun keys(vararg labels: String) = labels.forEach { compose.onNodeWithContentDescription(it).performClick() }
 
     @Test
@@ -740,7 +805,8 @@ class ScreenTest {
 
         compose.onNodeWithContentDescription("뒤로").performClick()
         compose.onNodeWithContentDescription("설정").performClick()
-        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        // 설정의 첫 스위치는 비밀번호 자판 섞기다.
+        compose.onAllNodes(isToggleable())[1].performClick()
         compose.waitUntil(5_000) { (messenger.stage.value as Stage.Open).session.view.value.systemKeyboard }
         picture("19-settings")
         compose.onNodeWithContentDescription("뒤로").performClick()
@@ -757,7 +823,7 @@ class ScreenTest {
         val session = (messenger.stage.value as Stage.Open).session
         assertTrue(blocked())
         compose.onNodeWithContentDescription("설정").performClick()
-        val switch = compose.onAllNodes(isToggleable())[2]
+        val switch = compose.onAllNodes(isToggleable())[3]
         switch.performScrollTo().performClick()
         see("화면 캡처를 허용할까요?")
         assertFalse(session.view.value.capture)
@@ -895,17 +961,19 @@ class ScreenTest {
         compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
         val box = compose.onAllNodes(hasSetTextAction()).onFirst()
         box.performClick()
-        see("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")
+        see("비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요.")
         // 끄는 단추가 없다.
         compose.onNodeWithText("자판 섞기").assertDoesNotExist()
         picture("48-password-keys")
         shuffledKeys("ㄱ", "ㅏ", "띄어쓰기", "윗글자", "ㅆ", "한/영", "a", "윗글자", "B", "기호와 숫자", "7")
-        rested()
-        // 쉬는 동안 이어 누른 글쇠는 들어가지 않는다.
+        // 단어 안에서는 판이 그대로다. 같은 글쇠를 이어 눌러도 다 들어간다.
         keys("8", "8", "9")
+        // 띄어쓰기 뒤에는 판이 바뀐다. 쉬는 동안 이어 누른 글쇠는 들어가지 않는다.
+        keys("띄어쓰기", "1", "1")
         rested()
-        // 접근성 정보에는 가려서 내므로 길이만 본다. 8은 한 번만 들어갔다.
-        assertEquals("•".repeat("가 ㅆaB78".length), box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        keys("2")
+        // 접근성 정보에는 가려서 내므로 길이만 본다.
+        assertEquals("•".repeat("가 ㅆaB7889 2".length), box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         // 다른 비밀번호 칸으로 옮겨도 섞인 채다.
         compose.onAllNodes(hasSetTextAction())[1].performClick()
         see("비밀번호 자판이에요")
@@ -968,8 +1036,8 @@ class ScreenTest {
         scanned = ServerInvite("test", core.invite()).encode()
         tap("시험용 카메라")
         see("Suggested password")
-        field(tr("비밀번호")).performTextInput(PASSWORD)
-        field(tr("한 번 더")).performTextInput(PASSWORD)
+        typePassword(tr("비밀번호"), PASSWORD)
+        typePassword(tr("한 번 더"), PASSWORD)
         picture("en/2-password")
         compose.onNodeWithText(tr("가입하기")).performScrollTo().performClick()
         see(tr("아직 연결한 상대가 없어요"))
@@ -1024,8 +1092,8 @@ class ScreenTest {
         picture("29-server-phrase")
         type(phrase)
         see("비밀번호를 정해")
-        field("비밀번호").performTextInput(PASSWORD)
-        field("한 번 더").performTextInput(PASSWORD)
+        typePassword("비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
         compose.onNodeWithText("가입하기").performScrollTo().performClick()
         see("아직 연결한 상대가 없어요")
     }
@@ -1293,7 +1361,7 @@ class ScreenTest {
         compose.onNodeWithContentDescription("설정").performClick()
         val session = (messenger.stage.value as Stage.Open).session
         assertFalse(session.view.value.alert)
-        compose.onAllNodes(isToggleable())[1].performScrollTo().performClick()
+        compose.onAllNodes(isToggleable())[2].performScrollTo().performClick()
         compose.waitUntil(5_000) { alertUpdates.lastOrNull() == true }
         picture("28-alert")
         assertEquals(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, shadowOf(app).nextStartedActivity.action)
@@ -1336,10 +1404,10 @@ class ScreenTest {
         keysFailure = KeysBusy(Exception())
         start()
         messenger.readInvite(ServerInvite("test", core.invite()).encode())
-        messenger.setPassword(PASSWORD)
+        messenger.setPassword(PASSWORD.toCharArray())
         see("보안 칩이 지금 답하지 않아요")
         keysFailure = null
-        messenger.setPassword(PASSWORD)
+        messenger.setPassword(PASSWORD.toCharArray())
         compose.waitUntil(10_000) { messenger.stage.value is Stage.Open }
 
         keysFailure = KeysBusy(Exception())
@@ -1352,12 +1420,12 @@ class ScreenTest {
         compose.waitUntil(5_000) { messenger.stage.value is Stage.Locked }
 
         keysFailure = KeysBusy(Exception())
-        messenger.tryPassword(PASSWORD)
+        messenger.tryPassword(PASSWORD.toCharArray())
         see("보안 칩이 지금 답하지 않아요")
         assertTrue(messenger.stage.value is Stage.Locked)
 
         keysFailure = KeysGone()
-        messenger.tryPassword(PASSWORD)
+        messenger.tryPassword(PASSWORD.toCharArray())
         see("이 폰의 데이터 지우기")
     }
 
@@ -1409,15 +1477,218 @@ class ScreenTest {
         see("서버가 새 앱 버전을 알려 주지 않았어요. 서버가 오래됐거나 아직 확인하지 못한 거예요.")
     }
 
+    /**
+     * 넘긴 배열은 열쇠를 다 만든 뒤에 덮는다. 먼저 덮으면 0으로 찬 비밀번호로 가입되어 다시 열 수 없고,
+     * 맞는 비밀번호도 틀린 것으로 세어진다.
+     */
+    @Test
+    fun passwordArrayIsWipedOnlyAfterTheKeysAreMade() {
+        start()
+        messenger.readInvite(ServerInvite("test", core.invite()).encode())
+        compose.waitUntil(5_000) { messenger.stage.value is Stage.NewPassword }
+        val first = PASSWORD.toCharArray()
+        messenger.setPassword(first)
+        compose.waitUntil(10_000) { messenger.stage.value is Stage.Open }
+        compose.waitUntil(5_000) { first.all { it == '\u0000' } }
+
+        val again = Messenger(FakePlatform(), scope)
+        messenger = again
+        compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        val wrong = "틀린 비밀번호".toCharArray()
+        again.tryPassword(wrong)
+        compose.waitUntil(5_000) { (again.stage.value as? Stage.Locked)?.error != null }
+        assertEquals("비밀번호가 달라요.", (again.stage.value as Stage.Locked).error)
+        compose.waitUntil(5_000) { wrong.all { it == '\u0000' } }
+        // 틀린 것은 한 번뿐이다. 맞는 비밀번호는 틀린 횟수를 쓰지 않고 연다.
+        val right = PASSWORD.toCharArray()
+        again.tryPassword(right)
+        compose.waitUntil(10_000) { again.stage.value is Stage.Open }
+        compose.waitUntil(5_000) { right.all { it == '\u0000' } }
+    }
+
+    /**
+     * "열기"가 다시 그려지기 전에 두 번 눌리면 둘째에는 칸이 이미 비어 있다. 빈 비밀번호를 시도하면 틀린 횟수를 하나 쓴다.
+     * 10번이면 계정이 지워진다.
+     */
+    @Test
+    fun secondPressDoesNotTryAnEmptyPassword() {
+        start()
+        messenger.readInvite(ServerInvite("test", core.invite()).encode())
+        compose.waitUntil(5_000) { messenger.stage.value is Stage.NewPassword }
+        messenger.setPassword(PASSWORD.toCharArray())
+        compose.waitUntil(10_000) { messenger.stage.value is Stage.Open }
+
+        val again = Messenger(FakePlatform(), scope)
+        messenger = again
+        compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        val seen = CopyOnWriteArrayList<Stage>()
+        scope.launch(Dispatchers.Unconfined) { again.stage.collect { seen += it } }
+        compose.runOnUiThread {
+            again.tryPassword(PASSWORD.toCharArray())
+            again.tryPassword(CharArray(0))
+            again.tryPassword(PASSWORD.toCharArray())
+        }
+        compose.waitUntil(10_000) { again.stage.value is Stage.Open }
+        compose.waitForIdle()
+        Thread.sleep(500)
+        assertEquals(emptyList<String?>(), seen.filterIsInstance<Stage.Locked>().mapNotNull { it.error })
+        // 한 번만 연다.
+        assertEquals(1, seen.count { it is Stage.Open })
+        assertTrue(again.stage.value is Stage.Open)
+
+        // 빈 것과 공백뿐인 것은 잠긴 화면에서도 시도하지 않는다.
+        val third = Messenger(FakePlatform(), scope)
+        messenger = third
+        compose.waitUntil(5_000) { third.stage.value is Stage.Locked }
+        val before = third.stage.value
+        third.tryPassword(CharArray(0))
+        third.tryPassword("  ".toCharArray())
+        Thread.sleep(500)
+        assertTrue(third.stage.value === before)
+    }
+
+    /** 가입하다 연결이 끊기면 친 비밀번호가 두 칸에 그대로 있다. 섞인 자판에서 다시 치지 않고 한 번 더 누른다. */
+    @Test
+    fun joinCutKeepsTheTypedPassword() {
+        start()
+        see("서버 초대 QR")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        typePassword("비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
+        reachable = false
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("서버에 연결하지 못했어요")
+        for (label in listOf("비밀번호", "한 번 더")) {
+            assertEquals("•".repeat(PASSWORD.length), field(label).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        }
+        reachable = true
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("아직 연결한 상대가 없어요")
+        // 가입한 것은 친 비밀번호다.
+        val lock = testLock(dir, "me") { LoopbackLink(core, NoListener) }
+        runBlocking { assertTrue(lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked) }
+    }
+
+    private val mixNote = "비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요."
+
+    private fun switchOf(title: String) = compose.onNode(isToggleable() and hasContentDescription(title))
+
+    /** 가입하며 비밀번호를 정하는 화면의 스위치는 누르는 즉시 열려 있는 자판에 적용되고, 가입한 뒤 잠금 화면이 따른다. */
+    @Test
+    fun passwordKeysChosenWhenJoining() {
+        start()
+        see("서버 초대 QR")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        see("직접 정할 때는 띄어쓰기를 넣어야 자판 섞기가 제대로 들어요.")
+        // 처음에는 켜져 있다.
+        assertTrue(PasswordKeys.mixed)
+        field("비밀번호").performScrollTo().performClick()
+        see(mixNote)
+        // 켠 채로도 띄어쓰기는 아랫줄의 넓은 글쇠 그대로다.
+        compose.onNodeWithText("띄어쓰기").assertIsDisplayed()
+        picture("49-password-keys-choice")
+        switchOf("비밀번호 자판 섞기").performScrollTo().performClick()
+        gone(mixNote)
+        assertFalse(PasswordKeys.mixed)
+        // 끄면 보통 배열이다. 첫 줄이 늘 같은 차례다.
+        field("비밀번호").performScrollTo().performClick()
+        compose.waitForIdle()
+        val row = "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ".map { compose.onNodeWithContentDescription("$it").fetchSemanticsNode().boundsInRoot.left }
+        assertEquals(row.sorted(), row)
+        assertEquals(1, "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ".map { compose.onNodeWithContentDescription("$it").fetchSemanticsNode().boundsInRoot.top }.toSet().size)
+        typePassword("비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("아직 연결한 상대가 없어요")
+        // 앱을 껐다 켜면 잠금을 풀기 전에 읽는다.
+        PasswordKeys.mixed = true
+        val again = Messenger(FakePlatform(), scope)
+        assertFalse(PasswordKeys.mixed)
+        compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        again.tryPassword(PASSWORD.toCharArray())
+        compose.waitUntil(10_000) { again.stage.value is Stage.Open }
+    }
+
+    /** 설정에서 바꾼 값을 잠금 화면과 비밀번호를 바꾸는 화면이 따른다. 이 폰의 데이터를 지우면 처음 값으로 돌아간다. */
+    @Test
+    fun passwordKeysChangedInSettings() {
+        // 잠그면 앱이 끝난다. 가입은 화면 없이 해 두고, 화면은 잠긴 채로 연다.
+        val first = Messenger(FakePlatform(), scope)
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        val until = System.currentTimeMillis() + 10_000
+        while (first.stage.value !is Stage.NewPassword && System.currentTimeMillis() < until) Thread.sleep(20)
+        first.setPasswordKeysMixed(false)
+        first.setPassword(PASSWORD.toCharArray())
+        while (first.stage.value !is Stage.Open && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(first.stage.value is Stage.Open)
+        PasswordKeys.mixed = true
+
+        start()
+        see("잠겨 있어요")
+        field("비밀번호").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(mixNote).assertCountEquals(0)
+        typePassword("비밀번호", PASSWORD)
+        tap("열기")
+        see("아직 연결한 상대가 없어요")
+        uncovered()
+        compose.onNodeWithContentDescription("설정").performClick()
+        switchOf("비밀번호 자판 섞기").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertTrue(PasswordKeys.mixed)
+        assertTrue(FakePlatform().mixPasswordKeys)
+        compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
+        field("지금 비밀번호").performScrollTo().performClick()
+        see(mixNote)
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        switchOf("비밀번호 자판 섞기").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertFalse(FakePlatform().mixPasswordKeys)
+
+        // "이 폰의 데이터 지우기"는 이 파일도 지운다.
+        messenger.wipe()
+        compose.waitUntil(5_000) { messenger.stage.value is Stage.Join }
+        assertTrue(FakePlatform().mixPasswordKeys)
+        assertTrue(PasswordKeys.mixed)
+    }
+
+    /** 틀리면 칸이 빈다. 다시 처음부터 쳐서 맞으면 열린다. */
+    @Test
+    fun wrongPasswordEmptiesTheField() {
+        // 잠그면 앱이 끝난다. 가입은 화면 없이 해 두고, 화면은 잠긴 채로 연다.
+        val first = Messenger(FakePlatform(), scope)
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        val until = System.currentTimeMillis() + 10_000
+        while (first.stage.value !is Stage.NewPassword && System.currentTimeMillis() < until) Thread.sleep(20)
+        first.setPassword(PASSWORD.toCharArray())
+        while (first.stage.value !is Stage.Open && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(first.stage.value is Stage.Open)
+        start()
+        see("잠겨 있어요")
+        typePassword("비밀번호", "틀린 비밀번호")
+        tap("열기")
+        see("비밀번호가 달라요.")
+        assertEquals("", field("비밀번호").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        typePassword("비밀번호", PASSWORD)
+        tap("열기")
+        see("아직 연결한 상대가 없어요")
+    }
+
     @Test
     fun wrongPasswordsDestroy() {
         joinAndOpen()
         val again = Messenger(FakePlatform(), scope)
         messenger = again
         compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        again.setPasswordKeysMixed(false)
+        assertTrue(dir.toFile().list()!!.any { it == "me.plain-keys" })
         repeat(9) { i ->
             val before = again.stage.value
-            again.tryPassword("틀린 비밀번호 $i")
+            again.tryPassword("틀린 비밀번호 $i".toCharArray())
             // 5번째부터 틀린 횟수와 남은 횟수를 보여 준다.
             val expected = if (i < 4) "비밀번호가 달라요." else "비밀번호를 ${i + 1}번 틀렸어요. ${9 - i}번 더 틀리면 모든 대화와 계정이 영구히 지워져요."
             compose.waitUntil(5_000) { (again.stage.value as? Stage.Locked)?.let { it !== before && !it.busy } == true }
@@ -1425,9 +1696,11 @@ class ScreenTest {
             now += 3_600_000
             ShadowSystemClock.advanceBy(Duration.ofHours(1))
         }
-        again.tryPassword("틀린 비밀번호")
+        again.tryPassword("틀린 비밀번호".toCharArray())
         compose.waitUntil(5_000) { again.stage.value == Stage.Destroyed }
+        // 잠금 밖에 둔 설정 파일도 함께 지운다.
         assertTrue(dir.toFile().list()!!.none { it.startsWith("me.") })
+        assertTrue(PasswordKeys.mixed)
     }
 
     @Test
@@ -2032,7 +2305,7 @@ class ScreenTest {
         messenger = first
         first.readInvite(ServerInvite("test", core.invite()).encode())
         compose.waitUntil(5_000) { first.stage.value is Stage.NewPassword }
-        first.setPassword(PASSWORD)
+        first.setPassword(PASSWORD.toCharArray())
         compose.waitUntil(15_000) { (first.stage.value as? Stage.Open)?.session?.view?.value?.online == true }
         assertEquals(emptyList<Throwable>(), crashes)
     }
