@@ -1,0 +1,16 @@
+#!/bin/sh
+# 올리기 직전에, 아직 GitHub에 없는 커밋을 모두 다시 본다.
+# commit-msg는 cherry-pick과 rebase에서 돌지 않고, --amend에서는 고치는 커밋에 이미 든 줄을 보지 못한다.
+check=$(dirname "$0")/commit-msg
+status=0
+while read -r _ new _ _; do
+    case $new in *[!0]*) ;; *) continue ;; esac # 브랜치를 지우는 푸시
+    if [ "$(git cat-file -t "$new")" = tag ] && git cat-file tag "$new" | grep -aiEq '@(gmail|googlemail|naver)\.com'; then
+        echo "Personal email in tag $new" >&2
+        status=1
+    fi
+    commits=$(git rev-list "$new" --not --remotes) || exit 1
+    [ -z "$commits" ] || "$check" --commits "$new" --not --remotes || status=1
+done
+[ $status = 0 ] || echo "Push blocked: remove the address from these commits first." >&2
+exit $status

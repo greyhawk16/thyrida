@@ -13,7 +13,7 @@ Android용 E2EE 메신저와 가입자가 직접 돌리는 서버. 구조, 시�
 - 문서는 한국어판(`-KO.md`)이 기준이고, 영어판과 한 커밋에서 함께 고친다.
 - `infra/VERSION`을 바꿔 `main`에 합치면 서버 이미지가 공개된다. 시키지 않았으면 바꾸지 않는다.
 - 자동 머지는 쓰지 않는다.
-- 복제한 뒤 커밋하기 전에 `git config core.hooksPath .githooks`로 개인 이메일 검사를 켠다. `--no-verify`로 건너뛰지 않는다.
+- 복제한 뒤 커밋하기 전에 `cp .githooks/commit-msg .githooks/pre-push .git/hooks/`로 개인 이메일 검사를 켠다. `--no-verify`로 건너뛰지 않는다.
 
 ## 시험
 

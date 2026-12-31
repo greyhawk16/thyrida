@@ -1,38 +1,52 @@
 #!/bin/sh
-# 커밋의 작성자, 커미터, 메시지, 더한 줄에 Gmail이나 네이버 메일 주소가 있으면 커밋을 막는다.
-# 복제한 뒤에 한 번 켜야 한다: git config core.hooksPath .githooks
-# personal-email.yml은 `commit-msg --range <base> <head>`로 PR의 커밋을 하나씩 본다. 그 기록은 공개되므로 주소를 찍지 않는다.
+# 커밋의 작성자, 커미터, 메시지, 더한 줄, 파일 이름에 Gmail이나 네이버 메일 주소가 있으면 커밋을 막는다.
+# 켜는 법은 TECHNICAL-KO.md의 "커밋하기 전에"에 있다.
+# pre-push와 personal-email.yml은 `commit-msg --commits <rev-list에 넘길 값>`으로 이미 만든 커밋을 하나씩 본다.
+# PR 검사의 기록은 공개되므로, 이때는 주소를 찍지 않는다.
 export LC_ALL=C
 pat='[a-z0-9._%+-]+@(gmail|googlemail|naver)\.com'
 found=0
-find_email() { grep -aiEo -- "$pat" | sort -u; }
-added() { sed -n 's/^+//p' | find_email; }
+commit=
+tmp=$(mktemp) || exit 1
+trap 'rm -f "$tmp"' EXIT
+# git이 실패하면 깨끗한 것으로 치지 않고 멈춘다. NUL은 빼고 찾아 UTF-16으로 쓴 글도 본다.
+read_git() { git "$@" >"$tmp" || { echo "Could not check for personal email: git $1 failed." >&2; exit 1; }; }
 report() {
-    [ -z "$2" ] && return
+    hit=$(tr -d '\000' <"$tmp" | grep -aiEo -- "$pat" | sort -u)
+    [ -z "$hit" ] && return
     found=1
     if [ -n "$commit" ]; then
         echo "Personal email in $commit: $1" >&2
     else
-        echo "Commit blocked: personal email in $1: $2" >&2
+        echo "Commit blocked: personal email in $1:" $hit >&2
     fi
 }
+# diff에서 더한 줄만 남긴다. 파일 이름이 적힌 머리말은 뺀다.
+keep_added() {
+    added=$(tr -d '\000' <"$tmp" | awk '/^diff /{head=1} /^@@/{head=0} !head && /^\+/{print substr($0, 2)}' | grep -aiE -- "$pat")
+    printf '%s\n' "$added" >"$tmp"
+}
 
-if [ "$1" = --range ]; then
-    commits=$(git rev-list "$2..$3") || exit 1
+if [ "$1" = --commits ]; then
+    shift
+    commits=$(git rev-list "$@") || exit 1
     [ -n "$commits" ] || { echo "There are no commits to check." >&2; exit 1; }
     for commit in $commits; do
-        report author "$(git show -s --no-mailmap --format='%an <%ae>' "$commit" | find_email)"
-        report committer "$(git show -s --no-mailmap --format='%cn <%ce>' "$commit" | find_email)"
-        report "commit message" "$(git show -s --format=%B "$commit" | find_email)"
+        read_git show -s --no-mailmap --format='%an <%ae>' "$commit"; report author
+        read_git show -s --no-mailmap --format='%cn <%ce>' "$commit"; report committer
+        read_git show -s --format=%B "$commit"; report "commit message"
         # 병합 커밋은 첫 부모와 견준다. 그냥 보면 충돌을 풀며 넣은 줄이 빠질 수 있다.
-        report files "$(git show --format= --diff-merges=first-parent --text --no-textconv --no-ext-diff --no-color "$commit" | added)"
+        read_git show --format= --diff-merges=first-parent --text --no-textconv --no-ext-diff --no-color "$commit"
+        keep_added; report files
+        read_git show --format= --diff-merges=first-parent --name-only --diff-filter=ACR "$commit"; report "file names"
     done
     [ $found = 0 ] && echo "No personal email in $(echo "$commits" | wc -l | tr -d ' ') commits."
 else
-    commit=
-    report author "$(git var GIT_AUTHOR_IDENT | find_email)"
-    report committer "$(git var GIT_COMMITTER_IDENT | find_email)"
-    report "commit message" "$(find_email <"$1")"
-    report "staged files" "$(git diff --cached --text --no-textconv --no-ext-diff --no-color | added)"
+    read_git var GIT_AUTHOR_IDENT; report author
+    read_git var GIT_COMMITTER_IDENT; report committer
+    # `git commit -v`가 붙이는 diff와 주석은 커밋에 들어가지 않는다.
+    sed '/^# -* >8 -*$/,$d; /^#/d' "$1" >"$tmp" || exit 1; report "commit message"
+    read_git diff --cached --text --no-textconv --no-ext-diff --no-color; keep_added; report "staged files"
+    read_git diff --cached --name-only --diff-filter=ACR; report "file names"
 fi
 exit $found
