@@ -41,6 +41,8 @@ fun App(
     rooted: Boolean = false, onAcceptRoot: () -> Unit = {}, onQuit: () -> Unit = {},
     /** 지운 뒤에 앱을 잠그는 길. 화면이 꺼질 때 쓰는 것과 같은 것을 준다. */
     onDeleted: () -> Unit = messenger::lock,
+    /** 사용자가 잠그기 단추를 눌렀을 때의 길. 화면은 잠그는 중이라는 화면을 먼저 그리고 잠근다. */
+    onLock: () -> Unit = messenger::lock,
 ) = AppTheme {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { KeyboardArea {
         val stage by messenger.stage.collectAsState()
@@ -53,12 +55,20 @@ fun App(
             is Stage.Join -> JoinPage(s, messenger::setLanguage, messenger::readInvite, messenger::readPhrase)
             is Stage.NewPassword -> NewPasswordPage(s, messenger::setPassword)
             is Stage.Locked -> LockedPage(s, messenger::tryPassword)
-            is Stage.Open -> OpenPages(s.session, messenger::lock, onDeleted, messenger::setLanguage)
+            is Stage.Open -> OpenPages(s.session, onLock, onDeleted, messenger::setLanguage)
             Stage.Destroyed -> DestroyedPage(messenger::startOver)
             is Stage.NotNow -> NotNowPage(s.reason, messenger::start)
             is Stage.Unusable -> UnusablePage(s.reason, messenger::wipe)
         }
     } }
+}
+
+/** 잠그기 단추를 누른 뒤 메모리를 덮는 동안 보이는 화면. 대화도 이름도 없다. */
+@Composable
+fun LockingPage() = AppTheme {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) { Text(tr("잠그는 중이에요")) }
+    }
 }
 
 @Composable

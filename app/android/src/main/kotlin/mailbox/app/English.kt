@@ -146,6 +146,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Chats",
     "잠그기" to
         "Lock",
+    "잠그는 중이에요" to
+        "Locking",
     "상대 추가" to
         "Add contact",
     "설정" to
