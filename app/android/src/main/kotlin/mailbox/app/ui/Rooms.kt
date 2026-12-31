@@ -254,7 +254,6 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
     var sending by remember { mutableStateOf(false) }
     val sender = rememberSending(typed)
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
-    val mixing = rememberMixing()
     PrivateTyping(typed, multiline = true, system = view.systemKeyboard) {
         OutlinedTextField(
             typed, it.weight(1f), trailingIcon = { PasteMessage(typed, session::notify) }, placeholder = { Text(tr("메시지")) }, shape = RoundedCornerShape(24.dp),
@@ -264,14 +263,10 @@ private fun RoomComposer(view: View, session: Session, room: Long) = Row(
     }
     FilledIconButton({
         sending = true
-        val mark = mixing.mark()
         sender.pressed()
         session.sendToRoom(room, text) { stored ->
-            // 지우기 전에 단추가 다시 켜지면 같은 글을 또 보낼 수 있다. 섞기는 글을 지운 다음에 끈다.
-            if (stored) sender.stored(text) {
-                sending = false
-                mixing.sent(mark)
-            } else sending = false
+            // 지우기 전에 단추가 다시 켜지면 같은 글을 또 보낼 수 있다.
+            if (stored) sender.stored(text) { sending = false } else sending = false
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }
