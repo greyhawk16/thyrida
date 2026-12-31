@@ -1,6 +1,7 @@
 package mailbox.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -17,7 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +67,7 @@ import kotlinx.coroutines.launch
 import mailbox.app.Language
 import mailbox.app.tr
 import mailbox.core.Hangul
+import java.security.SecureRandom
 
 /**
  * 앱 안의 키보드. 폰의 키보드 앱으로 친 글은 이 앱이 끝난 뒤에도 그 앱의 메모리에 남고, 이 앱이 지울 수 없다.
@@ -70,6 +76,7 @@ import mailbox.core.Hangul
 class KeyboardHost {
     /** 지금 글을 받는 칸. 없으면 키보드를 감춘다. */
     internal var target by mutableStateOf<Target?>(null)
+        private set
     internal var layer by mutableStateOf(Layer.HANGUL)
         private set
     internal var shift by mutableStateOf(false)
@@ -81,20 +88,124 @@ class KeyboardHost {
     /** 마지막에 낱자를 친 자리. 커서를 옮겼으면 앞 글자와 이어 붙이지 않는다. */
     private var composing: Pair<TextFieldState, Int>? = null
 
-    internal class Target(val state: TextFieldState, val limit: Int, val multiline: Boolean, val onDone: () -> Unit)
+    /**
+     * 자판 섞기. Android는 누른 화면 좌표를 앱 밖의 메모리에 남기고 앱은 그것을 지울 수 없다.
+     * 글쇠의 자리가 늘 같으면 그 좌표가 곧 친 글이므로 글쇠의 자리를 섞는다. 섞을 수 있는 칸은 [each]인 칸뿐이다.
+     * 켠 상태는 어디에도 적지 않는다. 칸을 옮기거나 키보드를 닫으면 꺼진다.
+     */
+    internal var mixed by mutableStateOf(false)
+        private set
 
-    /** 지금 글자판의 글쇠. */
-    internal val rows get() = if (shift) layer.shifted else layer.rows
+    /** 판이 바뀔 때마다 는다. 글쇠는 그려질 때의 값을 들고 있다가 누를 때 넘긴다. */
+    internal var board by mutableStateOf(0)
+        private set
+
+    /** 섞은 직후에는 잠깐 글쇠를 받지 않는다. 같은 글자를 두 번 치려고 같은 자리를 이어 누르면 다른 글자가 들어가기 때문이다. */
+    internal var resting by mutableStateOf(false)
+        private set
+
+    /** 글자판마다의 지금 판. 자리마다 어느 글쇠가 오는지 적는다. 지난 판은 두지 않고 이 배열에 덮어쓴다. */
+    private val orders = Layer.entries.map { IntArray(it.cells.length) }
+    private val random = SecureRandom()
+
+    /**
+     * [secret]은 비밀번호 칸이다. 아직 섞지 않는다. [each]는 초대 코드나 단어 목록에서 뽑은 문구처럼 한 번 쓰는 비밀을 넣는 칸이다.
+     * 이 칸에만 자판 섞기 단추가 있고, 켜면 글쇠를 넣을 때마다 다시 섞는다. 대화나 이름 같은 나머지 칸은 섞지 않는다.
+     * 그 칸들도 켤 때 한 번 섞어 보았는데, 실제 폰에서 판 전체를 섞으면 한글 열 자에 1분이 넘게, 줄 안에서만 섞어도 한 글자에 3초가 넘게 걸려 뺐다.
+     */
+    internal class Target(
+        val state: TextFieldState,
+        val limit: Int,
+        val multiline: Boolean,
+        val secret: Boolean = false,
+        val each: Boolean = false,
+        val onDone: () -> Unit,
+    )
+
+    /**
+     * 자판 섞기 단추가 있는 칸인지. 켜면 글자나 띄어쓰기를 넣을 때마다 다시 섞는다.
+     * 한 번 섞은 판에서는 같은 글자가 늘 같은 자리라, 무작위 값이 아닌 글은 좌표의 무늬로 풀린다.
+     */
+    internal val each get() = target?.each == true
+
+    /** [next]에 글을 받는다. 꺼진 채로 연다. */
+    internal fun focus(next: Target?) {
+        target = next
+        mix(false)
+    }
+
+    internal fun mix(on: Boolean) {
+        // 단추가 없는 칸에서는 켜지지 않는다.
+        if (if (on) !each else !mixed) return
+        mixed = on
+        if (on) {
+            Layer.entries.forEach(::shuffle)
+            resting = true
+        } else {
+            orders.forEach { it.fill(0) }
+            resting = false
+        }
+        board++
+    }
+
+    /** 사용자가 단추로 켜고 끈다. */
+    internal fun switch(on: Boolean) = mix(on)
+
+    /** 섞은 뒤 [SETTLE]이 지나면 화면이 부른다. */
+    internal fun settle(at: Int) {
+        if (at == board) resting = false
+    }
+
+    private fun shuffle(of: Layer) {
+        val order = orders[of.ordinal]
+        for (i in order.indices) order[i] = i
+        for (i in order.size - 1 downTo 1) {
+            val j = random.nextInt(i + 1)
+            val kept = order[i]
+            order[i] = order[j]
+            order[j] = kept
+        }
+    }
+
+    /** 지금 글자판을 다시 섞고, 새 판이 그려질 때까지 잠깐 글쇠를 받지 않는다. */
+    private fun reshuffle() {
+        shuffle(layer)
+        resting = true
+        board++
+    }
+
+    /**
+     * 지금 글자판의 글쇠. 윗글자는 아랫글자와 같은 자리에 온다.
+     * 섞는 동안에는 띄어쓰기도 글쇠 하나로 들어 있다.
+     */
+    internal val rows: List<String>
+        get() {
+            if (!mixed) return if (shift) layer.shifted else layer.rows
+            board
+            val cells = if (shift) layer.shiftedCells else layer.cells
+            val order = orders[layer.ordinal]
+            val all = String(CharArray(order.size) { cells[order[it]] })
+            return listOf(all.substring(0, WIDE), all.substring(WIDE, 2 * WIDE), all.substring(2 * WIDE))
+        }
 
     internal fun show(next: Layer) {
         layer = next
         if (next != Layer.SYMBOLS) letters = next
         shift = false
+        // 섞는 동안에는 글자판이 바뀌면 글쇠의 그림이 통째로 바뀐다. 옛 그림을 보고 누른 글쇠는 버린다.
+        if (mixed) reshuffle()
     }
 
-    /** 빨리 치면 윗글자나 글자판이 바뀐 화면을 그리기 전에 다음 글쇠를 누르므로, 그려진 글자가 아니라 자리로 넣는다. */
-    internal fun type(row: Int, at: Int) {
-        rows[row].getOrNull(at)?.let(::type)
+    /**
+     * 빨리 치면 윗글자나 글자판이 바뀐 화면을 그리기 전에 다음 글쇠를 누르므로, 그려진 글자가 아니라 자리로 넣는다.
+     * [drawn]은 글쇠가 그려질 때의 판이다. 그 뒤에 판이 바뀌었으면 눌린 자리의 글자가 보인 글자와 다르므로 아무것도 넣지 않는다.
+     * 빠진 글자는 칸에서 보이지만 틀린 글자는 보이지 않을 수 있다.
+     */
+    internal fun type(row: Int, at: Int, drawn: Int = board) {
+        if (drawn != board || (mixed && resting)) return
+        val c = rows[row].getOrNull(at) ?: return
+        type(c)
+        if (mixed) reshuffle()
     }
 
     internal fun type(c: Char) {
@@ -110,6 +221,8 @@ class KeyboardHost {
             selection = TextRange(start + text.length)
             composing = if (Hangul.isJamo(c)) state to start + text.length else null
         }
+        // 섞는 동안에는 윗글자가 풀려 글쇠의 그림이 바뀔 때도 판 번호를 올린다. 옛 그림을 보고 누른 글쇠가 아랫글자를 넣지 않게 한다.
+        if (shift && mixed) board++
         shift = false
     }
 
@@ -150,7 +263,18 @@ internal enum class Layer(val rows: List<String>, val shifted: List<String>) {
     HANGUL(listOf("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ"), listOf("ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ")),
     LATIN(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"), listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")),
     SYMBOLS(listOf("1234567890", "@#%&*-+=/\"", "!~':;()"), listOf("1234567890", "₩$€^<>[]{}", "_\\|`·…♡")),
+    ;
+
+    /** 섞을 때 한 묶음이 되는 글쇠. 띄어쓰기의 자리가 정해져 있으면 낱말의 길이가 좌표로 드러난다. */
+    val cells = rows.joinToString("") + ' '
+    val shiftedCells = shifted.joinToString("") + ' '
 }
+
+/** 섞은 판의 첫 두 줄에 놓는 글쇠 수. 나머지는 셋째 줄에 놓는다. */
+private const val WIDE = 10
+
+/** 섞은 뒤 글쇠를 받지 않는 시간. */
+private const val SETTLE = 250L
 
 private val LocalKeyboard = staticCompositionLocalOf { KeyboardHost() }
 
@@ -205,6 +329,7 @@ fun PrivateTyping(
     latin: Boolean = false,
     system: Boolean = false,
     secret: Boolean = false,
+    mixEach: Boolean = false,
     onDone: (() -> Unit)? = null,
     field: @Composable (Modifier) -> Unit,
 ) {
@@ -212,16 +337,16 @@ fun PrivateTyping(
     val host = LocalKeyboard.current
     val focus = LocalFocusManager.current
     val done by rememberUpdatedState(onDone ?: { focus.clearFocus() })
-    val mine = remember(state, limit, multiline) { KeyboardHost.Target(state, limit, multiline) { done() } }
-    DisposableEffect(mine) { onDispose { if (host.target === mine) host.target = null } }
+    val mine = remember(state, limit, multiline, secret, mixEach) { KeyboardHost.Target(state, limit, multiline, secret, mixEach) { done() } }
+    DisposableEffect(mine) { onDispose { if (host.target === mine) host.focus(null) } }
     InterceptPlatformTextInput({ _, _ -> awaitCancellation() }) {
         field(
             Modifier.hidden(state.takeIf { secret }).onFocusChanged {
                 if (it.isFocused) {
                     host.show(if (latin || Language.current != Language.KOREAN) Layer.LATIN else Layer.HANGUL)
-                    host.target = mine
+                    host.focus(mine)
                 } else if (host.target === mine) {
-                    host.target = null
+                    host.focus(null)
                 }
             },
         )
@@ -256,20 +381,32 @@ private val GESTURE_ZONE = 36.dp
 
 @Composable
 private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
-    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).navigationBarsPadding().padding(bottom = gestureGap())
-        .padding(horizontal = 4.dp, vertical = 6.dp),
+    // 섞는 동안에는 자판의 색이 다르다. 누른 글쇠와 윗글자의 색(primaryContainer)과도 달라야 한다.
+    Modifier.fillMaxWidth().background(if (host.mixed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer)
+        .navigationBarsPadding().padding(bottom = gestureGap()).padding(horizontal = 4.dp, vertical = 6.dp),
     Arrangement.spacedBy(6.dp),
 ) {
+    val mixed = host.mixed
     val rows = host.rows
-    KeyRow {
-        rows[0].forEachIndexed { at, c -> Key("$c") { host.type(0, at) } }
+    val drawn = host.board
+    val resting = mixed && host.resting
+    LaunchedEffect(drawn, resting) {
+        if (resting) {
+            delay(SETTLE)
+            host.settle(drawn)
+        }
     }
-    KeyRow(inset = rows[1].length < 10) {
-        rows[1].forEachIndexed { at, c -> Key("$c") { host.type(1, at) } }
+    // 한 번 쓰는 비밀을 넣는 칸에만 단추가 있다.
+    if (target.each) MixSwitch(mixed) { host.switch(!mixed) }
+    KeyRow {
+        rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
+    }
+    KeyRow(inset = rows[1].length < WIDE) {
+        rows[1].forEachIndexed { at, c -> Letter(c, resting) { host.type(1, at, drawn) } }
     }
     KeyRow {
         Key(if (host.layer == Layer.SYMBOLS) (if (host.shift) "2/2" else "1/2") else "⇧", 1.5f, tr("윗글자"), strong = host.shift) { host.shift = !host.shift }
-        rows[2].forEachIndexed { at, c -> Key("$c") { host.type(2, at) } }
+        rows[2].forEachIndexed { at, c -> Letter(c, resting) { host.type(2, at, drawn) } }
         Key("⌫", 1.5f, tr("지우기"), repeats = true) { host.erase() }
     }
     KeyRow {
@@ -281,12 +418,37 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
             host.show(if (host.layer == Layer.SYMBOLS) host.letters else if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL)
         }
         Key(",") { host.type(',') }
-        Key(tr("띄어쓰기"), 3f) { host.type(' ') }
+        // 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다.
+        if (!mixed) Key(tr("띄어쓰기"), 3f) { host.type(' ') }
         Key(".") { host.type('.') }
         Key("?") { host.type('?') }
         if (target.multiline) Key(tr("줄바꿈"), 1.5f) { host.type('\n') } else Key(tr("완료"), 1.5f) { target.onDone() }
     }
 }
+
+/** 자판 섞기를 켜고 끈다. 켜져 있으면 자판의 색이 바뀌고 위에 한 줄이 나온다. 꺼진 줄 모르고 치는 쪽이 더 나쁘기 때문이다. */
+@Composable
+private fun MixSwitch(on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically,
+) {
+    val colors = MaterialTheme.colorScheme
+    // 화면이 낮을 때 글 칸을 덜 가리게 안내와 단추를 한 줄에 둔다.
+    if (on) MixNote(tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요."), Modifier.weight(1f))
+    Box(
+        Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) colors.primaryContainer else colors.surface)
+            .toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 12.dp),
+        Alignment.Center,
+    ) { Text(tr("자판 섞기"), color = if (on) colors.onPrimaryContainer else colors.onSurface, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
+}
+
+@Composable
+private fun MixNote(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier.padding(horizontal = 4.dp), MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
+
+/** 글자판의 글쇠 하나. 섞은 판에서는 띄어쓰기도 여기에 온다. */
+@Composable
+private fun RowScope.Letter(c: Char, resting: Boolean, onPress: () -> Unit) =
+    if (c == ' ') Key("", description = tr("띄어쓰기"), faded = resting, space = true, onPress = onPress) else Key("$c", faded = resting, onPress = onPress)
 
 @Composable
 private fun KeyRow(inset: Boolean = false, keys: @Composable RowScope.() -> Unit) =
@@ -299,6 +461,8 @@ private fun RowScope.Key(
     description: String = label,
     strong: Boolean = false,
     repeats: Boolean = false,
+    faded: Boolean = false,
+    space: Boolean = false,
     onPress: () -> Unit,
 ) {
     val press by rememberUpdatedState(onPress)
@@ -332,5 +496,15 @@ private fun RowScope.Key(
                 }
             },
         Alignment.Center,
-    ) { Text(label, color = colors.onSurface, style = if (label.length > 1) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium, maxLines = 1) }
+    ) {
+        val ink = if (faded) colors.onSurface.copy(alpha = 0.25f) else colors.onSurface
+        // 띄어쓰기는 글자가 없으므로 받침 모양으로 그린다.
+        if (space) Canvas(Modifier.size(16.dp, 6.dp)) {
+            val line = 1.5.dp.toPx()
+            drawLine(ink, Offset(0f, 0f), Offset(0f, size.height), line)
+            drawLine(ink, Offset(0f, size.height), Offset(size.width, size.height), line)
+            drawLine(ink, Offset(size.width, size.height), Offset(size.width, 0f), line)
+        }
+        else Text(label, color = ink, style = if (label.length > 1) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium, maxLines = 1)
+    }
 }

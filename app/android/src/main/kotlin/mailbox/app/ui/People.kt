@@ -277,11 +277,12 @@ fun TypePhrasePage(session: Session, initialName: String) = PageFrame(tr("들은
     Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
         Text(tr("상대가 불러 준 단어 {0}개를 순서대로 넣으세요.", Phrase.WORDS))
         Column {
-            PrivateTyping(text) {
+            PrivateTyping(text, mixEach = true) {
                 OutlinedTextField(text, it.fillMaxWidth(), label = { Text(tr("문구 ({0}/{1})", words.size, Phrase.WORDS)) })
             }
             WordChips(text)
             PastePhrase(text)
+            MixHint()
         }
         if (words.size >= Phrase.WORDS && phrase == null) ErrorNote(tr("맞지 않는 단어가 있어요. 상대에게 다시 확인해 주세요."))
         NameField(typedName)
@@ -432,6 +433,7 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
             }
             Switch(view.systemKeyboard, session::setSystemKeyboard)
         }
+        Note(tr("앱 안의 키보드로 쳐도, 대화와 이름 칸에 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 초대 코드와 문구를 넣는 칸에서는 키보드 위의 '자판 섞기'를 켜면 글쇠의 자리가 바뀌어요."))
         HorizontalDivider()
         AlertChoice(view.alert, session)
         HorizontalDivider()

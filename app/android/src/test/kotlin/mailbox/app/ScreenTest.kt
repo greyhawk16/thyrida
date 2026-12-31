@@ -26,6 +26,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -800,6 +801,101 @@ class ScreenTest {
         keys("윗글자", "ㄱ", "ㅏ", "ㅊ", "ㅣ", "띄어쓰기", "ㅇ", "ㅡ", "ㅣ", "ㅈ", "ㅏ", "띄어쓰기", "윗글자", "ㅅ", "ㅏ", "ㄹ")
         compose.mainClock.autoAdvance = true
         assertEquals("까치 의자 쌀", box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
+    /** 섞은 판은 글쇠를 넣을 때마다 잠깐 쉰다. */
+    private fun shuffledKeys(vararg labels: String) = labels.forEach {
+        rested()
+        keys(it)
+    }
+
+    private fun rested() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(300)
+    }
+
+    /** 글쇠마다 섞는 칸의 안내. */
+    private val shuffling = "자판을 섞는 중이에요"
+
+    /** 대화 칸에는 자판 섞기 단추가 없다. 실제 폰에서 너무 느려서 뺐다. */
+    @Test
+    fun chatKeyboardHasNoShuffleSwitch() {
+        joinAndOpen()
+        meetFriend()
+        tap("지우")
+        field("메시지").performClick()
+        compose.onNodeWithContentDescription("띄어쓰기").assertExists()
+        compose.onNodeWithText("자판 섞기").assertDoesNotExist()
+        keys("ㅇ", "ㅏ", "ㄴ", "띄어쓰기", "윗글자", "ㄲ", "ㅗ", "ㅏ", "ㄱ", "한/영", "윗글자", "A", "b", "b", "기호와 숫자", "7", "7", ".", "줄바꿈", "지우기")
+        see("안 꽉Abb77.")
+        keys("보내기")
+        keys("기호와 숫자", "c", "d")
+        compose.onNode(hasSetTextAction()).assertTextContains("cd", substring = true)
+        compose.onNodeWithText("자판 섞기").assertDoesNotExist()
+    }
+
+    /** 문구는 한 글자 틀리면 통째로 안 맞는다. 글쇠마다 섞는 칸에서 섞은 직후에 누른 글쇠는 들어가지 않는다. */
+    @Test
+    fun keysPressedRightAfterShuffleAreDropped() {
+        start()
+        tap("불러 준 문구로 가입하기")
+        compose.onNode(hasSetTextAction()).performClick()
+        tap("자판 섞기")
+        rested()
+        keys("ㄱ", "ㄴ", "ㄷ")
+        rested()
+        keys("ㅏ")
+        compose.onNode(hasSetTextAction()).assertTextContains("가", substring = true)
+    }
+
+    /** 한 번 쓰는 비밀을 넣는 칸은 꺼진 채로 열리고, 켜면 글쇠마다 섞는다. 칸 아래에 켜라는 말이 있다. */
+    @Test
+    fun secretFieldsShuffleOnEveryKeyWhenTurnedOn() {
+        start()
+        tap("불러 준 문구로 가입하기")
+        see("이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요.")
+        compose.onNode(hasSetTextAction()).performClick()
+        gone(shuffling)
+        tap("자판 섞기")
+        see(shuffling)
+        shuffledKeys("ㄱ", "ㅏ", "띄어쓰기", "ㄴ")
+        compose.onNode(hasSetTextAction()).assertTextContains("가 ㄴ", substring = true)
+        tap("자판 섞기")
+        gone(shuffling)
+        compose.runOnIdle { back.onBackPressed() }
+
+        tap("코드를 직접 넣기")
+        see("이 코드를 폰에 남기지 않으려면 자판 섞기를 켜세요.")
+        field("초대 코드").performClick()
+        gone(shuffling)
+        tap("자판 섞기")
+        see(shuffling)
+        shuffledKeys("a", "윗글자", "B")
+        field("초대 코드").assertTextContains("aB", substring = true)
+    }
+
+    @Test
+    fun contactPhraseShufflesOnEveryKeyWhenTurnedOn() {
+        joinAndOpen()
+        tap("상대 추가하기")
+        tap("들은 문구 입력하기")
+        see("이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요.")
+        compose.onNode(hasText("문구 (0/6)") and hasSetTextAction()).performClick()
+        gone(shuffling)
+        tap("자판 섞기")
+        see(shuffling)
+    }
+
+    @Test
+    fun passwordKeyboardHasNoShuffleSwitch() {
+        joinAndOpen()
+        meetFriend()
+        compose.onNodeWithContentDescription("설정").performClick()
+        see("대화와 이름 칸에 친 글은 폰을 분석하면 되살릴 수 있어요")
+        compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction()).onFirst().performClick()
+        compose.onNodeWithContentDescription("띄어쓰기").assertExists()
+        compose.onNodeWithText("자판 섞기").assertDoesNotExist()
     }
 
     @Test
