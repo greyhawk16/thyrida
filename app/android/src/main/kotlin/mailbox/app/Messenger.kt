@@ -142,7 +142,7 @@ class Messenger(
                 }
                 unlock(password)
             } catch (_: AccessRefused) {
-                current.value = Stage.Join(tr("이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요."))
+                current.value = Stage.Join(tr("이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요. 새 초대도 안 되면 앱과 서버가 서로 맞는 버전인지 확인해 주세요."))
             } catch (_: LinkLost) {
                 // 폰에는 이미 가입 중이라고 적혀 있으므로 초대를 다시 읽지 않고 잇는다.
                 current.value = Stage.NewPassword(null, error = NO_SERVER)

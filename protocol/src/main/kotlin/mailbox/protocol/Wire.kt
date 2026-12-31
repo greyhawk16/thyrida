@@ -200,9 +200,15 @@ fun watchPayload(challenge: ByteArray, member: Id): ByteArray =
  * 버전 2는 [verifier]의 해시를 원문에 넣어 넘겼는데, 그 해시만으로도 비밀번호 추측이 맞는지 가릴 수 있었다.
  * 이 값에는 서버 난수가 섞여 있어, 난수를 모르면 추측을 가릴 수 없다. 난수가 앱의 메모리에 함께 남으면 막지 못한다.
  * 서버 난수와 [verifier]는 32바이트로 길이가 정해져 있어 이어 붙여도 경계가 섞이지 않는다.
+ * 이어 붙인 배열을 따로 만들지 않고 해시에 차례로 넣는다. 만들면 난수와 [verifier]가 나란히 든 사본이 덮이지 않은 채 남는다.
  */
 fun joinPayload(challenge: ByteArray, deviceKey: ByteArray, verifier: ByteArray): ByteArray =
-    MessageDigest.getInstance("SHA-256").digest("mailbox-join-v3".toByteArray() + challenge + verifier + deviceKey)
+    MessageDigest.getInstance("SHA-256").run {
+        update("mailbox-join-v3".toByteArray())
+        update(challenge)
+        update(verifier)
+        digest(deviceKey)
+    }
 
 /** 요청, 응답, 알림을 WebSocket 바이너리 프레임으로 바꾼다. 번호 0은 알림이다. */
 object Wire {

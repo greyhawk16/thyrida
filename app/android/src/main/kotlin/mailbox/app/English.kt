@@ -52,8 +52,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "On this phone's Android, the app cannot erase memory as soon as it stops using it. Memory is still erased when the app locks, but pieces of messages are more likely to remain on the phone.",
     "서버 초대가 아니에요. 서버를 운영하는 사람에게 받은 QR인지 확인해 주세요." to
         "This is not a server invite. Make sure you got this QR code from the person who runs the server.",
-    "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요." to
-        "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one.",
+    "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요. 새 초대도 안 되면 앱과 서버가 서로 맞는 버전인지 확인해 주세요." to
+        "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one. If a new one fails too, check that the app and the server are versions that work together.",
     "Thyrida는 ‘티리다’라고 읽어요." to
         "Thyrida is pronounced “tee-ree-da”.",
     "비밀번호가 달라요." to
