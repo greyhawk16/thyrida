@@ -654,7 +654,7 @@ private fun MixSwitch(on: Boolean, each: Boolean, onChange: (Boolean) -> Unit) =
     // 한 번 섞은 판에서 아는 글자를 치면 그 자리가 드러난다. 그래서 비밀만 치고 끄라고 한다.
     if (on) MixNote(
         if (each) tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요.")
-        else tr("자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요."),
+        else tr("자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요. 켜기 전에 친 글에는 소용없어요."),
         Modifier.weight(1f),
     )
     Box(
