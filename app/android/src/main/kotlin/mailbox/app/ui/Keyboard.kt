@@ -90,7 +90,7 @@ class KeyboardHost {
 
     /**
      * 자판 섞기. Android는 누른 화면 좌표를 앱 밖의 메모리에 남기고 앱은 그것을 지울 수 없다.
-     * 글쇠의 자리가 늘 같으면 그 좌표가 곧 친 글이므로 글쇠의 자리를 섞는다. 언제 다시 섞는지는 칸이 정한다([each]).
+     * 글쇠의 자리가 늘 같으면 그 좌표가 곧 친 글이므로 글쇠의 자리를 섞는다. 섞을 수 있는 칸은 [each]인 칸뿐이다.
      * 켠 상태는 어디에도 적지 않는다. 칸을 옮기거나 키보드를 닫으면 꺼진다.
      */
     internal var mixed by mutableStateOf(false)
@@ -104,17 +104,14 @@ class KeyboardHost {
     internal var resting by mutableStateOf(false)
         private set
 
-    /** 사용자가 글을 치거나, 지우거나, 자판 섞기를 켜고 끄거나, 칸을 옮길 때마다 는다. 보내기를 누른 뒤에 그런 일이 있었는지 본다. */
-    internal var touched = 0
-        private set
-
     /** 글자판마다의 지금 판. 자리마다 어느 글쇠가 오는지 적는다. 지난 판은 두지 않고 이 배열에 덮어쓴다. */
     private val orders = Layer.entries.map { IntArray(it.cells.length) }
     private val random = SecureRandom()
 
     /**
-     * [secret]은 비밀번호 칸이다. 아직 섞지 않는다. [each]는 단어 목록에서 뽑은 문구처럼 한 번 섞은 판으로는 지켜지지 않는 값을 넣는 칸이다.
-     * 글쇠를 넣을 때마다 다시 섞는다. 나머지 칸은 켤 때 한 번만 섞는다.
+     * [secret]은 비밀번호 칸이다. 아직 섞지 않는다. [each]는 초대 코드나 단어 목록에서 뽑은 문구처럼 한 번 쓰는 비밀을 넣는 칸이다.
+     * 이 칸에만 자판 섞기 단추가 있고, 켜면 글쇠를 넣을 때마다 다시 섞는다. 대화나 이름 같은 나머지 칸은 섞지 않는다.
+     * 그 칸들도 켤 때 한 번 섞어 보았는데, 실제 폰에서 판 전체를 섞으면 한글 열 자에 1분이 넘게, 줄 안에서만 섞어도 한 글자에 3초가 넘게 걸려 뺐다.
      */
     internal class Target(
         val state: TextFieldState,
@@ -126,31 +123,22 @@ class KeyboardHost {
     )
 
     /**
-     * 글자나 띄어쓰기를 넣을 때마다 다시 섞는지. 아니면 켤 때 한 번 섞은 판을 켜져 있는 동안 쓴다.
+     * 자판 섞기 단추가 있는 칸인지. 켜면 글자나 띄어쓰기를 넣을 때마다 다시 섞는다.
      * 한 번 섞은 판에서는 같은 글자가 늘 같은 자리라, 무작위 값이 아닌 글은 좌표의 무늬로 풀린다.
      */
     internal val each get() = target?.each == true
 
-    /**
-     * 글쇠가 자기 줄을 떠나지 않고 줄 안에서만 섞이는지. 대화나 이름처럼 켤 때 한 번 섞는 보통 칸이 그렇다.
-     * 판 전체를 섞으면 글쇠마다 서른 자리에서 글자를 찾아야 해서, 실제 폰에서 한글 열 자에 1분이 넘게 걸렸다.
-     * 줄 안에서만 섞으면 일곱에서 열 자리에서 찾는다. 대신 누른 자리가 남으면 어느 줄의 글쇠인지는 드러난다.
-     * 띄어쓰기는 아랫줄의 제자리에 있다. 글쇠마다 섞는 칸([each])은 그대로 판 전체를 섞는다.
-     */
-    internal val inRows get() = target?.each != true
-
     /** [next]에 글을 받는다. 꺼진 채로 연다. */
     internal fun focus(next: Target?) {
-        touched++
         target = next
         mix(false)
     }
 
     internal fun mix(on: Boolean) {
-        if (!on && !mixed) return
+        // 단추가 없는 칸에서는 켜지지 않는다.
+        if (if (on) !each else !mixed) return
         mixed = on
         if (on) {
-            // 글자판마다 판을 하나씩 만든다. 한 번 섞는 칸은 켜져 있는 동안 이 판들을 쓴다.
             Layer.entries.forEach(::shuffle)
             resting = true
         } else {
@@ -161,18 +149,7 @@ class KeyboardHost {
     }
 
     /** 사용자가 단추로 켜고 끈다. */
-    internal fun switch(on: Boolean) {
-        touched++
-        mix(on)
-    }
-
-    /**
-     * 보낸 글이 저장되어 칸이 비워졌을 때 부른다. [mark]는 보내기를 누를 때의 [touched]다.
-     * 그 뒤에 사용자가 다시 켰거나 새로 치기 시작했으면 건드리지 않는다. 보내지 못해 글이 남았을 때는 부르지 않으므로 켜진 채다.
-     */
-    internal fun sent(mark: Int) {
-        if (mark == touched) mix(false)
-    }
+    internal fun switch(on: Boolean) = mix(on)
 
     /** 섞은 뒤 [SETTLE]이 지나면 화면이 부른다. */
     internal fun settle(at: Int) {
@@ -182,20 +159,8 @@ class KeyboardHost {
     private fun shuffle(of: Layer) {
         val order = orders[of.ordinal]
         for (i in order.indices) order[i] = i
-        if (inRows) {
-            // 줄마다 따로 섞는다. 마지막 칸인 띄어쓰기는 건드리지 않는다.
-            var from = 0
-            for (row in of.rows) {
-                shuffle(order, from, from + row.length)
-                from += row.length
-            }
-        } else shuffle(order, 0, order.size)
-    }
-
-    /** [order]의 [from]부터 [until] 앞까지를 그 안에서만 섞는다. */
-    private fun shuffle(order: IntArray, from: Int, until: Int) {
-        for (i in until - 1 downTo from + 1) {
-            val j = from + random.nextInt(i - from + 1)
+        for (i in order.size - 1 downTo 1) {
+            val j = random.nextInt(i + 1)
             val kept = order[i]
             order[i] = order[j]
             order[j] = kept
@@ -211,7 +176,7 @@ class KeyboardHost {
 
     /**
      * 지금 글자판의 글쇠. 윗글자는 아랫글자와 같은 자리에 온다.
-     * 판 전체를 섞는 동안에는 띄어쓰기도 글쇠 하나로 들어 있다. 줄 안에서만 섞으면 줄의 길이가 보통 배열과 같고 띄어쓰기는 들어 있지 않다.
+     * 섞는 동안에는 띄어쓰기도 글쇠 하나로 들어 있다.
      */
     internal val rows: List<String>
         get() {
@@ -219,12 +184,6 @@ class KeyboardHost {
             board
             val cells = if (shift) layer.shiftedCells else layer.cells
             val order = orders[layer.ordinal]
-            if (inRows) {
-                val all = String(CharArray(order.size - 1) { cells[order[it]] })
-                val first = layer.rows[0].length
-                val second = first + layer.rows[1].length
-                return listOf(all.substring(0, first), all.substring(first, second), all.substring(second))
-            }
             val all = String(CharArray(order.size) { cells[order[it]] })
             return listOf(all.substring(0, WIDE), all.substring(WIDE, 2 * WIDE), all.substring(2 * WIDE))
         }
@@ -234,7 +193,7 @@ class KeyboardHost {
         if (next != Layer.SYMBOLS) letters = next
         shift = false
         // 섞는 동안에는 글자판이 바뀌면 글쇠의 그림이 통째로 바뀐다. 옛 그림을 보고 누른 글쇠는 버린다.
-        if (mixed) if (each) reshuffle() else board++
+        if (mixed) reshuffle()
     }
 
     /**
@@ -246,12 +205,11 @@ class KeyboardHost {
         if (drawn != board || (mixed && resting)) return
         val c = rows[row].getOrNull(at) ?: return
         type(c)
-        if (mixed && each) reshuffle()
+        if (mixed) reshuffle()
     }
 
     internal fun type(c: Char) {
         val state = target?.state ?: return
-        touched++
         val limit = target!!.limit
         state.edit {
             val from = selection.min
@@ -284,7 +242,6 @@ class KeyboardHost {
 
     internal fun erase() {
         val state = target?.state ?: return
-        touched++
         state.edit {
             val to = selection.max
             if (!selection.collapsed) {
@@ -357,25 +314,6 @@ fun KeyboardArea(content: @Composable () -> Unit) {
             host.target?.let { Keyboard(host, it) }
         }
     }
-}
-
-/**
- * 글을 보내면 자판 섞기를 끈다. 보내기를 누를 때 [mark]를 받아 두고, 글이 저장되어 칸을 비운 뒤에 [sent]에 넘긴다.
- * 보낸 답은 다른 스레드에서 늦게 올 수 있으므로 화면 스레드로 옮겨서 끄고, 그사이 사용자가 자판을 만졌으면 그대로 둔다.
- */
-class Mixing internal constructor(private val host: KeyboardHost, private val scope: CoroutineScope) {
-    fun mark() = host.touched
-
-    fun sent(mark: Int) {
-        scope.launch { host.sent(mark) }
-    }
-}
-
-@Composable
-fun rememberMixing(): Mixing {
-    val host = LocalKeyboard.current
-    val scope = rememberCoroutineScope()
-    return remember(host, scope) { Mixing(host, scope) }
 }
 
 /**
@@ -458,8 +396,8 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
             host.settle(drawn)
         }
     }
-    // 비밀번호 칸의 자판은 이 단추로 바꾸지 않는다.
-    if (!target.secret) MixSwitch(mixed, host.each) { host.switch(!mixed) }
+    // 한 번 쓰는 비밀을 넣는 칸에만 단추가 있다.
+    if (target.each) MixSwitch(mixed) { host.switch(!mixed) }
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }
@@ -480,8 +418,8 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
             host.show(if (host.layer == Layer.SYMBOLS) host.letters else if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL)
         }
         Key(",") { host.type(',') }
-        // 판 전체를 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다. 줄 안에서만 섞으면 제자리다.
-        if (!mixed || host.inRows) Key(tr("띄어쓰기"), 3f) { host.type(' ') }
+        // 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다.
+        if (!mixed) Key(tr("띄어쓰기"), 3f) { host.type(' ') }
         Key(".") { host.type('.') }
         Key("?") { host.type('?') }
         if (target.multiline) Key(tr("줄바꿈"), 1.5f) { host.type('\n') } else Key(tr("완료"), 1.5f) { target.onDone() }
@@ -490,17 +428,12 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
 
 /** 자판 섞기를 켜고 끈다. 켜져 있으면 자판의 색이 바뀌고 위에 한 줄이 나온다. 꺼진 줄 모르고 치는 쪽이 더 나쁘기 때문이다. */
 @Composable
-private fun MixSwitch(on: Boolean, each: Boolean, onChange: (Boolean) -> Unit) = Row(
+private fun MixSwitch(on: Boolean, onChange: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically,
 ) {
     val colors = MaterialTheme.colorScheme
     // 화면이 낮을 때 글 칸을 덜 가리게 안내와 단추를 한 줄에 둔다.
-    // 한 번 섞은 판에서 아는 글자를 치면 그 자리가 드러난다. 그래서 비밀만 치고 끄라고 한다.
-    if (on) MixNote(
-        if (each) tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요.")
-        else tr("자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요. 켜기 전에 친 글에는 소용없어요."),
-        Modifier.weight(1f),
-    )
+    if (on) MixNote(tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요."), Modifier.weight(1f))
     Box(
         Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) colors.primaryContainer else colors.surface)
             .toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 12.dp),
