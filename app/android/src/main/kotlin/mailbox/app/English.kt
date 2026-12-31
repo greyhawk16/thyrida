@@ -306,8 +306,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Use phone keyboard in chats",
     "폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요." to
         "What you type can stay in the phone's keyboard app even after locking, and this app cannot erase it. Passwords and contact names always use the in-app keyboard.",
-    "앱 안의 키보드로 쳐도, 대화에 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 초대 코드와 문구를 넣는 칸에서는 키보드 위의 '자판 섞기'를 켜면 글쇠의 자리가 바뀌어요." to
-        "Even with the in-app keyboard, what you type in a chat can be recovered by analysing the phone. The phone remembers where you pressed, and this app cannot erase that. In the fields for invite codes and phrases, 'Shuffle keys' above the keyboard moves the keys around.",
+    "앱 안의 키보드로 쳐도, 대화와 이름 칸에 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 초대 코드와 문구를 넣는 칸에서는 키보드 위의 '자판 섞기'를 켜면 글쇠의 자리가 바뀌어요." to
+        "Even with the in-app keyboard, what you type in chats and name fields can be recovered by analysing the phone. The phone remembers where you pressed, and this app cannot erase that. In the fields for invite codes and phrases, 'Shuffle keys' above the keyboard moves the keys around.",
     "비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요." to
         "Password keys. They move after every space.",
     "직접 정할 때는 띄어쓰기를 넣어야 자판 섞기가 제대로 들어요. 제안된 단어를 쓰면 돼요." to
