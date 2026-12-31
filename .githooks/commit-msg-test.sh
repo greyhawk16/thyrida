@@ -46,6 +46,7 @@ allowed "a clean push" git push -q origin HEAD:main
 blocked "author" author commit -m x --author="Test <$gmail>"
 blocked "committer" committer env GIT_COMMITTER_EMAIL="$naver" git commit -q --allow-empty -m x
 blocked "message" "commit message" commit -m "ask $gmail"
+blocked "message line with #" "commit message" commit -m x -m "# $gmail"
 printf 'text\n주소 %s\n' "$naver" >file
 git add file
 blocked "file" "staged files" commit -m x
@@ -112,6 +113,24 @@ git cherry-pick "$bad" >/dev/null
 push_blocked "a cherry-picked commit" HEAD:refs/heads/picked
 GIT_COMMITTER_EMAIL=$naver git tag -a -m v1 v1 "$start"
 push_blocked "a tag" v1
+git tag -a -m v2 v2 v1 2>/dev/null
+push_blocked "a tag of a tag" v2
+push_blocked "a branch name" "$start:refs/heads/$naver"
+# 기록을 다시 쓴 뒤에 남은 origin/*
+git update-ref refs/remotes/origin/old "$bad"
+push_blocked "a commit that only a stale origin/old has" "$bad:refs/heads/old"
+git replace "$bad" "$start"
+push_blocked "a replaced commit" "$bad:refs/heads/old"
+git replace -d "$bad" >/dev/null
+git config log.showRoot false
+git switch -q --orphan root
+echo "$gmail" >file
+git add file
+commit --no-verify -m root
+push_blocked "a root commit" root
+# 서명한 태그를 병합한 커밋의 머리말
+raw=$(git cat-file commit "$start" | awk -v tag="mergetag object $start\n type commit\n tag s\n tagger T <$gmail> 1 +0000" '{print} /^committer /{print tag}')
+push_blocked "a merged signed tag" "$(git hash-object -t commit -w --stdin <<<"$raw"):refs/heads/signed"
 git switch -q -c good "$start"
 commit -m good
 allowed "a push of new clean commits" git push -q origin good
@@ -122,7 +141,7 @@ mkdir "$dir/bin"
 printf '#!/bin/sh\ncase " $* " in *" --text "*) exit 129 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" >"$dir/bin/git"
 chmod +x "$dir/bin/git"
 if PATH="$dir/bin:$PATH" range "$start" HEAD >out 2>&1; then fail "a failing git passed"; fi
-grep -q "git show failed" out || { cat out; fail "the failing git was not reported"; }
+grep -q "git .*show .* failed" out || { cat out; fail "the failing git was not reported"; }
 
 if range "$clean" "$clean" >out 2>&1; then fail "an empty range passed"; fi
 if range 0000000000000000000000000000000000000001 HEAD >out 2>&1; then fail "an unknown base passed"; fi

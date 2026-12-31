@@ -68,10 +68,10 @@ To try the app with a single phone, build `phoneTestKit` and run `app/android/bu
 
 ## Before you commit
 
-After cloning the repository, turn on the personal email check once. Git does not turn on hooks from a clone by itself. They are copied instead of set with `core.hooksPath` so that they also run on older branches without this folder. Copy them again when they change.
+After cloning the repository, turn on the personal email check once. Git does not turn on hooks from a clone by itself. They are copied instead of set with `core.hooksPath` so that they also run on older branches without this folder. This overwrites hooks with the same names. Copy them again when they change.
 
 ```
-cp .githooks/commit-msg .githooks/pre-push .git/hooks/
+cp .githooks/commit-msg .githooks/pre-push "$(git rev-parse --git-path hooks)/"
 ```
 
 [`commit-msg`](.githooks/commit-msg) blocks a commit if the author, the committer, the message, a line it adds or a file name contains a Gmail or Naver Mail address. [`pre-push`](.githooks/pre-push) checks commits that are not on GitHub yet once more, right before they are pushed, because `commit-msg` does not run or does not see everything with `cherry-pick`, `rebase` and `--amend`. They do not find other mail addresses, and neither runs with `--no-verify`. On a pull request, [`personal-email.yml`](.github/workflows/personal-email.yml) runs the same check on every commit. By then the address is already public, and only GitHub Support can remove a commit once it has been in a pull request. After changing a hook, run `.githooks/commit-msg-test.sh`.
