@@ -880,43 +880,24 @@ class ScreenTest {
         compose.mainClock.advanceTimeBy(300)
     }
 
-    /** 글쇠마다 섞는 칸과 한 번 섞는 칸의 안내. */
+    /** 글쇠마다 섞는 칸의 안내. */
     private val shuffling = "자판을 섞는 중이에요"
-    private val shuffled = "자판을 섞었어요. 비밀만 치고 끄세요."
 
+    /** 대화 칸에는 자판 섞기 단추가 없다. 실제 폰에서 너무 느려서 뺐다. */
     @Test
-    fun shuffledKeyboardTypes() {
+    fun chatKeyboardHasNoShuffleSwitch() {
         joinAndOpen()
         meetFriend()
         tap("지우")
         field("메시지").performClick()
         compose.onNodeWithContentDescription("띄어쓰기").assertExists()
-        gone(shuffled)
-        tap("자판 섞기")
-        see(shuffled)
-        rested()
-        // 대화 칸은 켤 때 한 번만 섞으므로 이어서 눌러도 다 들어간다.
+        compose.onNodeWithText("자판 섞기").assertDoesNotExist()
         keys("ㅇ", "ㅏ", "ㄴ", "띄어쓰기", "윗글자", "ㄲ", "ㅗ", "ㅏ", "ㄱ", "한/영", "윗글자", "A", "b", "b", "기호와 숫자", "7", "7", ".", "줄바꿈", "지우기")
-        picture("47-shuffled-keys")
         see("안 꽉Abb77.")
-        // 보내면 꺼진다.
         keys("보내기")
-        gone(shuffled)
         keys("기호와 숫자", "c", "d")
         compose.onNode(hasSetTextAction()).assertTextContains("cd", substring = true)
-        // 칸을 닫았다가 열어도 꺼져 있다.
-        tap("자판 섞기")
-        see(shuffled)
-        compose.runOnIdle { back.onBackPressed() }
-        compose.onNodeWithContentDescription("띄어쓰기").assertDoesNotExist()
-        compose.onNode(hasSetTextAction()).performClick()
-        compose.onNodeWithContentDescription("띄어쓰기").assertExists()
-        gone(shuffled)
-        // 다시 누르면 꺼진다.
-        tap("자판 섞기")
-        see(shuffled)
-        tap("자판 섞기")
-        gone(shuffled)
+        compose.onNodeWithText("자판 섞기").assertDoesNotExist()
     }
 
     /** 문구는 한 글자 틀리면 통째로 안 맞는다. 글쇠마다 섞는 칸에서 섞은 직후에 누른 글쇠는 들어가지 않는다. */
@@ -976,7 +957,7 @@ class ScreenTest {
         joinAndOpen()
         meetFriend()
         compose.onNodeWithContentDescription("설정").performClick()
-        see("'자판 섞기'를 켜지 않고 친 글은 폰을 분석하면 되살릴 수 있어요")
+        see("대화에 친 글은 폰을 분석하면 되살릴 수 있어요")
         compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
         val box = compose.onAllNodes(hasSetTextAction()).onFirst()
         box.performClick()
