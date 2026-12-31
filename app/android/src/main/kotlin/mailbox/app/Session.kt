@@ -37,6 +37,7 @@ import mailbox.core.NotAllowed
 import mailbox.core.NotTold
 import mailbox.core.OutboxFull
 import mailbox.core.PasswordChange
+import mailbox.core.Passwords
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
 import mailbox.core.Room
@@ -185,6 +186,11 @@ class Session(
     /** 지우는 중인 상대. 그동안 대화를 열지 못하게 목록에서 뺀다. */
     private val removing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     private val engine = Engine(access.databaseKey.use { platform.openDatabase(it) }, access, this)
+
+    // init이 다른 스레드에서 연결을 시작하고, 연결되면 비밀번호 바꾸기의 결과가 올 수 있다. 그 전에 만들어 둔다.
+    /** 바꾸려는 새 비밀번호가 숫자만인지. 바꾸기가 끝난 것을 안 뒤에 적는다. 그 전에 적으면 끊겼을 때 옛 비밀번호와 어긋난다. */
+    @Volatile
+    private var nextDigits: Boolean? = null
 
     init {
         engine.alert = platform.alert
@@ -894,6 +900,7 @@ class Session(
             next.fill('\u0000')
         }
         if (state.value.changingPassword || current.all { it.isWhitespace() } || next.all { it.isWhitespace() }) return wipe()
+        nextDigits = Passwords.isDigits(next)
         state.update { it.copy(changingPassword = true, passwordError = null) }
         act(tr("연결이 끊겼어요. 다시 연결되면 비밀번호가 바뀌었는지 알려 드릴게요.")) {
             try {
@@ -926,6 +933,7 @@ class Session(
 
     private fun passwordResult(changed: Boolean) {
         if (!changed) return notify(NOT_CHANGED)
+        nextDigits?.let { PasswordKeys.setDigits(platform, it) }
         notify(tr("비밀번호를 바꿨어요. 이제 새 비밀번호로만 열려요."))
         state.update { v -> v.copy(pages = v.pages.filter { it != Page.ChangePassword }) }
     }

@@ -26,6 +26,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.Signature
 import java.sql.DriverManager
 import java.util.Collections
@@ -357,6 +358,27 @@ class CoreTest {
         assertTrue(core.members.join(fresh, key.public.encoded, randomBytes(32), now) != null)
         val other = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
         assertEquals(null, core.members.join(fresh, other.public.encoded, randomBytes(32), now))
+    }
+
+    @Test
+    @DisplayName("가입 서명은 원문 전체를 해시한 값에 한 것만 받는다. 옛 원문이나 해시하지 않은 원문에 한 서명은 거절한다")
+    fun joinSignature() {
+        val c = Client()
+        val key = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        val device = key.public.encoded
+        val verifier = randomBytes(32)
+        fun sign(data: ByteArray) = Signature.getInstance("SHA256withECDSA").run { initSign(key.private); update(data); sign() }
+        fun join(signed: ByteArray) = c.ask(Request.Join(core.invite(), device, verifier, sign(signed)))
+        val sha = MessageDigest.getInstance("SHA-256")
+        // 버전 2: 확인용 값의 해시를 넣은 원문.
+        assertEquals(Response.Refused, join("mailbox-join-v2".toByteArray() + c.challenge + sha.digest(verifier) + device))
+        val original = "mailbox-join-v3".toByteArray() + c.challenge + verifier + device
+        assertEquals(Response.Refused, join(original))
+        // 다른 연결의 난수로 만든 것.
+        assertEquals(Response.Refused, join(sha.digest("mailbox-join-v3".toByteArray() + randomBytes(32) + verifier + device)))
+        assertEquals(32, joinPayload(c.challenge, device, verifier).size)
+        assertArrayEquals(sha.digest(original), joinPayload(c.challenge, device, verifier))
+        assertTrue(join(sha.digest(original)) is Response.Joined)
     }
 
     @Test

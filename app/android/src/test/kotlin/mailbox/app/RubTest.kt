@@ -260,10 +260,17 @@ class RubTest {
         keys.mixed = true
         assertEquals("2", file.readText())
         assertTrue(PasswordKeysFile(file).run { mixed && rub })
+        keys.digits = true
+        assertEquals("6", file.readText())
+        keys.mixed = false
+        assertTrue(PasswordKeysFile(file).run { !mixed && rub && digits })
+        keys.mixed = true
         keys.rub = false
+        assertEquals("4", file.readText())
+        keys.digits = false
         assertFalse(file.exists())
         assertFalse(java.io.File(file.path + ".new").exists())
-        for (broken in listOf("", "7", "x", "12")) {
+        for (broken in listOf("", "8", "0", "x", "12")) {
             file.writeText(broken)
             assertTrue(keys.mixed && !keys.rub)
         }

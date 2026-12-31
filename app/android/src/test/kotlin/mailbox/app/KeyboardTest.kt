@@ -117,6 +117,8 @@ class KeyboardTest {
     @Test
     fun everyKeyIsOnTheBoardOnce() {
         for (target in listOf(plain, phrase, password)) for (layer in Layer.entries) {
+            // 숫자판은 비밀번호 칸에서만 쓴다.
+            if (layer == Layer.DIGITS && target !== password) continue
             on(target, layer)
             repeat(50) {
                 if (target === password) {
@@ -335,6 +337,57 @@ class KeyboardTest {
     }
 
     /** 자판을 닫았다 열거나, 다른 비밀번호 칸으로 옮기거나, 틀려서 칸이 비면 새 판이다. 옛 비밀번호와 새 비밀번호가 같은 판에서 쳐지지 않는다. */
+    /** 숫자판은 열 때, 칸을 옮길 때, 칸이 빌 때만 섞인다. 치는 동안은 그대로이고, 그려진 숫자가 들어간다. */
+    @Test
+    fun digitBoard() {
+        val pad = KeyboardHost.Target(secret.dots, Int.MAX_VALUE, multiline = false, secret = secret, digits = true) {}
+        var orders = 0
+        var last = ""
+        repeat(30) {
+            secret.clear()
+            host.show(Layer.HANGUL)
+            host.show(Layer.DIGITS)
+            host.focus(pad)
+            assertTrue(host.mixed)
+            rested()
+            val rows = host.rows
+            assertEquals(listOf(5, 5, 0), rows.map { it.length })
+            assertEquals("0123456789", board().toList().sorted().joinToString(""))
+            if (board() != last) orders++
+            last = board()
+            // 열네 자리를 치는 동안 판은 그대로다.
+            val before = host.board
+            val want = StringBuilder()
+            repeat(14) { i ->
+                val (row, at) = places()[(i * 7) % 10]
+                want.append(host.rows[row][at])
+                host.type(row, at, host.board)
+            }
+            assertEquals(want.toString(), String(secret.copy()))
+            assertEquals(rows, host.rows)
+            assertEquals(before, host.board)
+            assertFalse(host.resting)
+            // 글자판에 갔다 와도 그대로다.
+            host.show(Layer.LATIN)
+            host.show(Layer.DIGITS)
+            assertEquals(rows, host.rows)
+            host.focus(null)
+        }
+        assertTrue(orders > 25)
+        // 틀려서 칸이 비면 새 판이다.
+        host.focus(pad)
+        val seen = (1..20).map { secret.clear(); board() }.toSet()
+        assertTrue(seen.size > 15)
+        // 숫자판에서 돌아가는 글자판은 숫자판이 아니다.
+        assertEquals(Layer.LATIN, host.letters)
+        // 섞기를 끄면 보통 순서다.
+        PasswordKeys.mixed = false
+        host.passwordKeys(false)
+        assertEquals(listOf("12345", "67890", ""), host.rows)
+        secret.clear()
+        assertEquals(listOf("12345", "67890", ""), host.rows)
+    }
+
     @Test
     fun passwordBoardChangesWhenTheFieldChangesOrIsWiped() {
         on(password, Layer.LATIN)

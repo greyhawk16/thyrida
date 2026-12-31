@@ -8,15 +8,20 @@ import android.security.keystore.StrongBoxUnavailableException
 import mailbox.core.DeviceKeys
 import mailbox.core.KeysBusy
 import mailbox.core.KeysGone
+import java.math.BigInteger
 import java.security.Key
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.Signature
+import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
@@ -47,10 +52,12 @@ internal fun <T> patiently(waits: LongArray = longArrayOf(200, 500, 1000, 2000),
 }
 
 /**
- * 보안 칩 안에만 있는 키 세 개. 앱도 꺼낼 수 없다.
+ * 보안 칩 안에만 있는 키. 앱도 꺼낼 수 없다.
  * StrongBox(별도 칩)가 있으면 쓰고, 없으면 TEE(프로세서의 격리 영역)에 둔다.
+ * [strongBox]는 폰이 별도 칩이 있다고 알리는지다. 없다고 하면 청하지 않는다. 있다고 해도 안 되면 TEE로 간다.
  */
-class KeystoreKeys(prefix: String = "mailbox") : DeviceKeys {
+class KeystoreKeys(prefix: String = "mailbox", private val strongBox: Boolean = true) : DeviceKeys {
+    private val agreement = "$prefix-agree"
     private val signing = "$prefix-sign"
     private val mac = "$prefix-hmac"
     private val wrapping = "$prefix-wrap"
@@ -79,6 +86,7 @@ class KeystoreKeys(prefix: String = "mailbox") : DeviceKeys {
 
     private fun preferStrongBox(alias: String, purposes: Int, setUp: KeyGenParameterSpec.Builder.() -> Unit, generate: (KeyGenParameterSpec) -> Unit) {
         fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(alias, purposes).apply(setUp).setIsStrongBoxBacked(strongBox).build()
+        if (!strongBox) return generate(spec(strongBox = false))
         try {
             generate(spec(strongBox = true))
         } catch (_: StrongBoxUnavailableException) {
@@ -86,7 +94,46 @@ class KeystoreKeys(prefix: String = "mailbox") : DeviceKeys {
         }
     }
 
-    override fun destroy() = listOf(mac, wrapping, signing).forEach(store::deleteEntry)
+    override fun destroy() = listOf(agreement, mac, wrapping, signing).forEach(store::deleteEntry)
+
+    /**
+     * 키 합의용 키를 만들고, 그것이 실제로 칩 안에 있는지 본다.
+     * 이 연산을 모르는 옛 칩에서는 키 저장소가 소프트웨어로 대신 해 줄 수 있다. 그러면 키가 칩 밖에 있어 쓰지 않는다.
+     * 별도 칩이 이 연산을 못 해 어떤 오류든 내면 TEE로 다시 해 본다. 끝내 만들지 못하면 못 하는 폰으로 본다.
+     * 보안 수준을 묻는 데 답이 없는 것은 못 하는 것으로 읽지 않고 [KeysBusy]로 던진다.
+     */
+    override fun createAgreement(): Boolean {
+        fun generate(strongBox: Boolean) {
+            val spec = KeyGenParameterSpec.Builder(agreement, KeyProperties.PURPOSE_AGREE_KEY)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).setIsStrongBoxBacked(strongBox).build()
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).run { initialize(spec); generateKeyPair() }
+        }
+        try {
+            patiently {
+                if (strongBox && runCatching { generate(strongBox = true) }.isSuccess) return@patiently
+                generate(strongBox = false)
+            }
+        } catch (_: Exception) {
+            destroyAgreement()
+            return false
+        }
+        val level = patiently { privateLevel(agreement) }
+        if (level == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT || level == KeyProperties.SECURITY_LEVEL_STRONGBOX) return true
+        destroyAgreement()
+        return false
+    }
+
+    override fun destroyAgreement() = store.deleteEntry(agreement)
+
+    override fun agree(point: ByteArray): ByteArray = patiently {
+        val params = (store.getCertificate(agreement)?.publicKey as? ECPublicKey ?: throw KeysGone()).params
+        val peer = ECPoint(BigInteger(1, point.copyOfRange(0, 32)), BigInteger(1, point.copyOfRange(32, 64)))
+        KeyAgreement.getInstance("ECDH", PROVIDER).run {
+            init(key(agreement))
+            doPhase(KeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_EC).generatePublic(ECPublicKeySpec(peer, params)), true)
+            generateSecret()
+        }
+    }
 
     override val publicKey: ByteArray get() = patiently { store.getCertificate(signing).publicKey.encoded }
 
@@ -119,12 +166,15 @@ class KeystoreKeys(prefix: String = "mailbox") : DeviceKeys {
         }
     }
 
-    /** 키마다 실제로 어디에 있는지. [KeyProperties]의 `SECURITY_LEVEL_` 값이다. */
+    /** 키마다 실제로 어디에 있는지. [KeyProperties]의 `SECURITY_LEVEL_` 값이다. 키 합의용 키는 있을 때만 넣는다. */
     fun securityLevels(): Map<String, Int> = mapOf(
-        "sign" to KeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).getKeySpec(key(signing), KeyInfo::class.java).securityLevel,
+        "sign" to privateLevel(signing),
         "hmac" to secretLevel(mac),
         "wrap" to secretLevel(wrapping),
-    )
+    ) + if (store.containsAlias(agreement)) mapOf("agree" to privateLevel(agreement)) else emptyMap()
+
+    private fun privateLevel(alias: String): Int =
+        KeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).getKeySpec(key(alias), KeyInfo::class.java).securityLevel
 
     private fun secretLevel(alias: String): Int {
         val key = key(alias) as SecretKey
