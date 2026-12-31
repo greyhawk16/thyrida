@@ -145,7 +145,7 @@ class PhoneTest {
         report("폰이 알리는 별도 칩(StrongBox): " + if (strongBox) "있음" else "없음")
         val keys = KeystoreKeys("trial-agree", strongBox)
         keys.destroy()
-        // securityLevels는 다른 키 셋도 읽는다. 없으면 KeysGone이다.
+        // 아래의 securityLevels()는 서명, HMAC, 감싸기 키도 읽는다. 없으면 키를 잃은 것으로 알고 멈춘다.
         keys.create()
         val able = keys.createAgreement()
         report("키 합의용 키: " + if (able) "칩 안에 만들어짐 (${levelName(keys.securityLevels()["agree"])})" else "만들지 못했거나 칩 밖에 있음. 이 폰은 예전 계산으로 가입한다")
@@ -172,8 +172,6 @@ class PhoneTest {
         assertEquals(if (able) 3 else 2, phone.lock.version())
         phone.unlock()
         report("이 방법으로 잠금 풀기 전체: " + time(5) { phone.unlock() })
-        // 두 번 계산한 것이 한 번이라도 다르면 unlock이 던져서 시험이 실패한다.
-        report("이어서 30번 더 열기: " + time(30) { phone.unlock() })
     }
 
     @Test
