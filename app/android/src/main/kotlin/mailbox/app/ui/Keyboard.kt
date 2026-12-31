@@ -698,11 +698,11 @@ private fun Modifier.entered(host: KeyboardHost, board: Color): Modifier {
 }
 
 /**
- * 바탕 [board] 위에 덮는 두 색. 바탕이 어두우면 밝은 둘, 밝으면 어두운 둘을 쓴다.
+ * 바탕 [board] 위에 덮는 두 색. 바탕이 어두우면 밝은 둘, 밝으면 어두운 둘을 쓴다. 붉은색은 쓰지 않는다. 빨리 치면 깜빡임이 잦다.
  * 자판의 바탕은 넷이다(섞은 판과 섞지 않은 판, 밝은 테마와 어두운 테마). 어느 바탕에서도 두 색 모두 명암비가 3을 넘는다.
  */
 internal fun enteredColors(board: Color): Pair<Color, Color> =
-    if (board.luminance() < 0.18f) Color.White to Color(0xFFFFC107) else Color.Black to Color(0xFFB71C1C)
+    if (board.luminance() < 0.18f) Color.White to Color(0xFFFFC107) else Color.Black to Color(0xFF0D47A1)
 
 /** 숫자 열 개를 두 줄에 크게 놓는다. 글자판으로 가는 글쇠, 지우기, 완료는 자리가 정해져 있다. */
 @Composable
