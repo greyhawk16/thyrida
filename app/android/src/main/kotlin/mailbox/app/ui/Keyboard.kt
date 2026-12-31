@@ -109,8 +109,8 @@ class KeyboardHost {
     private val random = SecureRandom()
 
     /**
-     * [secret]은 비밀번호 칸이다. 아직 섞지 않는다. [each]는 초대 코드나 단어 목록에서 뽑은 문구처럼 한 번 쓰는 비밀을 넣는 칸이다.
-     * 이 칸에만 자판 섞기 단추가 있고, 켜면 글쇠를 넣을 때마다 다시 섞는다. 대화나 이름 같은 나머지 칸은 섞지 않는다.
+     * [secret]은 비밀번호 칸이다. 늘 섞고 끌 수 없다. [each]는 초대 코드나 단어 목록에서 뽑은 문구처럼 한 번 쓰는 비밀을 넣는 칸이다.
+     * 이 칸에는 자판 섞기 단추가 있다. 둘 다 섞는 동안에는 글쇠를 넣을 때마다 다시 섞는다. 대화나 이름 같은 나머지 칸은 섞지 않는다.
      * 그 칸들도 켤 때 한 번 섞어 보았는데, 실제 폰에서 판 전체를 섞으면 한글 열 자에 1분이 넘게, 줄 안에서만 섞어도 한 글자에 3초가 넘게 걸려 뺐다.
      */
     internal class Target(
@@ -123,20 +123,21 @@ class KeyboardHost {
     )
 
     /**
-     * 자판 섞기 단추가 있는 칸인지. 켜면 글자나 띄어쓰기를 넣을 때마다 다시 섞는다.
+     * 섞는 칸인지. 비밀번호 칸과 자판 섞기 단추가 있는 칸이 그렇다. 섞는 동안에는 글자나 띄어쓰기를 넣을 때마다 다시 섞는다.
      * 한 번 섞은 판에서는 같은 글자가 늘 같은 자리라, 무작위 값이 아닌 글은 좌표의 무늬로 풀린다.
      */
-    internal val each get() = target?.each == true
+    internal val each get() = target?.let { it.secret || it.each } == true
 
-    /** [next]에 글을 받는다. 꺼진 채로 연다. */
+    /** [next]에 글을 받는다. 비밀번호 칸은 늘 섞고, 나머지 칸은 꺼진 채로 연다. */
     internal fun focus(next: Target?) {
         target = next
-        mix(false)
+        mix(next?.secret == true)
     }
 
+    /** 비밀번호 칸에서는 끌 수 없다. 칸이 점이라 틀린 글자가 보이지 않고, 좌표가 남으면 비밀번호가 통째로 나온다. */
     internal fun mix(on: Boolean) {
         // 단추가 없는 칸에서는 켜지지 않는다.
-        if (if (on) !each else !mixed) return
+        if (if (on) !each else (!mixed || target?.secret == true)) return
         mixed = on
         if (on) {
             Layer.entries.forEach(::shuffle)
@@ -396,8 +397,8 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
             host.settle(drawn)
         }
     }
-    // 한 번 쓰는 비밀을 넣는 칸에만 단추가 있다.
-    if (target.each) MixSwitch(mixed) { host.switch(!mixed) }
+    // 비밀번호 칸은 늘 섞으므로 단추가 없다. 한 번 쓰는 비밀을 넣는 칸에만 단추가 있다.
+    if (target.secret) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else if (target.each) MixSwitch(mixed) { host.switch(!mixed) }
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }

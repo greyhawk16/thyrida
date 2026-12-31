@@ -887,15 +887,48 @@ class ScreenTest {
     }
 
     @Test
-    fun passwordKeyboardHasNoShuffleSwitch() {
+    fun passwordKeyboardIsAlwaysShuffled() {
         joinAndOpen()
         meetFriend()
         compose.onNodeWithContentDescription("설정").performClick()
         see("대화와 이름 칸에 친 글은 폰을 분석하면 되살릴 수 있어요")
         compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
-        compose.onAllNodes(hasSetTextAction()).onFirst().performClick()
-        compose.onNodeWithContentDescription("띄어쓰기").assertExists()
+        val box = compose.onAllNodes(hasSetTextAction()).onFirst()
+        box.performClick()
+        see("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")
+        // 끄는 단추가 없다.
         compose.onNodeWithText("자판 섞기").assertDoesNotExist()
+        picture("48-password-keys")
+        shuffledKeys("ㄱ", "ㅏ", "띄어쓰기", "윗글자", "ㅆ", "한/영", "a", "윗글자", "B", "기호와 숫자", "7")
+        rested()
+        // 쉬는 동안 이어 누른 글쇠는 들어가지 않는다.
+        keys("8", "8", "9")
+        rested()
+        // 접근성 정보에는 가려서 내므로 길이만 본다. 8은 한 번만 들어갔다.
+        assertEquals("•".repeat("가 ㅆaB78".length), box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        // 다른 비밀번호 칸으로 옮겨도 섞인 채다.
+        compose.onAllNodes(hasSetTextAction())[1].performClick()
+        see("비밀번호 자판이에요")
+        compose.onNodeWithText("자판 섞기").assertDoesNotExist()
+    }
+
+    /** 칸이 점이라 틀린 글자가 들어가도 보이지 않는다. 섞인 판으로 친 지금 비밀번호가 맞아야 바뀐다. */
+    @Test
+    fun passwordTypedOnShuffledKeysIsRight() {
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
+        assertEquals("올바른 비밀번호", PASSWORD)
+        field("지금 비밀번호").performScrollTo().performClick()
+        shuffledKeys("ㅇ", "ㅗ", "ㄹ", "ㅂ", "ㅏ", "ㄹ", "ㅡ", "ㄴ", "띄어쓰기", "ㅂ", "ㅣ", "ㅁ", "ㅣ", "ㄹ", "ㅂ", "ㅓ", "ㄴ", "ㅎ", "ㅗ")
+        for (label in listOf("새 비밀번호", "한 번 더")) {
+            field(label).performScrollTo().performClick()
+            shuffledKeys("한/영", "s", "h", "u", "f", "f", "l", "e", "띄어쓰기", "윗글자", "K", "e", "y", "s", "기호와 숫자", "4", "2", "윗글자", "_")
+        }
+        rested()
+        compose.onNodeWithText("바꾸기").performScrollTo().performClick()
+        gone("지금 비밀번호")
+        see("비밀번호 바꾸기")
     }
 
     @Test
@@ -1027,7 +1060,7 @@ class ScreenTest {
         tap("시험용 카메라")
         see("비밀번호를 정해")
         field("비밀번호").performScrollTo().performClick()
-        keys("ㄱ", "ㅏ")
+        shuffledKeys("ㄱ", "ㅏ")
         compose.waitForIdle()
         // 단어 후보로 비밀번호가 드러나지 않는다.
         compose.onAllNodesWithText("가격").assertCountEquals(0)

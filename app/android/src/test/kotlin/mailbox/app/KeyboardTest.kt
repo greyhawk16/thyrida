@@ -25,6 +25,7 @@ class KeyboardTest {
 
     /** 문구나 초대 코드 칸. 켜면 글쇠마다 섞는다. */
     private val phrase = KeyboardHost.Target(state, Int.MAX_VALUE, multiline = false, each = true) {}
+    private val password = KeyboardHost.Target(state, Int.MAX_VALUE, multiline = false, secret = true) {}
 
     private fun typed() = state.text.toString()
 
@@ -38,7 +39,7 @@ class KeyboardTest {
     private fun on(target: KeyboardHost.Target, layer: Layer = Layer.HANGUL) {
         host.focus(target)
         host.show(layer)
-        host.switch(true)
+        if (!target.secret) host.switch(true)
         rested()
     }
 
@@ -73,7 +74,7 @@ class KeyboardTest {
 
     @Test
     fun drawnKeyIsTypedKey() {
-        for (target in listOf(phrase)) for (layer in Layer.entries) for (shift in listOf(false, true)) {
+        for (target in listOf(phrase, password)) for (layer in Layer.entries) for (shift in listOf(false, true)) {
             on(target, layer)
             repeat(20) {
                 for ((row, at) in places()) {
@@ -90,7 +91,7 @@ class KeyboardTest {
 
     @Test
     fun everyKeyIsOnTheBoardOnce() {
-        for (target in listOf(phrase)) for (layer in Layer.entries) {
+        for (target in listOf(phrase, password)) for (layer in Layer.entries) {
             on(target, layer)
             repeat(50) {
                 assertEquals(listOf(10, 10, layer.cells.length - 20), host.rows.map { it.length })
@@ -105,7 +106,7 @@ class KeyboardTest {
 
     @Test
     fun shiftedKeyKeepsItsPlace() {
-        for (target in listOf(phrase)) for (layer in Layer.entries) {
+        for (target in listOf(phrase, password)) for (layer in Layer.entries) {
             on(target, layer)
             repeat(50) {
                 val low = board()
@@ -118,10 +119,10 @@ class KeyboardTest {
         }
     }
 
-    /** 문구 칸은 글자와 띄어쓰기를 넣을 때마다 다시 섞는다. */
+    /** 문구 칸과 비밀번호 칸은 글자와 띄어쓰기를 넣을 때마다 다시 섞는다. */
     @Test
     fun boardChangesAfterEveryLetterAndSpace() {
-        for (target in listOf(phrase)) {
+        for (target in listOf(phrase, password)) {
             state.clearText()
             on(target, Layer.LATIN)
             val seen = List(27) { HashSet<Char>() }
@@ -171,7 +172,7 @@ class KeyboardTest {
 
     @Test
     fun otherKeysDoNotShuffle() {
-        for (target in listOf(phrase)) {
+        for (target in listOf(phrase, password)) {
             on(target)
             val before = host.rows
             val board = host.board
@@ -215,7 +216,7 @@ class KeyboardTest {
 
     @Test
     fun pressRightAfterShuffleTypesNothing() {
-        for (target in listOf(phrase)) {
+        for (target in listOf(phrase, password)) {
             state.clearText()
             on(target, Layer.LATIN)
             repeat(50) {
@@ -245,7 +246,7 @@ class KeyboardTest {
 
     @Test
     fun pressAfterShiftFellBackTypesNothing() {
-        for (target in listOf(phrase)) {
+        for (target in listOf(phrase, password)) {
             state.clearText()
             on(target, Layer.LATIN)
             host.shift = true
@@ -261,7 +262,7 @@ class KeyboardTest {
 
     @Test
     fun hangulJoinsOnAShuffledBoard() {
-        for (target in listOf(phrase)) {
+        for (target in listOf(phrase, password)) {
             state.clearText()
             on(target)
             "ㄲㅗㅏㄱ ㅇㅣㅆㅇㅓ".forEach(::press)
@@ -286,11 +287,32 @@ class KeyboardTest {
         }
     }
 
-    /** 비밀번호 칸은 아직 섞지 않는다. */
     @Test
-    fun passwordFieldIsNotShuffled() {
-        host.focus(KeyboardHost.Target(state, Int.MAX_VALUE, multiline = false, secret = true) {})
+    fun passwordFieldIsAlwaysShuffled() {
+        host.focus(password)
+        assertTrue(host.mixed)
+        assertTrue(host.each)
+        // 끌 수 없다.
+        host.mix(false)
+        host.switch(false)
+        assertTrue(host.mixed)
+        rested()
+        for (layer in Layer.entries) {
+            host.show(layer)
+            assertTrue(host.mixed)
+            assertTrue(host.resting)
+            rested()
+        }
+        // 다른 비밀번호 칸으로 옮기면 판이 바뀌고, 옛 그림을 누른 것은 버린다.
+        val drawn = host.board
+        val again = TextFieldState()
+        host.focus(KeyboardHost.Target(again, Int.MAX_VALUE, multiline = false, secret = true) {})
+        assertTrue(host.mixed)
+        host.type(0, 0, drawn)
+        rested()
+        host.type(0, 0, drawn)
+        assertEquals("", again.text.toString())
+        host.focus(plain)
         assertFalse(host.mixed)
-        assertEquals(Layer.HANGUL.rows, host.rows)
     }
 }
