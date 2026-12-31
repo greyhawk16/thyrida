@@ -186,6 +186,12 @@ class Session(
     private val removing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     private val engine = Engine(access.databaseKey.use { platform.openDatabase(it) }, access, this)
 
+    // 아래 init이 다른 스레드에서 연결을 시작한다. 연결되면 곧바로 읽고 쓰는 것은 init보다 앞에 둔다.
+    // 뒤에 두면 생성자가 끝나기 전에 연결됐을 때 아직 null이거나, 써 둔 값이 처음 값으로 덮인다.
+    @Volatile
+    private var linked = false
+    private val owed = java.util.concurrent.CopyOnWriteArrayList<Owed>()
+
     init {
         engine.alert = platform.alert
         startDeadline()
@@ -214,9 +220,6 @@ class Session(
     }
 
     // 엔진이 알리는 일. 엔진 잠금 안에서 불리므로 다시 읽을 것이 있다는 표시만 남긴다.
-
-    @Volatile
-    private var linked = false
 
     override fun onLink(connected: Boolean) {
         linked = connected
@@ -637,8 +640,6 @@ class Session(
 
     /** 마치지 못했다는 말을 사용자가 닫았다. */
     fun lockAfterNotice() = state.update { it.copy(lockNotice = null, lockNow = true) }
-
-    private val owed = java.util.concurrent.CopyOnWriteArrayList<Owed>()
 
     /**
      * [body]가 [chats]의 대화나 [rooms]의 방을 지운다. 도중에 끊기면 무엇을 지우던 중인지 적어 둔다.
