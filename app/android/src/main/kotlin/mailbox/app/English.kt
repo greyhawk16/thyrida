@@ -304,12 +304,10 @@ internal val ENGLISH_TEXTS = mapOf(
         "Use phone keyboard in chats",
     "폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요." to
         "What you type can stay in the phone's keyboard app even after locking, and this app cannot erase it. Passwords and contact names always use the in-app keyboard.",
-    "앱 안의 키보드로 쳐도, '자판 섞기'를 켜지 않고 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 무작위 코드나 번호 같은 짧은 비밀을 칠 때는 키보드 위의 '자판 섞기'를 켜세요." to
-        "Even with the in-app keyboard, text typed without 'Shuffle keys' can be recovered by analysing the phone. The phone remembers where you pressed, and this app cannot erase that. Turn on 'Shuffle keys' above the keyboard when you type a short secret such as a random code or number.",
+    "앱 안의 키보드로 쳐도, 대화에 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 초대 코드와 문구를 넣는 칸에서는 키보드 위의 '자판 섞기'를 켜면 글쇠의 자리가 바뀌어요." to
+        "Even with the in-app keyboard, what you type in a chat can be recovered by analysing the phone. The phone remembers where you pressed, and this app cannot erase that. In the fields for invite codes and phrases, 'Shuffle keys' above the keyboard moves the keys around.",
     "비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요." to
         "This is the password keyboard. Keys move after every press.",
-    "자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요. 켜기 전에 친 글에는 소용없어요." to
-        "Keys are shuffled. Type only the secret, then turn this off. Turn it on only for values such as codes or numbers. Which row a key is in still shows. It does nothing for text typed before it was on.",
     "이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
         "Turn on Shuffle keys to keep this phrase from staying on the phone.",
     "이 코드를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
