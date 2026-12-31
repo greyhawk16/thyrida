@@ -177,7 +177,7 @@ class MainActivity : ComponentActivity() {
         locking = true
         // 그리지 못해도 이 시간이 지나면 덮는다. 그리기 신호가 오지 않을 수 있으므로 시계로 잰다.
         timer.postDelayed(lockNow, LOCKING_MS)
-        // 다음 프레임이 이 화면을 그린다. 그다음 프레임이 시작되면 덮는다. 그 프레임이 화면에 실제로 나갔는지는 앱이 알 수 없다.
+        // 다음 프레임이 이 화면을 그린다. 그다음 프레임이 시작되면 덮는다. 그 프레임이 화면에 실제로 나갔는지는 기다리지 않는다. 그리는 스레드가 한 프레임 안에 끝내지 못하면 앞의 화면이 굳는다.
         Choreographer.getInstance().postFrameCallback { Choreographer.getInstance().postFrameCallback { lockNow.run() } }
     }
 

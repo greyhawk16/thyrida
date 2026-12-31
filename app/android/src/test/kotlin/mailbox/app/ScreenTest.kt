@@ -911,7 +911,7 @@ class ScreenTest {
         messenger = Messenger(FakePlatform(), scope)
         var debugging by mutableStateOf(true)
         compose.setContent {
-            CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger, debugging) }
+            CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger, debugging, onLock = messenger::lock) }
         }
         see("언어 · Language")
         picture("32-language")
@@ -1308,7 +1308,7 @@ class ScreenTest {
     @Test
     fun debuggingBlocksEverything() {
         messenger = Messenger(FakePlatform(), scope)
-        compose.setContent { App(messenger, debugging = true) }
+        compose.setContent { App(messenger, debugging = true, onLock = messenger::lock) }
         see("USB 디버깅을 꺼 주세요")
         compose.onAllNodesWithText("서버 초대 QR", substring = true).assertCountEquals(0)
         picture("30-debugging")
@@ -1320,7 +1320,7 @@ class ScreenTest {
         var rooted by mutableStateOf(true)
         var quit = false
         compose.setContent {
-            CompositionLocalProvider(LocalScanner provides { }) { App(messenger, rooted = rooted, onAcceptRoot = { rooted = false }, onQuit = { quit = true }) }
+            CompositionLocalProvider(LocalScanner provides { }) { App(messenger, rooted = rooted, onAcceptRoot = { rooted = false }, onQuit = { quit = true }, onLock = messenger::lock) }
         }
         see("안전하지 않을 수")
         picture("31-rooted")

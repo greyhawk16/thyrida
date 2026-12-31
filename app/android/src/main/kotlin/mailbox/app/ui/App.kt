@@ -41,8 +41,8 @@ fun App(
     rooted: Boolean = false, onAcceptRoot: () -> Unit = {}, onQuit: () -> Unit = {},
     /** 지운 뒤에 앱을 잠그는 길. 화면이 꺼질 때 쓰는 것과 같은 것을 준다. */
     onDeleted: () -> Unit = messenger::lock,
-    /** 사용자가 잠그기 단추를 눌렀을 때의 길. 화면은 잠그는 중이라는 화면을 먼저 그리고 잠근다. */
-    onLock: () -> Unit = messenger::lock,
+    /** 사용자가 잠그기 단추를 눌렀을 때의 길. 화면은 잠그는 중이라는 화면을 먼저 그리고 잠근다. 빠뜨리지 못하게 기본값을 두지 않는다. */
+    onLock: () -> Unit,
 ) = AppTheme {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { KeyboardArea {
         val stage by messenger.stage.collectAsState()
