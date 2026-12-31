@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
@@ -140,6 +141,8 @@ private fun RubBar(label: String, enabled: Boolean, typed: Int, onFull: () -> Un
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(28.dp)).background(colors.surfaceVariant)
+            // 화면 가장자리에서 시작한 문지르기는 뒤로 가기 몸짓이 가져가 누름만 오고 움직임이 오지 않는다. 막대 자리에서는 그 몸짓을 뺀다.
+            .systemGestureExclusion()
             .semantics(mergeDescendants = true) {
                 progressBarRangeInfo = ProgressBarRangeInfo(filled, 0f..1f)
                 // 문지를 수 없는 사람(스위치 제어, 음성 제어)이 갇히지 않게 접근성 서비스의 누르기는 바로 넘긴다.
