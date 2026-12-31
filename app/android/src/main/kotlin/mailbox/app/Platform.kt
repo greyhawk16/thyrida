@@ -29,9 +29,6 @@ interface Platform {
      */
     var mixPasswordKeys: Boolean
 
-    /** 비밀번호를 친 뒤 막대를 문질러야 넘기는지. [mixPasswordKeys]와 같은 파일에 둔다. 적은 적이 없으면 문지르지 않는다. */
-    var rubToOpen: Boolean
-
     /**
      * 비밀번호가 숫자만인지. 잠금 화면이 숫자판으로 열리게 [mixPasswordKeys]와 같은 파일에 둔다. 길이는 적지 않는다.
      * 폰을 분석하는 사람은 비밀번호가 숫자라는 것을 알게 된다.
@@ -74,7 +71,6 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
 
     private val passwordKeys = PasswordKeysFile(File(dir, "password-keys"))
     override var mixPasswordKeys by passwordKeys::mixed
-    override var rubToOpen by passwordKeys::rub
     override var digitPassword by passwordKeys::digits
 
     override fun updateAlert() = AlertService.update(context, alert)
@@ -85,7 +81,6 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
         deleteDatabase()
         state.delete()
         mixPasswordKeys = true
-        rubToOpen = false
         digitPassword = false
         alert = false
         updateAlert()
@@ -104,13 +99,13 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
 }
 
 /**
- * 비밀번호 자판을 섞는지, 문질러서 여는지, 비밀번호가 숫자만인지를 적는 작은 파일. 암호화하지 않는다.
- * 처음 값(섞음, 문지르지 않음, 숫자만이 아님)과 다를 때만 파일이 있다. 파일이 없거나 읽을 수 없으면 처음 값이다.
- * 글자 하나다. 1은 섞지 않음, 2는 문지름, 4는 숫자 비밀번호이고, 겹치면 더한다.
+ * 비밀번호 자판을 섞는지와 비밀번호가 숫자만인지를 적는 작은 파일. 암호화하지 않는다.
+ * 처음 값(섞음, 숫자만이 아님)과 다를 때만 파일이 있다. 파일이 없거나 읽을 수 없으면 처음 값이다.
+ * 글자 하나다. 1은 섞지 않음, 4는 숫자 비밀번호이고, 겹치면 더한다. 2는 뺀 기능(문질러서 열기)이 쓰던 값이라 읽을 때 버린다.
  */
 class PasswordKeysFile(private val file: File) {
     private var bits: Int
-        get() = runCatching { file.readText().toInt() }.getOrNull()?.takeIf { it in 1..7 } ?: 0
+        get() = runCatching { file.readText().toInt() }.getOrNull()?.takeIf { it in 1..7 }?.and(5) ?: 0
         set(bits) {
             if (bits == 0) {
                 file.delete()
@@ -127,18 +122,12 @@ class PasswordKeysFile(private val file: File) {
     var mixed: Boolean
         get() = bits and 1 == 0
         set(on) {
-            bits = (bits and 6) or (if (on) 0 else 1)
-        }
-
-    var rub: Boolean
-        get() = bits and 2 != 0
-        set(on) {
-            bits = (bits and 5) or (if (on) 2 else 0)
+            bits = (bits and 4) or (if (on) 0 else 1)
         }
 
     var digits: Boolean
         get() = bits and 4 != 0
         set(on) {
-            bits = (bits and 3) or (if (on) 4 else 0)
+            bits = (bits and 1) or (if (on) 4 else 0)
         }
 }

@@ -427,7 +427,6 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
         WideButton(tr("비밀번호 바꾸기")) { session.go(Page.ChangePassword) }
         // 다음에 비밀번호 자판이 열릴 때부터 따른다. 잠금 화면도 같은 값을 쓴다.
         PasswordKeysChoice(session::setPasswordKeysMixed)
-        RubChoice(session::setRubToOpen)
         HorizontalDivider()
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
