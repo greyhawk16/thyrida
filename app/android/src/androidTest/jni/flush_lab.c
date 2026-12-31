@@ -2,6 +2,9 @@
 // 진짜 앱에서는 버려진 자리에 비밀이 든 일이 드물어 방법을 견줄 수 없다. 여기서는 페이지마다 표식을 적어 두고 일부러 옮기게 한다.
 // `flush-lab.sh`가 에뮬레이터에서 root로 부른다. 인자: 방법, 표식(16글자), 쓸 MB, 옮긴 뒤 기다릴 초.
 //   none 덮지 않는다, now 지금의 flush_free, twice 두 번, huge 2MB짜리 큰 페이지부터 받고 flush_free, hugeonly 큰 페이지만
+//   mix flush_free를 하고, 받은 것을 한 장 걸러 돌려준 뒤 큰 페이지로 받기를 되풀이한다.
+// `fill 표식 MB`로 부르면 빈 메모리를 그만큼 표식으로 채우고 지우지 않은 채 죽는다. 그 뒤에 덮으면 덮기가 빈 메모리의
+// 어느 만큼에 닿지 못했는지가 회차마다 나온다. 진짜로 새는 일은 드물어서 샌 횟수로는 방법을 견줄 수 없다.
 #include "../../main/jni/wipe.c"
 
 #include <stdio.h>
@@ -36,9 +39,7 @@ static long huge_kb(void) {
     return found == NULL ? -1 : atol(found + 14);
 }
 
-static void take_huge(void) {
-    const long end = now_ms() + FLUSH_SECONDS * 1000L;
-    const size_t size = 4UL << 30;
+static void take_huge(long end, size_t size) {
     uintptr_t at = (uintptr_t)map_new(size, PROT_READ | PROT_WRITE, MAP_NORESERVE);
     if (at == 0) die("huge");
     const uintptr_t last = at + size;
@@ -55,7 +56,50 @@ static void take_huge(void) {
     }
 }
 
+// 받은 것을 한 장 걸러 돌려준다. 이웃이 남아 있어 큰 덩어리로 합쳐지지 않으므로, 이어서 큰 페이지를 받으면 우리 것이 아니라
+// 받지 못하고 남아 있던 큰 덩어리가 나온다.
+static void drop_scattered(long kb) {
+    const int taken = state.taken < MAX_CHUNKS ? state.taken : MAX_CHUNKS;
+    for (; kb > 0 && state.dropped < taken; kb -= FLUSH_CHUNK >> 11, state.dropped++) {
+        for (long at = 0; at < FLUSH_CHUNK; at += 2 * (long)state.page) {
+            call(SYS_madvise, state.chunks[state.dropped] + at, (long)state.page, MADV_DONTNEED, 0);
+        }
+    }
+}
+
+static void flush_mix(void) {
+    flush_free();
+    for (int i = 0; i < SWAPS && now_ms() < state.end; i++) {
+        drop_scattered(SWAP_KB);
+        take_huge(state.end, (size_t)SWAP_KB << 11);
+        take_own();
+        take_pages(FLUSH_EXTRA_KB);
+    }
+}
+
+// 표식 한 줄은 32바이트다. 페이지의 첫 줄만 HEAD라서 페이지마다 한 번 센다.
+static void mark_page(char *p, const char *mark, size_t page, size_t i) {
+    for (size_t at = 0; at < page; at += 32) {
+        memcpy(p + at, mark, 16);
+        snprintf(p + at + 16, 16, "%s%08zx", at == 0 ? "HEAD" : "BODY", i);
+    }
+}
+
+static int fill(const char *mark, size_t mb) {
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE), n = mb * (1 << 20) / page;
+    write_file("/proc/self/oom_score_adj", "-1000");
+    char *text = mmap(NULL, n * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (text == MAP_FAILED) die("mmap");
+    madvise(text, n * page, MADV_NOHUGEPAGE);
+    for (size_t i = 0; i < n; i++) mark_page(text + i * page, mark, page, i);
+    printf("filled %zu free %ld\n", n, free_kb());
+    fflush(stdout);
+    kill(getpid(), SIGKILL);
+    return 1;
+}
+
 int main(int count, char **args) {
+    if (count == 4 && strcmp(args[1], "fill") == 0 && strlen(args[2]) == 16) return fill(args[2], (size_t)atol(args[3]));
     if (count != 5 || strlen(args[2]) != 16) return 2;
     const char *way = args[1];
     const size_t page = (size_t)sysconf(_SC_PAGESIZE), n = (size_t)atol(args[3]) * (1 << 20) / page;
@@ -65,13 +109,7 @@ int main(int count, char **args) {
     if (text == MAP_FAILED) die("mmap");
     madvise(text, n * page, MADV_NOHUGEPAGE);
     // 이 프로그램의 메모리에 온전한 표식이 따로 남지 않게 페이지에 바로 적는다.
-    for (size_t i = 0; i < n; i++) {
-        char *p = text + i * page;
-        for (size_t at = 0; at < page; at += 32) {
-            memcpy(p + at, args[2], 16);
-            snprintf(p + at + 16, 16, "%s%08zx", at == 0 ? "HEAD" : "BODY", i);
-        }
-    }
+    for (size_t i = 0; i < n; i++) mark_page(text + i * page, args[2], page, i);
     // 이가 빠진 자리를 만들어 커널이 옮길 거리를 준다. 돌려주기 전에 지우는 것은 guard.c와 같다.
     for (size_t i = 0; i < n; i++) {
         if ((i * 2654435761u >> 7) % 3 != 0) continue;
@@ -105,9 +143,10 @@ int main(int count, char **args) {
     const long cpus = sysconf(_SC_NPROCESSORS_CONF);
     start_helpers(cpus > MAX_HELPERS ? MAX_HELPERS : cpus);
     const long began = now_ms(), free_before = free_kb();
-    if (strncmp(way, "huge", 4) == 0) take_huge();
+    if (strncmp(way, "huge", 4) == 0) take_huge(now_ms() + FLUSH_SECONDS * 1000L, 4UL << 30);
     const long huge = huge_kb(), huge_ms = now_ms() - began;
-    if (strcmp(way, "none") != 0 && strcmp(way, "hugeonly") != 0) flush_free();
+    if (strcmp(way, "mix") == 0) flush_mix();
+    else if (strcmp(way, "none") != 0 && strcmp(way, "hugeonly") != 0) flush_free();
     if (strcmp(way, "twice") == 0) {
         // 받은 것을 다 돌려주고 처음부터 다시 받는다.
         drop_tables();
