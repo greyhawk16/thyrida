@@ -312,20 +312,10 @@ internal val ENGLISH_TEXTS = mapOf(
         "If you make your own, it needs spaces for the shuffling to work well. The suggested words are fine.",
     "비밀번호 자판 섞기" to
         "Shuffle password keys",
-    "켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 누른 자리가 폰에 남아 비밀번호가 드러날 수 있어요. 문질러서 열기는 이것을 줄일 뿐이에요." to
-        "When on, the letters move and typing is slower. When off, the places you pressed stay on the phone and can reveal the password. Rub to open only reduces this.",
-    "문질러서 열기" to
-        "Rub to open",
-    "문질러서 정하기" to
-        "Rub to set",
-    "문질러서 바꾸기" to
-        "Rub to change",
-    "문지르면 폰에 남는 비밀번호 터치 기록이 줄어요." to
-        "Rubbing leaves fewer records of your password touches on the phone.",
-    "비밀번호를 친 뒤 문질러야 열려요. 폰에 남는 터치 기록이 줄지만 없어지지는 않아요. 자판 섞기를 대신하지 못해요." to
-        "After typing the password you rub to open. Fewer touch records stay on the phone, but they do not go away. It does not replace key shuffling.",
-    "자판을 섞었어요. 비밀만 치고 끄세요. 켜기 전에 친 글과 긴 글에는 소용없어요." to
-        "Keys are shuffled. Type only the secret, then turn this off. It does nothing for text typed before you turned it on, or for long text.",
+    "켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 폰을 분석하는 사람이 남은 터치 기록으로 비밀번호를 알아낼 수 있어요." to
+        "When on, the letters move and typing is slower. When off, someone who examines the phone can work out the password from the touch records left on it.",
+    "자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요." to
+        "Keys are shuffled. Type only the secret, then turn this off. Turn it on only for values such as codes or numbers. Which row a key is in still shows.",
     "이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
         "Turn on Shuffle keys to keep this phrase from staying on the phone.",
     "이 코드를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
