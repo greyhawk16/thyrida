@@ -795,10 +795,10 @@ class Session(
     }
 
     /** 다음에 비밀번호 자판이 열릴 때부터 따른다. 잠금 화면과 비밀번호를 바꾸는 화면이 같은 값을 쓴다. */
-    fun setPasswordKeysMixed(on: Boolean) {
-        platform.mixPasswordKeys = on
-        PasswordKeys.mixed = on
-    }
+    fun setPasswordKeysMixed(on: Boolean) = PasswordKeys.setMixed(platform, on)
+
+    /** 다음에 비밀번호를 넘길 때부터 따른다. */
+    fun setRubToOpen(on: Boolean) = PasswordKeys.setRub(platform, on)
 
     fun setSystemKeyboard(on: Boolean) = act { engine.setOption(SYSTEM_KEYBOARD, on) }
     fun setCapture(on: Boolean) = act { engine.setOption(CAPTURE, on) }

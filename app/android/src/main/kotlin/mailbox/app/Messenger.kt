@@ -55,14 +55,11 @@ class Messenger(
 ) {
     init {
         Language.current = Language.of(platform.language)
-        PasswordKeys.mixed = platform.mixPasswordKeys
+        PasswordKeys.load(platform)
     }
 
     /** 가입하며 비밀번호를 정하는 화면에서 바꾼다. 잠금 화면도 따르므로 암호화하지 않은 파일에 둔다. */
-    fun setPasswordKeysMixed(on: Boolean) {
-        platform.mixPasswordKeys = on
-        PasswordKeys.mixed = on
-    }
+    fun setPasswordKeysMixed(on: Boolean) = PasswordKeys.setMixed(platform, on)
 
     /** 언어는 비밀번호를 묻는 화면에서도 필요하므로 암호화하지 않은 파일에 둔다. */
     fun setLanguage(language: Language) {
