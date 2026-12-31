@@ -314,8 +314,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Shuffle password keys",
     "켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 폰을 분석하는 사람이 남은 터치 기록으로 비밀번호를 알아낼 수 있어요." to
         "When on, the letters move and typing is slower. When off, someone who examines the phone can work out the password from the touch records left on it.",
-    "자판을 섞었어요. 비밀만 치고 끄세요. 켜기 전에 친 글과 긴 글에는 소용없어요." to
-        "Keys are shuffled. Type only the secret, then turn this off. It does nothing for text typed before you turned it on, or for long text.",
+    "자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요." to
+        "Keys are shuffled. Type only the secret, then turn this off. Turn it on only for values such as codes or numbers. Which row a key is in still shows.",
     "이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
         "Turn on Shuffle keys to keep this phrase from staying on the phone.",
     "이 코드를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
