@@ -26,11 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -131,16 +134,24 @@ private fun RubBar(label: String, enabled: Boolean, typed: Int, onFull: () -> Un
     val on by rememberUpdatedState(enabled)
     val full by rememberUpdatedState(onFull)
     val view = LocalView.current
+    // 세 화면 모두 세로로 미는 화면 안에 있다. 위아래로 크게 문지르면 그 화면이 몸짓을 가져가 막대가 멈춘다. 가져가지 못하게 한다.
+    val keep = remember { RequestDisallowInterceptTouchEvent() }
     val filled = rub.events.toFloat() / Rub.FULL
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(28.dp)).background(colors.surfaceVariant)
             .semantics(mergeDescendants = true) {
                 progressBarRangeInfo = ProgressBarRangeInfo(filled, 0f..1f)
+                // 문지를 수 없는 사람(스위치 제어, 음성 제어)이 갇히지 않게 접근성 서비스의 누르기는 바로 넘긴다.
+                // 화면을 손가락으로 누르는 것은 아래에서 다 가져가므로 이 길로 오지 않는다.
+                if (enabled) onClick { full(); true } else disabled()
             }
-            .pointerInteropFilter { event ->
-                // 묶지 않고 받는다. 묶여 오면 화면 주기에 맞춰 만들어진 점이 섞인다. 마우스는 요청이 듣지 않아 묶여 온다.
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) view.requestUnbufferedDispatch(event)
+            .pointerInteropFilter(keep) { event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    keep(true)
+                    // 묶지 않고 받는다. 묶여 오면 화면 주기에 맞춰 만들어진 점이 섞인다. 마우스는 요청이 듣지 않아 묶여 온다.
+                    view.requestUnbufferedDispatch(event)
+                }
                 if (on && counting.add(event)) full()
                 true
             },

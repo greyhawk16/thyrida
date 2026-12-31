@@ -107,10 +107,12 @@ class PasswordKeysFile(private val file: File) {
             if (bits == 0) {
                 file.delete()
             } else {
-                // 쓰다 꺼져도 반만 쓴 파일이 남지 않게 한다.
+                // 쓰다 꺼져도 반만 쓴 파일이 남지 않게 한다. 저장할 자리가 없어 못 쓰면 옛 값 그대로다. 화면은 파일을 다시 읽어 그린다.
                 val next = File(file.path + ".new")
-                next.writeText(bits.toString())
-                next.renameTo(file)
+                runCatching {
+                    next.writeText(bits.toString())
+                    next.renameTo(file)
+                }
             }
         }
 
