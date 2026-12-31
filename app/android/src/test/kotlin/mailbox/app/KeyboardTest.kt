@@ -45,8 +45,9 @@ class KeyboardTest {
 
     private fun press(c: Char) {
         host.shift = c !in board()
-        val (row, at) = places().first { (row, at) -> host.rows[row][at] == c }
-        host.type(row, at, host.board)
+        // 줄 안에서만 섞는 칸의 띄어쓰기는 판에 없고 아랫줄의 제자리에 있다.
+        val place = places().firstOrNull { (row, at) -> host.rows[row][at] == c }
+        if (place == null && c == ' ') host.type(' ') else host.type(place!!.first, place.second, host.board)
         rested()
     }
 
@@ -94,10 +95,17 @@ class KeyboardTest {
         for (target in listOf(plain, phrase, password)) for (layer in Layer.entries) {
             on(target, layer)
             repeat(50) {
-                assertEquals(listOf(10, 10, layer.cells.length - 20), host.rows.map { it.length })
-                assertEquals(layer.cells.toList().sorted(), board().toList().sorted())
-                host.shift = true
-                assertEquals(layer.shiftedCells.toList().sorted(), board().toList().sorted())
+                if (target === plain) {
+                    // 글쇠는 자기 줄을 떠나지 않는다. 띄어쓰기는 판에 없다.
+                    assertEquals(layer.rows.map { it.toList().sorted() }, host.rows.map { it.toList().sorted() })
+                    host.shift = true
+                    assertEquals(layer.shifted.map { it.toList().sorted() }, host.rows.map { it.toList().sorted() })
+                } else {
+                    assertEquals(listOf(10, 10, layer.cells.length - 20), host.rows.map { it.length })
+                    assertEquals(layer.cells.toList().sorted(), board().toList().sorted())
+                    host.shift = true
+                    assertEquals(layer.shiftedCells.toList().sorted(), board().toList().sorted())
+                }
                 host.type(0, 0)
                 rested()
             }
@@ -145,13 +153,24 @@ class KeyboardTest {
         }
     }
 
-    /** 대화 칸은 켤 때 한 번만 섞는다. 글자판을 오가도 글자판마다 판 하나를 켜져 있는 동안 쓴다. */
+    /**
+     * 대화 칸은 켤 때 한 번만, 줄 안에서만 섞는다. 글자판을 오가도 글자판마다 판 하나를 켜져 있는 동안 쓴다.
+     * 한 글을 치는 동안 판이 그대로이고, 끄고 다시 켜면(보낸 뒤, 칸을 옮긴 뒤, 자판을 다시 연 뒤가 모두 그렇다) 새 판이다.
+     */
     @Test
     fun plainFieldShufflesOnceWhenTurnedOn() {
         on(plain, Layer.LATIN)
+        assertNotEquals(Layer.LATIN.rows.joinToString(""), board())
+        assertFalse(' ' in board())
+        // 모든 줄이 섞인다. 200번 켜면 줄마다 보통 순서와 다른 판이 나온다.
+        for (row in 0..2) assertTrue((1..200).any { host.switch(false); host.switch(true); host.rows[row] != Layer.LATIN.rows[row] })
+        // 윗글자는 아랫글자와 같은 자리다.
+        host.shift = true
+        val upper = host.rows
+        host.shift = false
+        assertEquals(upper.map { it.lowercase() }, host.rows)
+        rested()
         val latin = board()
-        assertNotEquals(Layer.LATIN.cells, latin)
-        assertTrue(' ' in latin)
         repeat(200) {
             host.type(it % 3, it % 7, host.board)
             // 넣은 뒤에 쉬지 않는다. 판이 그대로라 이어서 눌러도 보인 글자가 들어간다.
