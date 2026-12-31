@@ -116,13 +116,24 @@ class RubOnPhoneTest {
                 seen = Seen(window.callback)
                 window.callback = seen
             }
+            var length = -1
+            instrumentation.runOnMainSync { length = fingers.typed() }
+            // 앱이 받은 글자의 수. 친 수와 다르면 문지르지 말고 멈춘다. 틀린 비밀번호는 서버가 센다.
+            say("length", "$length")
             say("bar", fingers.box(BAR) ?: "없음")
             var most = 0f
+            var before: Stage? = null
             withTimeout(10.minutes) {
                 until {
                     instrumentation.runOnMainSync {
                         val now = fingers.find(BAR)?.config?.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current ?: 0f
                         most = maxOf(most, now)
+                    }
+                    val stage = messenger.stage.value
+                    if (stage != before) {
+                        // 틀렸는지, 서버에 닿지 못했는지가 여기 나온다.
+                        say("now", if (stage is Stage.Locked) "잠김 busy=${stage.busy} error=${stage.error} wait=${stage.waitUntil}" else stage::class.java.simpleName)
+                        before = stage
                     }
                     session() != null || signal() == "stop"
                 }

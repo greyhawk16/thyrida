@@ -8,6 +8,7 @@ import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.core.view.descendants
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
@@ -32,6 +33,9 @@ internal class Fingers(private val instrumentation: Instrumentation) {
 
     /** 아래 셋은 화면 스레드에서 읽는다. */
     fun find(label: String): SemanticsNode? = nodes().firstOrNull { label in names(it) }
+
+    /** 글을 넣는 칸에 든 글자의 수. 비밀번호 칸은 점만 내보내므로 수만 알 수 있다. */
+    fun typed(): Int = nodes().sumOf { it.config.getOrNull(SemanticsProperties.EditableText)?.length ?: 0 }
 
     /** 화면에서의 가운데 자리. */
     fun middle(label: String): String? = box(label)?.split(",")?.map { it.toInt() }?.let { (l, t, r, b) -> "${(l + r) / 2},${(t + b) / 2}" }
