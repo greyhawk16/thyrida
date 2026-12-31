@@ -25,7 +25,6 @@ class KeyboardTest {
     @After
     fun passwordKeysOn() {
         PasswordKeys.mixed = true
-        PasswordKeys.rub = false
     }
 
     private val state = TextFieldState()

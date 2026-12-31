@@ -395,12 +395,8 @@ class Secret {
      */
     val guard = InputTransformation { revertAllChanges() }
 
-    /**
-     * 글자가 바뀔 때마다 올린다. 한글을 모을 때는 점의 수가 그대로여서, 이것을 읽어야 "보기"가 다시 그린다.
-     * 문지르는 막대도 이것을 보고 처음으로 돌아간다([SubmitPassword]).
-     */
-    internal var version by mutableIntStateOf(0)
-        private set
+    /** 글자가 바뀔 때마다 올린다. 한글을 모을 때는 점의 수가 그대로여서, 이것을 읽어야 "보기"가 다시 그린다. */
+    private var version by mutableIntStateOf(0)
 
     /** "보기"를 눌렀을 때만 쓴다. 이때는 문자열이 생긴다. */
     val reveal = OutputTransformation {
@@ -459,7 +455,6 @@ class Secret {
         joined.fill(Hangul.NONE)
         length = 0
         composing = false
-        version++
         show()
         onWipe?.invoke()
     }

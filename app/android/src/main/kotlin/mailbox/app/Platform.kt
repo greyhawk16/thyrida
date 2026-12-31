@@ -29,9 +29,6 @@ interface Platform {
      */
     var mixPasswordKeys: Boolean
 
-    /** 비밀번호를 친 뒤 막대를 문질러야 넘기는지. [mixPasswordKeys]와 같은 파일에 둔다. 적은 적이 없으면 문지르지 않는다. */
-    var rubToOpen: Boolean
-
     /** [alert]에 맞춰 알림을 기다리기 시작하거나 멈추고, 떠 있던 새 메시지 알림을 지운다. */
     fun updateAlert()
     fun openDatabase(key: ByteArray): Db
@@ -66,9 +63,13 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
             if (on) alertOn.createNewFile() else alertOn.delete()
         }
 
-    private val passwordKeys = PasswordKeysFile(File(dir, "password-keys"))
-    override var mixPasswordKeys by passwordKeys::mixed
-    override var rubToOpen by passwordKeys::rub
+    /** 끈 것만 파일로 남긴다. 파일이 없으면 켜진 것이다. */
+    private val plainKeys = File(dir, "plain-password-keys")
+    override var mixPasswordKeys: Boolean
+        get() = !plainKeys.exists()
+        set(on) {
+            if (on) plainKeys.delete() else plainKeys.createNewFile()
+        }
 
     override fun updateAlert() = AlertService.update(context, alert)
 
@@ -78,7 +79,6 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
         deleteDatabase()
         state.delete()
         mixPasswordKeys = true
-        rubToOpen = false
         alert = false
         updateAlert()
     }
@@ -93,38 +93,4 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
     } finally {
         Process.killProcess(Process.myPid())
     }
-}
-
-/**
- * 비밀번호 자판을 섞는지와 문질러서 여는지를 적는 작은 파일. 암호화하지 않는다.
- * 처음 값(섞음, 문지르지 않음)과 다를 때만 파일이 있다. 파일이 없거나 읽을 수 없으면 처음 값이다.
- * 글자 하나다. 1은 섞지 않음, 2는 문지름, 3은 둘 다.
- */
-class PasswordKeysFile(private val file: File) {
-    private var bits: Int
-        get() = runCatching { file.readText().toInt() }.getOrNull()?.takeIf { it in 1..3 } ?: 0
-        set(bits) {
-            if (bits == 0) {
-                file.delete()
-            } else {
-                // 쓰다 꺼져도 반만 쓴 파일이 남지 않게 한다. 저장할 자리가 없어 못 쓰면 옛 값 그대로다. 화면은 파일을 다시 읽어 그린다.
-                val next = File(file.path + ".new")
-                runCatching {
-                    next.writeText(bits.toString())
-                    next.renameTo(file)
-                }
-            }
-        }
-
-    var mixed: Boolean
-        get() = bits and 1 == 0
-        set(on) {
-            bits = (bits and 2) or (if (on) 0 else 1)
-        }
-
-    var rub: Boolean
-        get() = bits and 2 != 0
-        set(on) {
-            bits = (bits and 1) or (if (on) 2 else 0)
-        }
 }
