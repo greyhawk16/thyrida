@@ -17,6 +17,7 @@ import mailbox.protocol.Id
 import mailbox.protocol.Request
 import mailbox.protocol.Response
 import mailbox.protocol.ServerInvite
+import mailbox.protocol.joinPayload
 import mailbox.core.UnlockResult
 import mailbox.harness.LoopbackLink.Fault
 import org.junit.jupiter.api.AfterEach
@@ -91,19 +92,39 @@ class LockTest {
             override fun wrap(plain: ByteArray) = real.wrap(plain).also { seen += plain.copyOf() }
         }
         val sent = mutableListOf<Request>()
+        val challenges = mutableListOf<ByteArray>()
+        val proofs = mutableListOf<ByteArray>()
         val lock = testLock(world.dir, "q", keys) {
             val link = dial()
             object : Link by link {
-                override suspend fun request(req: Request) = link.request(req).also { sent += req }
+                override suspend fun request(req: Request): Response {
+                    challenges += link.challenge
+                    // 잠금은 응답을 받은 뒤 증명을 덮는다. 덮기 전의 값을 적어 둔다.
+                    when (req) {
+                        is Request.Join -> proofs += req.verifier.copyOf()
+                        is Request.Unlock -> proofs += req.verifier.copyOf()
+                        else -> Unit
+                    }
+                    return link.request(req).also { sent += req }
+                }
             }
         }
         lock.join()
         assertTrue(lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked)
         val stretched = stretched(Files.readAllBytes(world.dir.resolve("q.lock")).let(real::unwrap).let(::saltOf))
-        val verifier = sent.filterIsInstance<Request.Unlock>().single().verifier
+        val verifier = proofs.last()
+        assertFalse(verifier.all { it.toInt() == 0 })
         assertTrue(seen.size >= 8)
         for (secret in listOf(stretched, verifier, hkdf(real.hmac(stretched), "verifier"))) {
             assertFalse(seen.any { String(secret, ISO_8859_1) in String(it, ISO_8859_1) })
+        }
+        // 가입 서명에는 원문 전체의 해시만 간다. 증명의 해시도, 가입한 연결의 서버 난수도 저장소를 지나지 않는다.
+        assertEquals(listOf("Join", "Auth", "Unlock"), sent.map { it::class.simpleName })
+        assertArrayEquals(verifier, proofs.first())
+        assertTrue(seen.any { it.contentEquals(joinPayload(challenges.first(), real.publicKey, verifier)) })
+        assertEquals(32, joinPayload(challenges.first(), real.publicKey, verifier).size)
+        for (hidden in listOf(challenges.first(), MessageDigest.getInstance("SHA-256").digest(verifier))) {
+            assertFalse(seen.any { String(hidden, ISO_8859_1) in String(it, ISO_8859_1) })
         }
         // 저장소가 돌려준 값만으로는 증명을 만들 수 없다.
         assertFalse(seen.any { it.size == 32 && hkdf(it, "verifier").contentEquals(verifier) })

@@ -193,9 +193,16 @@ fun authPayload(challenge: ByteArray, member: Id): ByteArray =
 fun watchPayload(challenge: ByteArray, member: Id): ByteArray =
     "mailbox-watch-v1".toByteArray() + member.bytes + challenge
 
-/** 서명은 폰의 키 저장소 프로세스가 한다. 거기 원문이 남을 수 있어 [verifier]를 그대로 넣지 않는다. */
+/**
+ * 가입할 때 기기 키로 서명하는 값. 이름표, 서버 난수, [verifier], 기기 키를 이어 붙인 원문의 SHA-256이다.
+ *
+ * 서명은 폰의 키 저장소 프로세스가 하고, 거기에 넘긴 값이 남을 수 있다. 그래서 원문을 넘기지 않고 앱이 먼저 해시한 값만 넘긴다.
+ * 버전 2는 [verifier]의 해시를 원문에 넣어 넘겼는데, 그 해시만으로도 비밀번호 추측이 맞는지 가릴 수 있었다.
+ * 이 값에는 서버 난수가 섞여 있어, 난수를 모르면 추측을 가릴 수 없다. 난수가 앱의 메모리에 함께 남으면 막지 못한다.
+ * 서버 난수와 [verifier]는 32바이트로 길이가 정해져 있어 이어 붙여도 경계가 섞이지 않는다.
+ */
 fun joinPayload(challenge: ByteArray, deviceKey: ByteArray, verifier: ByteArray): ByteArray =
-    "mailbox-join-v2".toByteArray() + challenge + MessageDigest.getInstance("SHA-256").digest(verifier) + deviceKey
+    MessageDigest.getInstance("SHA-256").digest("mailbox-join-v3".toByteArray() + challenge + verifier + deviceKey)
 
 /** 요청, 응답, 알림을 WebSocket 바이너리 프레임으로 바꾼다. 번호 0은 알림이다. */
 object Wire {
