@@ -235,7 +235,7 @@ private class NewPassword {
 
     /** 첫 칸을 떠날 때. */
     fun checkFirst() {
-        problem = if (first.length == 0) null else first.read(Passwords::check)
+        problem = if (first.length == 0) null else first.read { Passwords.check(it) }
     }
 
     /** 둘째 칸을 떠날 때. 첫 칸이 쓸 수 없는 비밀번호면 그것부터 고쳐야 하므로 견주지 않는다. */
@@ -251,18 +251,17 @@ private class NewPassword {
     }
 }
 
-/** 문자열이 있어야 하는 검사에 쓴다. 문자열은 덮을 수 없으므로 글쇠마다 부르지 않는다. */
-private fun <T> Secret.read(use: (String) -> T): T {
+/** 검사에 쓴다. 숫자만이 아니면 검사하는 쪽에서 문자열이 생기고 그것은 덮을 수 없으므로, 글쇠마다 부르지 않는다. */
+private fun <T> Secret.read(use: (CharArray) -> T): T {
     val chars = copy()
     try {
-        return use(String(chars))
+        return use(chars)
     } finally {
         chars.fill(Hangul.NONE)
     }
 }
 
-/** 정규화한 뒤에 견준다. 날 배열로 견주면 앞뒤 공백에서 판정이 달라진다. */
-private fun same(a: Secret, b: Secret): Boolean = a.read(Passwords::normalize) == b.read(Passwords::normalize)
+private fun same(a: Secret, b: Secret): Boolean = a.read { x -> b.read { y -> Passwords.same(x, y) } }
 
 /**
  * 새 비밀번호를 두 번 받는다. 쓸 수 있는지와 둘이 같은지는 칸을 떠날 때와 단추를 누를 때만 본다([NewPassword.check]).

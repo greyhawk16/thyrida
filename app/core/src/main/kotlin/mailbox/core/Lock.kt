@@ -248,7 +248,7 @@ class Lock(
      * @throws LinkLost 끊기면. [resumeJoin]으로 이어서 한다.
      */
     suspend fun join(invite: ServerInvite, password: CharArray) {
-        require(Passwords.check(String(password)) == null) { "weak password" }
+        require(Passwords.check(password) == null) { "weak password" }
         check(state() == State.NEW) { "already joined" }
         // 이전에 끝까지 지우지 못한 키가 있어도 새로 시작한다.
         keys.destroy()
@@ -260,7 +260,7 @@ class Lock(
 
     /** 비밀번호가 앞서 넣은 것과 달라도 된다. 아직 아무것도 잠그지 않았다. */
     suspend fun resumeJoin(password: CharArray) {
-        require(Passwords.check(String(password)) == null) { "weak password" }
+        require(Passwords.check(password) == null) { "weak password" }
         val s = load()!!
         check(s.state == State.JOINING)
         val b = stretch(password, s)
@@ -352,7 +352,7 @@ class Lock(
 
     /** 지금 쓰는 [current] 옆에 새 비밀번호로 잠근 [master]를 저장하고, 저장한 것이 열리는지 처음부터 다시 계산해 본다. */
     internal fun addEntry(member: Id, current: Access.Entry, password: CharArray, share: ByteArray, master: ByteArray): Access.Entry {
-        require(Passwords.check(String(password)) == null) { "weak password" }
+        require(Passwords.check(password) == null) { "weak password" }
         // 같으면 두 확인용 값도 같아 서버가 바꿨는지 가릴 수 없고, 맞는 쪽을 지울 수 있다.
         require(!current.verifier.use { matches(password, it) }) { "same password" }
         val before = load()!!
@@ -422,7 +422,7 @@ class Lock(
      * 버전 1은 그대로 주고받았다.
      */
     private fun stretch(password: CharArray, s: Saved): ByteArray {
-        val bytes = Passwords.normalize(String(password)).toByteArray()
+        val bytes = Passwords.bytes(password)
         val a = hash.argon2id(bytes, s.salt)
         bytes.fill(0)
         try {

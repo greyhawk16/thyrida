@@ -6,6 +6,7 @@ import mailbox.core.Passwords
 import mailbox.core.Passwords.Problem
 import mailbox.protocol.Words
 import mailbox.core.Phrase
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -79,6 +80,34 @@ class PasswordsTest {
             // 버리는 것이 많으면 뽑을 수 있는 비밀번호가 줄어든다.
             assertTrue(dropped < tries / 20)
         }
+    }
+
+    /** 숫자(0~9)만인 비밀번호는 문자열을 거치지 않는 길로 가고, 그 판정과 열쇠에 넣는 바이트는 문자열로 한 것과 같다. */
+    @Test
+    fun digitsWithoutStrings() {
+        val random = java.util.Random(7)
+        val samples = List(20_000) { String(CharArray(1 + random.nextInt(20)) { '0' + random.nextInt(10) }) } +
+            listOf("123456", "121212", "112233", "19981224", "24121998", "199812", "789456123", "482915", "000000", "4829150", "0")
+        for (text in samples) {
+            val chars = text.toCharArray()
+            assertTrue(Passwords.isDigits(chars))
+            assertEquals(Passwords.check(text), Passwords.check(chars), text)
+            assertArrayEquals(Passwords.normalize(text).toByteArray(), Passwords.bytes(chars), text)
+        }
+        // 전각 숫자가 하나라도 있으면 숫자만인 것으로 치지 않고, 정규화하는 문자열의 길로 간다.
+        for (text in listOf("４８２９１５０６", "48291５06", "482915 06", " 48291506", "올바른 비밀번호", "ＡＢ12cd３４")) {
+            val chars = text.toCharArray()
+            assertFalse(Passwords.isDigits(chars), text)
+            assertEquals(Passwords.check(text), Passwords.check(chars), text)
+            assertArrayEquals(Passwords.normalize(text).toByteArray(), Passwords.bytes(chars), text)
+        }
+        assertTrue(Passwords.same("48291506".toCharArray(), "48291506".toCharArray()))
+        assertFalse(Passwords.same("48291506".toCharArray(), "48291507".toCharArray()))
+        assertFalse(Passwords.same("48291506".toCharArray(), "482915060".toCharArray()))
+        // 숫자만이 아니면 지금처럼 정규화한 뒤에 견준다.
+        assertTrue(Passwords.same(" 올바른  비밀번호".toCharArray(), "올바른 비밀번호 ".toCharArray()) == (Passwords.normalize(" 올바른  비밀번호") == Passwords.normalize("올바른 비밀번호 ")))
+        assertEquals(Passwords.normalize("４８２９１５０６") == "48291506", Passwords.same("４８２９１５０６".toCharArray(), "48291506".toCharArray()))
+        assertFalse(Passwords.same("올바른 비밀번호".toCharArray(), "틀린 비밀번호".toCharArray()))
     }
 
     /** 숫자만으로 된 비밀번호는 6자리부터 받는다. 맞히기 쉬운 꼴은 거절한다. 글자가 섞인 비밀번호의 규칙은 그대로다. */
