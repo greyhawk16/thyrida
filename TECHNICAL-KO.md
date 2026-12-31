@@ -68,6 +68,16 @@ Gradle은 내려받는 라이브러리와 도구를 모두 `gradle/verification-
 
 `SigKillTest`까지는 프로세스 종료만 시험한다. 정전처럼 OS까지 멈추는 경우는 fsync 순서로 대비했지만 시험하지 않았다.
 
+## 커밋하기 전에
+
+저장소를 복제하면 개인 이메일 검사를 한 번 켠다. git은 복제한 훅을 저절로 켜지 않는다.
+
+```
+git config core.hooksPath .githooks
+```
+
+[`commit-msg`](.githooks/commit-msg)는 작성자, 커미터, 메시지, 커밋에서 더한 줄에 Gmail이나 네이버 메일 주소가 있으면 커밋을 막는다. 다른 메일 주소는 찾지 못하고, `--no-verify`로 커밋하면 돌지 않는다. PR에서는 [`personal-email.yml`](.github/workflows/personal-email.yml)이 커밋마다 같은 검사를 한다. 이때는 주소가 이미 공개된 뒤이고, PR에 한 번 올린 커밋은 GitHub 지원팀만 지울 수 있다. 훅을 고치면 `.githooks/commit-msg-test.sh`를 돌린다.
+
 ## 지켜야 하는 순서
 
 순서를 바꾸면 메시지를 잃거나 메시지 키를 두 번 쓴다. `Engine.kt`를 고칠 때 확인한다.

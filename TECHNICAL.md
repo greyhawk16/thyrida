@@ -66,6 +66,16 @@ To try the app with a single phone, build `phoneTestKit` and run `app/android/bu
 
 `KillFuzzTest` and `SigKillTest` only test the process being killed. The fsync order is designed for cases where the OS stops too, such as a power cut, but this has not been tested.
 
+## Before you commit
+
+After cloning the repository, turn on the personal email check once. Git does not turn on hooks from a clone by itself.
+
+```
+git config core.hooksPath .githooks
+```
+
+[`commit-msg`](.githooks/commit-msg) blocks a commit if the author, the committer, the message or a line it adds contains a Gmail or Naver Mail address. It does not find other mail addresses, and it does not run with `--no-verify`. On a pull request, [`personal-email.yml`](.github/workflows/personal-email.yml) runs the same check on every commit. By then the address is already public, and only GitHub Support can remove a commit once it has been in a pull request. After changing the hook, run `.githooks/commit-msg-test.sh`.
+
 ## Orders that must hold
 
 Changing these orders loses messages or uses a message key twice. Check them whenever you change `Engine.kt`.
