@@ -127,7 +127,7 @@ fun ChangePasswordPage(view: View, session: Session) = PageFrame(tr("비밀번�
             if (next.check()) {
                 unchanged = same(current, next.first)
                 // 지금 비밀번호가 틀리면 그 칸만 빈다. 새 비밀번호 두 칸은 바꾸고 나서 이 화면이 사라질 때 덮는다.
-                // 글쇠마다 섞이는 자판에서 새 비밀번호를 두 번 다시 치게 하지 않는다.
+                // 섞인 자판에서 새 비밀번호를 두 번 다시 치게 하지 않는다.
                 if (!unchanged) session.changePassword(current.take(), next.first.copy())
             }
         }
@@ -151,6 +151,8 @@ private fun SuggestedPassword() {
         }
     }
     Text(tr("이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요."))
+    // 비밀번호 자판은 띄어쓰기 뒤에만 판을 바꾼다. 띄어쓰기 없는 비밀번호는 통째로 한 판에서 쳐진다.
+    Note(tr("직접 정할 때는 띄어쓰기를 넣거나 제안된 단어를 쓰세요."))
 }
 
 /** 새 비밀번호를 받는 두 칸과 마지막으로 검사한 결과. */

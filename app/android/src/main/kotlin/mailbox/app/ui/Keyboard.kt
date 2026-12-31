@@ -117,8 +117,9 @@ class KeyboardHost {
     private val random = SecureRandom()
 
     /**
-     * [secret]은 비밀번호 칸이다. 늘 섞고 끌 수 없다. [each]는 단어 목록에서 뽑은 문구처럼 한 번 섞은 판으로는 지켜지지 않는 값을 넣는 칸이다.
-     * 둘 다 글쇠를 넣을 때마다 다시 섞는다. 나머지 칸은 켤 때 한 번만 섞는다.
+     * [secret]은 비밀번호 칸이다. 늘 섞고 끌 수 없으며, 띄어쓰기를 넣은 뒤에 판을 바꾼다. 한 단어는 한 판에서 친다.
+     * [each]는 단어 목록에서 뽑은 문구처럼 한 번 섞은 판으로는 지켜지지 않는 값을 넣는 칸이다. 글쇠를 넣을 때마다 다시 섞는다.
+     * 나머지 칸은 켤 때 한 번만 섞는다.
      */
     internal class Target(
         val state: TextFieldState,
@@ -133,12 +134,17 @@ class KeyboardHost {
      * 글자나 띄어쓰기를 넣을 때마다 다시 섞는지. 아니면 켤 때 한 번 섞은 판을 켜져 있는 동안 쓴다.
      * 한 번 섞은 판에서는 같은 글자가 늘 같은 자리라, 무작위 값이 아닌 글은 좌표의 무늬로 풀린다.
      */
-    internal val each get() = target?.let { it.secret != null || it.each } == true
+    internal val each get() = target?.each == true
 
-    /** [next]에 글을 받는다. 비밀번호 칸은 늘 섞고, 나머지 칸은 꺼진 채로 연다. */
+    /**
+     * [next]에 글을 받는다. 비밀번호 칸은 늘 섞고, 나머지 칸은 꺼진 채로 연다.
+     * 비밀번호 칸은 열 때마다, 다른 비밀번호 칸으로 옮길 때마다 새 판이다. 틀려서 칸이 비워질 때도 판을 바꾼다.
+     */
     internal fun focus(next: Target?) {
         touched++
+        target?.secret?.onWipe = null
         target = next
+        next?.secret?.onWipe = { if (target === next) mix(true) }
         mix(next?.secret != null)
     }
 
@@ -194,6 +200,7 @@ class KeyboardHost {
         board++
     }
 
+
     /** 지금 글자판의 글쇠. 섞는 동안에는 띄어쓰기도 글쇠 하나로 들어 있다. 윗글자는 아랫글자와 같은 자리에 온다. */
     internal val rows: List<String>
         get() {
@@ -222,7 +229,9 @@ class KeyboardHost {
         if (drawn != board || (mixed && resting)) return
         val c = rows[row].getOrNull(at) ?: return
         type(c)
-        if (mixed && each) reshuffle()
+        // 비밀번호 칸은 띄어쓰기 뒤에 세 글자판을 함께 새로 섞는다. 단어 안에서는 판이 그대로라 같은 글자를 이어 쳐도 버려지지 않는다.
+        // 글자 수를 세어 섞지는 않는다. 판이 바뀐 횟수가 비밀번호 길이의 단서가 된다.
+        if (mixed && each) reshuffle() else if (target?.secret != null && c == ' ') mix(true)
     }
 
     internal fun type(c: Char) {
@@ -320,6 +329,9 @@ class Secret {
     /** 마지막에 넣은 것이 낱자였는지. 그 뒤에 지웠거나 다른 것을 넣었으면 앞 글자에 이어 붙이지 않는다. */
     private var composing = false
 
+    /** 배열을 덮고 칸을 비울 때 부른다. 자판이 판을 바꾼다. 틀린 비밀번호를 다시 칠 때 같은 판에서 치지 않게 한다. */
+    internal var onWipe: (() -> Unit)? = null
+
     /** 칸에 그리는 점. 글자는 들어가지 않는다. */
     val dots = TextFieldState()
 
@@ -391,6 +403,7 @@ class Secret {
         length = 0
         composing = false
         show()
+        onWipe?.invoke()
     }
 
     /** 검사하거나 견줄 때 쓰는, 길이가 꼭 맞는 사본. 부른 쪽이 쓰고 나서 덮는다. */
@@ -546,7 +559,7 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         }
     }
     // 비밀번호 칸은 늘 섞으므로 단추가 없다.
-    if (target.secret != null) MixNote(tr("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")) else MixSwitch(mixed, host.each) { host.switch(!mixed) }
+    if (target.secret != null) MixNote(tr("비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요.")) else MixSwitch(mixed, host.each) { host.switch(!mixed) }
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }

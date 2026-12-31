@@ -29,6 +29,13 @@ object Hangul {
 
     fun isJamo(c: Char) = c in INITIALS || c in VOWELS
 
+    /** [c]를 칠 때 누르는 글쇠. 한글 글자는 낱자로 풀고, 두 번에 나눠 치는 모음과 받침은 둘로 적는다. 나머지는 그대로다. */
+    fun keys(c: Char): String {
+        val s = split(c) ?: return parts(c)?.let { "${it.first}${it.second}" } ?: c.toString()
+        fun typed(jamo: Char) = parts(jamo)?.let { "${it.first}${it.second}" } ?: jamo.toString()
+        return s.initial + typed(s.vowel) + if (s.final == ' ') "" else typed(s.final)
+    }
+
     /** 조합하던 글자 [last]에 낱자 [jamo]를 이어 친 결과. [last] 자리에 넣는다. */
     fun add(last: Char, jamo: Char): String {
         val out = CharArray(2)

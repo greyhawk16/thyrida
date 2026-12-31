@@ -973,17 +973,19 @@ class ScreenTest {
         compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
         val box = compose.onAllNodes(hasSetTextAction()).onFirst()
         box.performClick()
-        see("비밀번호 자판이에요. 글쇠를 누를 때마다 자리가 바뀌어요.")
+        see("비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요.")
         // 끄는 단추가 없다.
         compose.onNodeWithText("자판 섞기").assertDoesNotExist()
         picture("48-password-keys")
         shuffledKeys("ㄱ", "ㅏ", "띄어쓰기", "윗글자", "ㅆ", "한/영", "a", "윗글자", "B", "기호와 숫자", "7")
-        rested()
-        // 쉬는 동안 이어 누른 글쇠는 들어가지 않는다.
+        // 단어 안에서는 판이 그대로다. 같은 글쇠를 이어 눌러도 다 들어간다.
         keys("8", "8", "9")
+        // 띄어쓰기 뒤에는 판이 바뀐다. 쉬는 동안 이어 누른 글쇠는 들어가지 않는다.
+        keys("띄어쓰기", "1", "1")
         rested()
-        // 접근성 정보에는 가려서 내므로 길이만 본다. 8은 한 번만 들어갔다.
-        assertEquals("•".repeat("가 ㅆaB78".length), box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        keys("2")
+        // 접근성 정보에는 가려서 내므로 길이만 본다.
+        assertEquals("•".repeat("가 ㅆaB7889 2".length), box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         // 다른 비밀번호 칸으로 옮겨도 섞인 채다.
         compose.onAllNodes(hasSetTextAction())[1].performClick()
         see("비밀번호 자판이에요")

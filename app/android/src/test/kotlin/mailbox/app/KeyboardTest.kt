@@ -87,6 +87,8 @@ class KeyboardTest {
             repeat(20) {
                 for ((row, at) in places()) {
                     wipe()
+                    // 비밀번호 칸은 비우면 판이 바뀐다.
+                    rested()
                     host.shift = shift
                     val drawn = host.rows[row][at]
                     host.type(row, at, host.board)
@@ -127,32 +129,150 @@ class KeyboardTest {
         }
     }
 
-    /** 문구 칸과 비밀번호 칸은 글자와 띄어쓰기를 넣을 때마다 다시 섞는다. */
+    /** 문구 칸은 글자와 띄어쓰기를 넣을 때마다 다시 섞는다. */
     @Test
     fun boardChangesAfterEveryLetterAndSpace() {
-        for (target in listOf(phrase, password)) {
-            wipe()
-            on(target, Layer.LATIN)
-            val seen = List(27) { HashSet<Char>() }
-            var same = 0
-            repeat(2000) {
-                val before = board()
-                before.forEachIndexed { at, c -> seen[at] += c }
-                // 띄어쓰기도 섞는 글쇠다.
-                val space = places().first { (row, at) -> host.rows[row][at] == ' ' }
-                val letter = places().first { it != space }
-                if (it % 2 == 0) host.type(letter.first, letter.second) else host.type(space.first, space.second)
-                rested()
-                if (board() == before) same++
-            }
-            // 비밀번호 칸은 정해진 길이까지만 받는다. 그 뒤에 누른 글쇠도 판은 섞는다.
-            val kept = if (target === password) Secret.LIMIT else 2000
-            assertEquals(kept, typed().length)
-            assertEquals(kept / 2, typed().count { it == ' ' })
-            assertEquals(0, same)
-            // 자리마다 거의 모든 글쇠가 온다.
-            assertTrue(seen.all { it.size >= 25 })
+        on(phrase, Layer.LATIN)
+        val seen = List(27) { HashSet<Char>() }
+        var same = 0
+        repeat(2000) {
+            val before = board()
+            before.forEachIndexed { at, c -> seen[at] += c }
+            // 띄어쓰기도 섞는 글쇠다.
+            val space = places().first { (row, at) -> host.rows[row][at] == ' ' }
+            val letter = places().first { it != space }
+            if (it % 2 == 0) host.type(letter.first, letter.second) else host.type(space.first, space.second)
+            rested()
+            if (board() == before) same++
         }
+        assertEquals(2000, typed().length)
+        assertEquals(1000, typed().count { it == ' ' })
+        assertEquals(0, same)
+        // 자리마다 거의 모든 글쇠가 온다.
+        assertTrue(seen.all { it.size >= 25 })
+    }
+
+    /** 세 글자판의 지금 판. 글자판을 오가며 읽는다. 오가는 것으로 판이 바뀌면 읽을 때마다 달라져 시험이 실패한다. */
+    private fun boards(): List<String> {
+        val was = host.layer
+        val shift = host.shift
+        val resting = host.resting
+        val all = Layer.entries.map { layer ->
+            host.show(layer)
+            board()
+        }
+        host.show(was)
+        host.shift = shift
+        assertEquals(resting, host.resting)
+        return all
+    }
+
+    /** 판의 [n]째 글자 글쇠(띄어쓰기가 아닌 것)를 누르고 그 글자를 돌려준다. */
+    private fun letter(n: Int = 0): Char {
+        val (row, at) = places().filter { (row, at) -> host.rows[row][at] != ' ' }[n]
+        val c = host.rows[row][at]
+        host.type(row, at, host.board)
+        return c
+    }
+
+    private fun space() {
+        val (row, at) = places().first { (row, at) -> host.rows[row][at] == ' ' }
+        host.type(row, at, host.board)
+    }
+
+    /**
+     * 비밀번호 칸은 띄어쓰기를 넣은 뒤에만 판을 바꾼다. 단어 안에서 글자를 아무리 쳐도, 글자판을 오가도, 윗글자를 눌러도,
+     * 지워도 바뀌지 않는다. 글자 수를 세어 바꾸면 판이 바뀐 횟수가 비밀번호 길이의 단서가 된다. 바꿀 때는 세 글자판을 함께 바꾼다.
+     */
+    @Test
+    fun passwordBoardChangesOnlyAfterSpace() {
+        on(password, Layer.LATIN)
+        var now = boards()
+        val expected = StringBuilder()
+        fun unchanged() {
+            assertEquals(now, boards())
+            // 판이 그대로면 쉬지 않는다. 같은 글자를 이어 쳐도 버려지지 않는다.
+            assertFalse(host.resting)
+        }
+        fun changed() {
+            val next = boards()
+            for (i in now.indices) assertNotEquals(now[i], next[i])
+            assertTrue(host.resting)
+            // 판이 바뀐 직후에 누른 글쇠는 아무것도 넣지 않는다.
+            val before = typed()
+            letter()
+            assertEquals(before, typed())
+            assertEquals(next, boards())
+            rested()
+            now = next
+        }
+        repeat(5) { round ->
+            // 띄어쓰기 없는 긴 글도 한 판에서 친다.
+            repeat(40) {
+                expected.append(letter(it % 5))
+                unchanged()
+            }
+            host.show(Layer.SYMBOLS)
+            unchanged()
+            expected.append(letter(round))
+            host.show(Layer.HANGUL)
+            unchanged()
+            host.show(Layer.LATIN)
+            unchanged()
+            host.shift = true
+            expected.append(letter(5))
+            unchanged()
+            repeat(2) {
+                host.erase()
+                expected.setLength(expected.length - 1)
+            }
+            unchanged()
+            // 띄어쓰기는 몇째든 바로 바꾼다. 이어서 눌러도 누를 때마다 바꾼다.
+            repeat(1 + round % 2) {
+                space()
+                expected.append(' ')
+                changed()
+            }
+        }
+        // 그려진 글자와 들어간 글자가 같다.
+        assertEquals(expected.toString(), typed())
+    }
+
+    /** 자판을 닫았다 열거나, 다른 비밀번호 칸으로 옮기거나, 틀려서 칸이 비면 새 판이다. 옛 비밀번호와 새 비밀번호가 같은 판에서 쳐지지 않는다. */
+    @Test
+    fun passwordBoardChangesWhenTheFieldChangesOrIsWiped() {
+        on(password, Layer.LATIN)
+        var now = boards()
+        fun changed() {
+            val next = boards()
+            for (i in now.indices) assertNotEquals(now[i], next[i])
+            assertTrue(host.resting)
+            rested()
+            now = next
+        }
+        repeat(3) { letter(it) }
+        host.focus(null)
+        host.focus(password)
+        host.show(Layer.LATIN)
+        changed()
+        repeat(7) { letter(it % 2) }
+        assertEquals(now, boards())
+
+        val other = Secret()
+        host.focus(KeyboardHost.Target(other.dots, Int.MAX_VALUE, multiline = false, secret = other) {})
+        host.show(Layer.LATIN)
+        changed()
+        repeat(3) { letter(it) }
+        assertEquals(now, boards())
+        // 틀리면 화면이 칸을 비운다.
+        other.clear()
+        changed()
+        repeat(7) { letter(it % 2) }
+        assertEquals(now, boards())
+        // 떠난 칸이 비워지는 것은 지금 칸의 판을 바꾸지 않는다.
+        secret.clear()
+        assertEquals(now, boards())
+        assertFalse(host.resting)
     }
 
     /** 대화 칸은 켤 때 한 번만 섞는다. 글자판을 오가도 글자판마다 판 하나를 켜져 있는 동안 쓴다. */
@@ -242,7 +362,7 @@ class KeyboardTest {
 
     @Test
     fun pressRightAfterShuffleTypesNothing() {
-        for (target in listOf(phrase, password)) {
+        for (target in listOf(phrase)) {
             wipe()
             on(target, Layer.LATIN)
             repeat(50) {
@@ -329,7 +449,8 @@ class KeyboardTest {
     fun passwordFieldIsAlwaysShuffled() {
         host.focus(password)
         assertTrue(host.mixed)
-        assertTrue(host.each)
+        // 글쇠마다 섞는 칸이 아니다. 띄어쓰기 뒤에만 섞는다.
+        assertFalse(host.each)
         // 끌 수 없다.
         host.mix(false)
         host.switch(false)
@@ -339,8 +460,8 @@ class KeyboardTest {
         for (layer in Layer.entries) {
             host.show(layer)
             assertTrue(host.mixed)
-            assertTrue(host.resting)
-            rested()
+            // 글자판을 오가는 것으로는 섞지 않으므로 쉬지 않는다.
+            assertFalse(host.resting)
         }
         // 다른 비밀번호 칸으로 옮기면 판이 바뀌고, 옛 그림을 누른 것은 버린다.
         val drawn = host.board
@@ -413,6 +534,9 @@ class KeyboardTest {
         assertTrue(zero(chars))
         assertEquals("", secret.dots.text.toString())
         assertEquals(0, secret.length)
+        // 칸이 비면 판이 바뀐다.
+        assertTrue(host.resting)
+        rested()
 
         // 다시 쳐도 같은 배열에 쓴다.
         "ㄷㅏ ㅅㅣ".forEach(::press)
