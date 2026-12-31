@@ -18,9 +18,10 @@ object Passwords {
 
     /**
      * [DIGITS_ONLY]는 숫자와 띄어쓰기만 섞인 것, [TOO_FEW_DIGITS]는 [MIN_DIGITS]보다 짧은 숫자,
-     * [GUESSABLE_DIGITS]는 차례로 오르내리거나, 토막을 되풀이하거나, 날짜로 읽히거나, 흔한 숫자다.
+     * [FEW_DIFFERENT_DIGITS]는 서로 다른 숫자가 넷이 못 되는 숫자, [GUESSABLE_DIGITS]는 차례로 오르내리거나 토막을 되풀이하는 숫자,
+     * [DATE_DIGITS]는 날짜로 읽히는 숫자, [COMMON_DIGITS]는 널리 쓰이는 숫자다. 막힌 사람이 무엇을 바꿔야 하는지 알도록 이유를 나눈다.
      */
-    enum class Problem { TOO_SHORT, DIGITS_ONLY, REPEATED, TOO_FEW_WORDS, COMMON, TOO_FEW_DIGITS, GUESSABLE_DIGITS }
+    enum class Problem { TOO_SHORT, DIGITS_ONLY, REPEATED, TOO_FEW_WORDS, COMMON, TOO_FEW_DIGITS, FEW_DIFFERENT_DIGITS, GUESSABLE_DIGITS, DATE_DIGITS, COMMON_DIGITS }
 
     private val common by lazy { lines("common-passwords.txt").toHashSet() }
     private val random = SecureRandom()
@@ -70,8 +71,10 @@ object Passwords {
     private fun checkDigits(text: String): Problem? = when {
         text.length < MIN_DIGITS -> Problem.TOO_FEW_DIGITS
         // 글자가 섞인 비밀번호는 다섯 가지지만 숫자는 네 가지다. 다섯이면 무작위 여섯 자리의 40%가 버려진다.
-        text.toSet().size < 4 -> Problem.REPEATED
-        steps(text) || repeats(text) || date(text) || text in commonDigits -> Problem.GUESSABLE_DIGITS
+        text.toSet().size < 4 -> Problem.FEW_DIFFERENT_DIGITS
+        steps(text) || repeats(text) -> Problem.GUESSABLE_DIGITS
+        date(text) -> Problem.DATE_DIGITS
+        text in commonDigits -> Problem.COMMON_DIGITS
         else -> null
     }
 
