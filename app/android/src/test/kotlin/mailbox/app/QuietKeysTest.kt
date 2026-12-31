@@ -14,7 +14,17 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalFocusManager
+import mailbox.app.ui.Dark
 import mailbox.app.ui.KeyboardArea
+import mailbox.app.ui.Light
+import mailbox.app.ui.enteredColors
+import org.junit.Assert.assertTrue
 import mailbox.app.ui.PasswordField
 import mailbox.app.ui.PrivateTyping
 import mailbox.app.ui.Secret
@@ -37,8 +47,16 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "ko-w411dp-h891dp-xhdpi", application = android.app.Application::class)
 class QuietKeysTest {
+    /** 애니메이션을 끈 폰을 흉내 낼 때 true로 둔다. */
+    private var still = false
+
+    // 애니메이션 배율을 넣으려고 쓴다. 대신 쓰라는 ComposeUiTestConfig로는 아직 옮기지 않았다.
     @get:Rule
-    val compose = createComposeRule()
+    @Suppress("DEPRECATION")
+    val compose = createComposeRule(object : MotionDurationScale {
+        override val scaleFactor get() = if (still) 0f else 1f
+    })
+    private lateinit var focusManager: FocusManager
 
     private val secret = Secret()
     private val pad = Secret()
@@ -50,6 +68,7 @@ class QuietKeysTest {
         PasswordKeys.mixed = true
         compose.setContent {
             KeyboardArea {
+                focusManager = LocalFocusManager.current
                 Column {
                     PasswordField(secret, "비밀번호", true) {}
                     PasswordField(pad, "숫자", true, digits = true) {}
@@ -177,5 +196,70 @@ class QuietKeysTest {
         compose.mainClock.advanceTimeBy(400)
         assertNotEquals(base, press("ㄱ"))
         assertEquals("ㄱ", String(secret.copy()))
+    }
+
+    /** 표시가 켜져 있는 화면 장 수. 글쇠를 누른 뒤 한 장씩 넘기며 바탕을 본다. */
+    private fun framesLit(name: String, base: Int): Int {
+        key(name).performTouchInput { down(center); up() }
+        var lit = 0
+        repeat(16) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            if (board() != base) lit++
+        }
+        compose.mainClock.advanceTimeBy(400)
+        return lit
+    }
+
+    /** 애니메이션을 끈 폰에서도 표시는 같은 시간 동안 켜진다. 0.12초는 화면 일곱 장쯤이다. */
+    @Test
+    fun boardStaysLitWithAnimationsOff() {
+        focus("비밀번호")
+        val base = board()
+        compose.mainClock.autoAdvance = false
+        val moving = framesLit("ㄱ", base)
+        still = true
+        val stopped = framesLit("ㄴ", base)
+        assertTrue("$moving", moving in 6..9)
+        assertEquals(moving, stopped)
+    }
+
+    /** 비밀번호를 친 뒤에 자판을 다시 열기만 해서는 바탕이 바뀌지 않는다. 다른 칸의 자판도 그렇다. */
+    @Test
+    fun openingTheBoardDoesNotLightIt() {
+        focus("비밀번호")
+        key("ㄱ").performClick()
+        rested()
+        for (label in listOf("이름", "비밀번호", "숫자")) {
+            compose.runOnUiThread { focusManager.clearFocus() }
+            rested()
+            compose.mainClock.autoAdvance = false
+            compose.onNode(hasText(label) and hasSetTextAction()).performClick()
+            val seen = List(16) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                runCatching { board() }.getOrNull()
+            }.filterNotNull().toSet()
+            // 자판이 열리는 동안에는 글쇠가 아직 없어 색을 읽지 못한다. 읽힌 것은 모두 같은 바탕색이다.
+            assertEquals(label, 1, seen.size)
+            compose.mainClock.autoAdvance = true
+            rested()
+        }
+        // 다시 연 자판에서도 친 글자에는 켜진다.
+        focus("비밀번호")
+        val base = board()
+        compose.mainClock.autoAdvance = false
+        assertTrue(framesLit("ㅏ", base) > 0)
+    }
+
+    /** 표시의 두 색은 자판의 네 바탕(섞은 판과 섞지 않은 판, 밝은 테마와 어두운 테마) 어디서나 명암비가 3을 넘고, 서로 다르다. */
+    @Test
+    fun bothColoursShowOnEveryBoard() {
+        fun contrast(a: Color, b: Color) = (maxOf(a.luminance(), b.luminance()) + 0.05f) / (minOf(a.luminance(), b.luminance()) + 0.05f)
+        for (scheme in listOf(Light, Dark)) for (board in listOf(scheme.primary, scheme.secondaryContainer)) {
+            val (even, odd) = enteredColors(board)
+            assertNotEquals(even, odd)
+            for (colour in listOf(even, odd)) assertTrue("${board.toArgb().toString(16)} ${colour.toArgb().toString(16)}", contrast(board, colour) >= 3f)
+        }
     }
 }

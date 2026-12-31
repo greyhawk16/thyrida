@@ -2,9 +2,6 @@ package mailbox.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -42,11 +39,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -606,7 +606,7 @@ private val GESTURE_ZONE = 36.dp
 @Composable
 private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
     // 섞는 동안에는 자판의 색이 다르다. 누른 글쇠와 윗글자의 색(primaryContainer)과도 달라야 한다.
-    Modifier.fillMaxWidth().background(if (host.mixed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer).entered(host)
+    Modifier.fillMaxWidth().boardColor(host)
         .navigationBarsPadding().padding(bottom = gestureGap()).padding(horizontal = 4.dp, vertical = 6.dp),
     Arrangement.spacedBy(6.dp),
 ) {
@@ -664,20 +664,45 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
  * 누른 글쇠의 색을 바꾸지 않는 대신이다. 어느 글쇠든 똑같아서 옆에서 봐도 어느 글쇠인지 알 수 없다.
  * 한글은 낱자가 모여 점의 수가 그대로인 누름이 많아 점만으로는 눌렸는지 알 수 없다.
  * 이어서 빨리 치면 표시가 하나로 붙어 보이므로 번갈아 두 색을 쓴다. 진동과 소리는 쓰지 않는다. 그 기록은 앱 밖에 남는다.
+ *
+ * 자판이 열린 뒤에 들어간 글자에만 켠다. 센 수는 자판이 닫혀도 그대로여서, 그것만 보면 다른 칸의 자판을 열 때도 켜진다.
+ * 켜 두는 시간은 화면을 그리는 시각으로 잰다. 애니메이션으로 재면 애니메이션을 끈 폰에서 한 장만 켜진다.
  * 그릴 때만 읽으므로 표시가 켜져 있는 동안 자판을 다시 짜지 않는다.
  */
 @Composable
-private fun Modifier.entered(host: KeyboardHost): Modifier {
-    val count = host.entered
-    val lit = remember { Animatable(0f) }
-    LaunchedEffect(count) {
-        if (count == 0) return@LaunchedEffect
-        lit.snapTo(1f)
-        lit.animateTo(0f, tween(ENTERED, easing = LinearEasing))
-    }
-    val color = if (count % 2 == 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.tertiaryContainer
-    return drawBehind { if (lit.value > 0f) drawRect(color) }
+private fun Modifier.boardColor(host: KeyboardHost): Modifier {
+    val board = if (host.mixed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+    return background(board).entered(host, board)
 }
+
+@Composable
+private fun Modifier.entered(host: KeyboardHost, board: Color): Modifier {
+    val count = host.entered
+    val opened = remember { count }
+    var lit by remember { mutableStateOf(false) }
+    LaunchedEffect(count) {
+        if (count == opened) return@LaunchedEffect
+        try {
+            lit = true
+            val since = withFrameNanos { it }
+            do {
+                val now = withFrameNanos { it }
+            } while (now - since < ENTERED * 1_000_000L)
+        } finally {
+            lit = false
+        }
+    }
+    val (even, odd) = enteredColors(board)
+    val color = if (count % 2 == 0) even else odd
+    return drawBehind { if (lit) drawRect(color) }
+}
+
+/**
+ * 바탕 [board] 위에 덮는 두 색. 바탕이 어두우면 밝은 둘, 밝으면 어두운 둘을 쓴다.
+ * 자판의 바탕은 넷이다(섞은 판과 섞지 않은 판, 밝은 테마와 어두운 테마). 어느 바탕에서도 두 색 모두 명암비가 3을 넘는다.
+ */
+internal fun enteredColors(board: Color): Pair<Color, Color> =
+    if (board.luminance() < 0.18f) Color.White to Color(0xFFFFC107) else Color.Black to Color(0xFFB71C1C)
 
 /** 숫자 열 개를 두 줄에 크게 놓는다. 글자판으로 가는 글쇠, 지우기, 완료는 자리가 정해져 있다. */
 @Composable
