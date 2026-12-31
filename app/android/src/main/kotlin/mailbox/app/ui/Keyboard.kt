@@ -39,10 +39,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -103,6 +107,10 @@ class KeyboardHost {
 
     /** 판이 바뀔 때마다 는다. 글쇠는 그려질 때의 값을 들고 있다가 누를 때 넘긴다. */
     internal var board by mutableStateOf(0)
+        private set
+
+    /** 비밀번호 칸에 글자가 들어갈 때마다 는다. 화면이 이것을 보고 자판의 바탕을 잠깐 바꾼다. 버려진 누름에는 늘지 않는다. */
+    internal var entered by mutableStateOf(0)
         private set
 
     /** 섞은 직후에는 잠깐 글쇠를 받지 않는다. 같은 글자를 두 번 치려고 같은 자리를 이어 누르면 다른 글자가 들어가기 때문이다. */
@@ -317,7 +325,10 @@ class KeyboardHost {
         val limit = target!!.limit
         val secret = target!!.secret
         // 비밀번호는 글 칸에 넣지 않는다. 글 칸은 글이 바뀔 때마다 그때까지의 글을 새 문자열로 만든다.
-        if (secret != null) secret.type(c) else state.edit {
+        if (secret != null) {
+            // 칸이 가득 차서 들어가지 않은 것은 세지 않는다.
+            if (secret.type(c)) entered++
+        } else state.edit {
             val from = selection.min
             val joins = selection.collapsed && from > 0 && composing == state to from && Hangul.isJamo(c)
             val start = if (joins) from - 1 else from
@@ -384,6 +395,9 @@ internal enum class Layer(val rows: List<String>, val shifted: List<String>) {
 private const val WIDE = 10
 private const val DIGITS = "1234567890"
 
+/** 비밀번호 칸에 글자가 들어갔다는 바탕 표시가 켜져 있는 시간. */
+private const val ENTERED = 120
+
 /** 섞은 뒤 글쇠를 받지 않는 시간. */
 private const val SETTLE = 250L
 
@@ -433,12 +447,13 @@ class Secret {
 
     val blank get() = (0 until length).all { chars[it].isWhitespace() }
 
-    /** 끝에만 넣는다. 한글은 배열의 마지막 글자를 보고 모아 배열에 바로 쓴다. */
-    internal fun type(c: Char) {
+    /** 끝에만 넣는다. 한글은 배열의 마지막 글자를 보고 모아 배열에 바로 쓴다. 가득 차서 넣지 못했으면 false다. */
+    internal fun type(c: Char): Boolean {
         val joins = composing && length > 0 && Hangul.isJamo(c)
         val start = if (joins) length - 1 else length
         val n = if (joins) Hangul.add(chars[start], c, joined) else 1.also { joined[0] = c }
-        if (start + n <= LIMIT) {
+        val fits = start + n <= LIMIT
+        if (fits) {
             for (i in 0 until n) chars[start + i] = joined[i]
             length = start + n
             composing = Hangul.isJamo(c)
@@ -446,6 +461,7 @@ class Secret {
         joined.fill(Hangul.NONE)
         version++
         show()
+        return fits
     }
 
     /** 끝에서만 지운다. */
@@ -613,13 +629,15 @@ private val GESTURE_ZONE = 36.dp
 @Composable
 private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
     // 섞는 동안에는 자판의 색이 다르다. 누른 글쇠와 윗글자의 색(primaryContainer)과도 달라야 한다.
-    Modifier.fillMaxWidth().background(if (host.mixed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer)
+    Modifier.fillMaxWidth().boardColor(host)
         .navigationBarsPadding().padding(bottom = gestureGap()).padding(horizontal = 4.dp, vertical = 6.dp),
     Arrangement.spacedBy(6.dp),
 ) {
     val mixed = host.mixed
     val rows = host.rows
     val drawn = host.board
+    // 비밀번호 칸에서는 글자를 넣는 글쇠를 눌러도 그 글쇠의 색이 바뀌지 않는다. 지우기나 판 바꾸기처럼 자리가 정해진 글쇠는 바뀐다.
+    val quiet = target.secret != null
     val resting = (mixed || host.digitsMixed) && host.resting
     val rests = List(3) { host.rests(it) }
     LaunchedEffect(drawn, resting) {
@@ -638,14 +656,14 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
     else if (host.layer == Layer.SYMBOLS) MixNote(tr("비밀번호의 숫자는 늘 자리가 섞여 있어요."), whole = false)
     if (host.layer == Layer.DIGITS) return@Column DigitKeys(host, target, rows, rests[0], drawn)
     KeyRow {
-        rows[0].forEachIndexed { at, c -> Letter(c, rests[0]) { host.type(0, at, drawn) } }
+        rows[0].forEachIndexed { at, c -> Letter(c, rests[0], quiet) { host.type(0, at, drawn) } }
     }
     KeyRow(inset = rows[1].length < WIDE) {
-        rows[1].forEachIndexed { at, c -> Letter(c, rests[1]) { host.type(1, at, drawn) } }
+        rows[1].forEachIndexed { at, c -> Letter(c, rests[1], quiet) { host.type(1, at, drawn) } }
     }
     KeyRow {
         Key(if (host.layer == Layer.SYMBOLS) (if (host.shift) "2/2" else "1/2") else "⇧", 1.5f, tr("윗글자"), strong = host.shift) { host.shift = !host.shift }
-        rows[2].forEachIndexed { at, c -> Letter(c, rests[2]) { host.type(2, at, drawn) } }
+        rows[2].forEachIndexed { at, c -> Letter(c, rests[2], quiet) { host.type(2, at, drawn) } }
         Key("⌫", 1.5f, tr("지우기"), repeats = true) { host.erase() }
     }
     KeyRow {
@@ -658,20 +676,66 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         }
         // 비밀번호 칸에는 숫자판으로 가는 글쇠를 늘 둔다. 기록된 판이 실제 비밀번호와 어긋나도 갈 수 있어야 한다.
         if (target.secret != null) Key("123", 1.2f, tr("숫자판")) { host.show(Layer.DIGITS) }
-        Key(",") { host.type(',') }
+        Key(",", quiet = quiet) { host.type(',') }
         // 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다. 비밀번호 칸에서는 섞어도 제자리다.
         if (!mixed || host.spaceFixed) Key(tr("띄어쓰기"), if (target.secret != null) 2.2f else 3f) { host.space() }
-        Key(".") { host.type('.') }
-        Key("?") { host.type('?') }
+        Key(".", quiet = quiet) { host.type('.') }
+        Key("?", quiet = quiet) { host.type('?') }
         if (target.multiline) Key(tr("줄바꿈"), 1.5f) { host.type('\n') } else Key(tr("완료"), 1.5f) { target.onDone() }
     }
 }
 
+/**
+ * 비밀번호 칸에 글자가 들어간 직후에 자판의 바탕을 잠깐 다른 색으로 덮는다.
+ * 누른 글쇠의 색을 바꾸지 않는 대신이다. 어느 글쇠든 똑같아서 옆에서 봐도 어느 글쇠인지 알 수 없다.
+ * 한글은 낱자가 모여 점의 수가 그대로인 누름이 많아 점만으로는 눌렸는지 알 수 없다.
+ * 이어서 빨리 치면 표시가 하나로 붙어 보이므로 번갈아 두 색을 쓴다. 진동과 소리는 쓰지 않는다. 그 기록은 앱 밖에 남는다.
+ *
+ * 자판이 열린 뒤에 들어간 글자에만 켠다. 센 수는 자판이 닫혀도 그대로여서, 그것만 보면 다른 칸의 자판을 열 때도 켜진다.
+ * 켜 두는 시간은 화면을 그리는 시각으로 잰다. 애니메이션으로 재면 애니메이션을 끈 폰에서 한 장만 켜진다.
+ * 그릴 때만 읽으므로 표시가 켜져 있는 동안 자판을 다시 짜지 않는다.
+ */
+@Composable
+private fun Modifier.boardColor(host: KeyboardHost): Modifier {
+    val board = if (host.mixed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+    return background(board).entered(host, board)
+}
+
+@Composable
+private fun Modifier.entered(host: KeyboardHost, board: Color): Modifier {
+    val count = host.entered
+    val opened = remember { count }
+    var lit by remember { mutableStateOf(false) }
+    LaunchedEffect(count) {
+        if (count == opened) return@LaunchedEffect
+        try {
+            lit = true
+            val since = withFrameNanos { it }
+            do {
+                val now = withFrameNanos { it }
+            } while (now - since < ENTERED * 1_000_000L)
+        } finally {
+            lit = false
+        }
+    }
+    val (even, odd) = enteredColors(board)
+    val color = if (count % 2 == 0) even else odd
+    return drawBehind { if (lit) drawRect(color) }
+}
+
+/**
+ * 바탕 [board] 위에 덮는 두 색. 바탕이 어두우면 밝은 둘, 밝으면 어두운 둘을 쓴다. 붉은색은 쓰지 않는다. 빨리 치면 깜빡임이 잦다.
+ * 자판의 바탕은 넷이다(섞은 판과 섞지 않은 판, 밝은 테마와 어두운 테마). 어느 바탕에서도 두 색 모두 명암비가 3을 넘는다.
+ */
+internal fun enteredColors(board: Color): Pair<Color, Color> =
+    if (board.luminance() < 0.18f) Color.White to Color(0xFFFFC107) else Color.Black to Color(0xFF0D47A1)
+
 /** 숫자 열 개를 두 줄에 크게 놓는다. 글자판으로 가는 글쇠, 지우기, 완료는 자리가 정해져 있다. */
 @Composable
 private fun DigitKeys(host: KeyboardHost, target: KeyboardHost.Target, rows: List<String>, resting: Boolean, drawn: Int) {
+    val quiet = true
     for (row in 0..1) KeyRow {
-        rows[row].forEachIndexed { at, c -> Letter(c, resting) { host.type(row, at, drawn) } }
+        rows[row].forEachIndexed { at, c -> Letter(c, resting, quiet) { host.type(row, at, drawn) } }
     }
     KeyRow {
         Key(if (host.letters == Layer.LATIN) "ABC" else "가", 1.5f, tr("글자판")) { host.show(host.letters) }
@@ -706,8 +770,9 @@ private fun MixNote(text: String, modifier: Modifier = Modifier, whole: Boolean 
 
 /** 글자판의 글쇠 하나. 섞은 판에서는 띄어쓰기도 여기에 온다. */
 @Composable
-private fun RowScope.Letter(c: Char, resting: Boolean, onPress: () -> Unit) =
-    if (c == ' ') Key("", description = tr("띄어쓰기"), faded = resting, space = true, onPress = onPress) else Key("$c", faded = resting, onPress = onPress)
+private fun RowScope.Letter(c: Char, resting: Boolean, quiet: Boolean, onPress: () -> Unit) =
+    if (c == ' ') Key("", description = tr("띄어쓰기"), faded = resting, space = true, quiet = quiet, onPress = onPress)
+    else Key("$c", faded = resting, quiet = quiet, onPress = onPress)
 
 @Composable
 private fun KeyRow(inset: Boolean = false, keys: @Composable RowScope.() -> Unit) =
@@ -722,6 +787,7 @@ private fun RowScope.Key(
     repeats: Boolean = false,
     faded: Boolean = false,
     space: Boolean = false,
+    quiet: Boolean = false,
     onPress: () -> Unit,
 ) {
     val press by rememberUpdatedState(onPress)
@@ -730,7 +796,8 @@ private fun RowScope.Key(
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.weight(weight).height(46.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (down || strong) colors.primaryContainer else colors.surface)
+            // [quiet]이면 눌러도 색이 그대로다. 비밀번호를 칠 때 옆에서 어느 글쇠인지 보지 못하게 한다.
+            .background(if ((down && !quiet) || strong) colors.primaryContainer else colors.surface)
             .semantics {
                 role = Role.Button
                 contentDescription = description

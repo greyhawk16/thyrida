@@ -14,7 +14,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineBreak
 import android.view.inputmethod.EditorInfo
 
-private val Light = lightColorScheme(
+internal val Light = lightColorScheme(
     primary = Color(0xFF1F5F52), onPrimary = Color.White,
     primaryContainer = Color(0xFFD3E6DF), onPrimaryContainer = Color(0xFF0D2B24),
     secondaryContainer = Color(0xFFE4E7E3), onSecondaryContainer = Color(0xFF1C211F),
@@ -26,7 +26,7 @@ private val Light = lightColorScheme(
     errorContainer = Color(0xFFF7DDD6), onErrorContainer = Color(0xFF5A170B),
 )
 
-private val Dark = darkColorScheme(
+internal val Dark = darkColorScheme(
     primary = Color(0xFF8FCBB9), onPrimary = Color(0xFF0B2E26),
     primaryContainer = Color(0xFF234A40), onPrimaryContainer = Color(0xFFD5EBE3),
     secondaryContainer = Color(0xFF2A302D), onSecondaryContainer = Color(0xFFE3E7E4),
