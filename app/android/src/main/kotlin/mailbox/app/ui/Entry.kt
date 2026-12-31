@@ -103,9 +103,9 @@ private fun TypeServerPhrase(busy: Boolean, onPhrase: (ServerPhrase) -> Unit) {
 @Composable
 fun NewPasswordPage(stage: Stage.NewPassword, onMixKeys: (Boolean) -> Unit, onDone: (CharArray) -> Unit) = FocusPage(tr("비밀번호를 정해 주세요")) {
     if (stage.invite == null) Note(tr("가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요."))
-    SuggestedPassword()
+    val digits = suggestedPassword()
     Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
-    val typed = newPassword(tr("비밀번호"), !stage.busy)
+    val typed = newPassword(tr("비밀번호"), !stage.busy, digits)
     // 누르는 즉시 위의 두 칸에 적용된다.
     PasswordKeysChoice(onMixKeys)
     ErrorNote(stage.error)
@@ -122,10 +122,10 @@ fun ChangePasswordPage(view: View, session: Session) = PageFrame(tr("비밀번�
         val busy = view.changingPassword
         val current = remember { Secret() }
         val focus = LocalFocusManager.current
-        PasswordField(current, tr("지금 비밀번호"), !busy) { focus.moveFocus(FocusDirection.Down) }
-        SuggestedPassword()
+        PasswordField(current, tr("지금 비밀번호"), !busy, digits = PasswordKeys.digits) { focus.moveFocus(FocusDirection.Down) }
+        val digits = suggestedPassword()
         Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
-        val next = newPassword(tr("새 비밀번호"), !busy)
+        val next = newPassword(tr("새 비밀번호"), !busy, digits)
         // 글쇠마다 견주지 않는다. 견줄 때마다 문자열이 생긴다. 단추를 누를 때 한 번 본다.
         var unchanged by remember { mutableStateOf(false) }
         LaunchedEffect(current.length, next.first.length) { unchanged = false }
@@ -144,13 +144,27 @@ fun ChangePasswordPage(view: View, session: Session) = PageFrame(tr("비밀번�
     }
 }
 
+/**
+ * 앱이 뽑은 비밀번호를 보여 준다. 단어로 받을지 숫자로 받을지 고르게 하고, 숫자를 골랐으면 true를 돌려준다.
+ * 그러면 아래의 두 칸이 숫자판으로 열린다.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SuggestedPassword() {
+private fun suggestedPassword(): Boolean {
     // 단어를 종이에 적는 동안 화면이 꺼지면 앱이 끝나고 단어가 바뀐다.
     val screen = LocalView.current
     DisposableEffect(screen) {
         screen.keepScreenOn = true
         onDispose { screen.keepScreenOn = false }
+    }
+    var digits by remember { mutableStateOf(false) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(!digits, { digits = false }, { Text(tr("단어로")) })
+        FilterChip(digits, { digits = true }, { Text(tr("숫자로")) })
+    }
+    if (digits) {
+        SuggestedDigits()
+        return true
     }
     var suggestion by remember { mutableStateOf(Passwords.suggest(Language.current.words)) }
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
@@ -163,6 +177,34 @@ private fun SuggestedPassword() {
     Text(tr("이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요."))
     // 비밀번호 자판은 띄어쓰기 뒤에만 판을 바꾼다. 띄어쓰기 없는 비밀번호는 통째로 한 판에서 쳐진다.
     Note(tr("직접 정할 때는 띄어쓰기를 넣어야 자판 섞기가 제대로 들어요. 제안된 단어를 쓰면 돼요."))
+    return false
+}
+
+/** 앱이 뽑은 숫자. 자릿수는 사용자가 고르고, 처음에는 가장 긴 [Passwords.SUGGESTED_DIGITS]자리다. */
+@Composable
+private fun SuggestedDigits() {
+    var length by remember { mutableStateOf(Passwords.SUGGESTED_DIGITS) }
+    var suggestion by remember { mutableStateOf(Passwords.suggestDigits(length)) }
+    fun draw(next: Int) {
+        length = next
+        suggestion = Passwords.suggestDigits(next)
+    }
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(tr("앱이 뽑은 비밀번호"), style = MaterialTheme.typography.labelLarge)
+            // 읽기 쉽게 네 자리씩 띄어 보여 준다. 띄어쓰기는 비밀번호에 들어가지 않는다.
+            Text(suggestion.chunked(4).joinToString(" "), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.headlineSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ draw(length - 1) }, enabled = length > Passwords.MIN_DIGITS) { Text(tr("짧게")) }
+                Text(tr("{0}자리", length))
+                TextButton({ draw(length + 1) }, enabled = length < Passwords.SUGGESTED_DIGITS) { Text(tr("길게")) }
+            }
+            InlineButton(tr("다른 숫자 보기")) { draw(length) }
+        }
+    }
+    Text(tr("이 숫자를 비밀번호로 쓰려면 외운 다음, 띄어쓰기 없이 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 숫자를 직접 정해도 돼요."))
+    Note(tr("숫자 비밀번호는 치기 쉬워요. 짧은 숫자는 폰을 뺏겨 분석당하면 풀릴 수 있어요. 14자리나 단어 4개가 훨씬 강해요."))
+    Note(tr("아는 사람이 맞힐 수 있는 숫자(전화번호, 기념일)는 10번 안에 풀려요."))
 }
 
 /**
@@ -226,22 +268,24 @@ private fun same(a: Secret, b: Secret): Boolean = a.read(Passwords::normalize) =
  * 글쇠마다 보면 그때마다 그때까지 친 글이 문자열로 생긴다.
  */
 @Composable
-private fun newPassword(label: String, enabled: Boolean): NewPassword {
+private fun newPassword(label: String, enabled: Boolean, digits: Boolean): NewPassword {
     val typed = remember { NewPassword() }
     val focus = LocalFocusManager.current
     // 고쳐 치기 시작하면 지난 검사의 결과를 거둔다.
     LaunchedEffect(typed.first.length) { typed.problem = null }
     LaunchedEffect(typed.first.length, typed.second.length) { typed.differ = false }
-    PasswordField(typed.first, label, enabled, typed::checkFirst) { focus.moveFocus(FocusDirection.Down) }
+    PasswordField(typed.first, label, enabled, typed::checkFirst, digits) { focus.moveFocus(FocusDirection.Down) }
     ErrorNote(typed.problem?.let(::explain))
-    PasswordField(typed.second, tr("한 번 더"), enabled, typed::checkSecond) { focus.clearFocus() }
+    PasswordField(typed.second, tr("한 번 더"), enabled, typed::checkSecond, digits) { focus.clearFocus() }
     if (typed.differ) ErrorNote(tr("두 비밀번호가 달라요."))
     return typed
 }
 
 private fun explain(problem: Passwords.Problem) = when (problem) {
     Passwords.Problem.TOO_SHORT -> tr("{0}자 이상이어야 해요.", Passwords.MIN_LENGTH)
-    Passwords.Problem.DIGITS_ONLY -> tr("숫자만으로는 정할 수 없어요.")
+    Passwords.Problem.DIGITS_ONLY -> tr("숫자 비밀번호에는 띄어쓰기를 넣을 수 없어요.")
+    Passwords.Problem.TOO_FEW_DIGITS -> tr("숫자만이면 {0}자리 이상이어야 해요.", Passwords.MIN_DIGITS)
+    Passwords.Problem.GUESSABLE_DIGITS -> tr("맞히기 쉬운 숫자예요. 차례로 이어지거나 되풀이되거나 날짜로 읽혀요.")
     Passwords.Problem.REPEATED -> tr("같은 글자가 너무 많아요.")
     Passwords.Problem.TOO_FEW_WORDS -> tr("서로 다른 단어가 {0}개 이상이어야 해요.", Passwords.WORDS)
     Passwords.Problem.COMMON -> tr("널리 알려진 비밀번호예요.")
@@ -264,7 +308,7 @@ fun LockedPage(stage: Stage.Locked, onPassword: (CharArray) -> Unit) = FocusPage
     val open = { if (ready && !password.blank) onPassword(password.take()) }
     // 문질러야 넘기는 동안에는 자판의 완료와 밖의 키보드의 엔터가 넘기지 않고 자판만 닫는다. 넘기면 문지르기를 건너뛰게 된다.
     val focus = LocalFocusManager.current
-    PasswordField(password, tr("비밀번호"), !stage.busy, onDone = if (rubbing()) ({ focus.clearFocus() }) else open)
+    PasswordField(password, tr("비밀번호"), !stage.busy, digits = PasswordKeys.digits, onDone = if (rubbing()) ({ focus.clearFocus() }) else open)
     ErrorNote(stage.error)
     if (left > 0) Note(tr("{0} 뒤에 다시 시도할 수 있어요.", duration(left)))
     val opening = if (stage.busy) tr("여는 중") else null
@@ -314,15 +358,15 @@ fun UnusablePage(reason: String, onWipe: () -> Unit) = FocusPage(tr("열 수 없
 }
 
 /**
- * 비밀번호 칸. 글 칸에는 점만 있고 글자는 [secret]에 있다. [onLeave]는 칸을 떠날 때 부른다.
+ * 비밀번호 칸. 글 칸에는 점만 있고 글자는 [secret]에 있다. [onLeave]는 칸을 떠날 때 부른다. [digits]이면 자판이 숫자판으로 열린다.
  * 화면에서 사라지면 넘기지 않은 글자를 덮는다.
  */
 @Composable
-internal fun PasswordField(secret: Secret, label: String, enabled: Boolean, onLeave: () -> Unit = {}, onDone: () -> Unit) {
+internal fun PasswordField(secret: Secret, label: String, enabled: Boolean, onLeave: () -> Unit = {}, digits: Boolean = false, onDone: () -> Unit) {
     var visible by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     DisposableEffect(secret) { onDispose { secret.clear() } }
-    PrivateTyping(secret.dots, secret = secret, onDone = onDone) {
+    PrivateTyping(secret.dots, secret = secret, digits = digits, onDone = onDone) {
         OutlinedTextField(
             secret.dots,
             it.fillMaxWidth().onFocusChanged { now ->

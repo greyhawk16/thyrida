@@ -128,6 +128,7 @@ class KeyboardHost {
         val multiline: Boolean,
         val secret: Secret? = null,
         val each: Boolean = false,
+        val digits: Boolean = false,
         val onDone: () -> Unit,
     )
 
@@ -230,12 +231,12 @@ class KeyboardHost {
                 return listOf(all.substring(0, first), all.substring(first, second), all.substring(second))
             }
             val all = String(CharArray(order.size) { cells[order[it]] })
-            return listOf(all.substring(0, WIDE), all.substring(WIDE, 2 * WIDE), all.substring(2 * WIDE))
+            return listOf(all.take(WIDE), all.drop(WIDE).take(WIDE), all.drop(2 * WIDE))
         }
 
     internal fun show(next: Layer) {
         layer = next
-        if (next != Layer.SYMBOLS) letters = next
+        if (next == Layer.HANGUL || next == Layer.LATIN) letters = next
         shift = false
         // 섞는 동안에는 글자판이 바뀌면 글쇠의 그림이 통째로 바뀐다. 옛 그림을 보고 누른 글쇠는 버린다.
         if (mixed) if (each) reshuffle() else board++
@@ -323,6 +324,9 @@ internal enum class Layer(val rows: List<String>, val shifted: List<String>) {
     HANGUL(listOf("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ"), listOf("ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ")),
     LATIN(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"), listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")),
     SYMBOLS(listOf("1234567890", "@#%&*-+=/\"", "!~':;()"), listOf("1234567890", "₩$€^<>[]{}", "_\\|`·…♡")),
+
+    /** 숫자 비밀번호를 치는 판. 글쇠가 열 개뿐이라 섞여 있어도 찾기 쉽다. 비밀번호 칸에서만 쓴다. */
+    DIGITS(listOf("12345", "67890", ""), listOf("12345", "67890", "")),
     ;
 
     /** 섞을 때 한 묶음이 되는 글쇠. 띄어쓰기의 자리가 정해져 있으면 낱말의 길이가 좌표로 드러난다. */
@@ -526,6 +530,7 @@ fun PrivateTyping(
     system: Boolean = false,
     secret: Secret? = null,
     mixEach: Boolean = false,
+    digits: Boolean = false,
     onDone: (() -> Unit)? = null,
     field: @Composable (Modifier) -> Unit,
 ) {
@@ -533,13 +538,15 @@ fun PrivateTyping(
     val host = LocalKeyboard.current
     val focus = LocalFocusManager.current
     val done by rememberUpdatedState(onDone ?: { focus.clearFocus() })
-    val mine = remember(state, limit, multiline, secret, mixEach) { KeyboardHost.Target(state, limit, multiline, secret, mixEach) { done() } }
+    val mine = remember(state, limit, multiline, secret, mixEach, digits) { KeyboardHost.Target(state, limit, multiline, secret, mixEach, digits) { done() } }
     DisposableEffect(mine) { onDispose { if (host.target === mine) host.focus(null) } }
     InterceptPlatformTextInput({ _, _ -> awaitCancellation() }) {
         field(
             Modifier.hidden(state.takeIf { secret != null }).onFocusChanged {
                 if (it.isFocused) {
                     host.show(if (latin || Language.current != Language.KOREAN) Layer.LATIN else Layer.HANGUL)
+                    // 글자판을 먼저 정해 두어야 숫자판에서 돌아갈 곳이 있다.
+                    if (mine.digits) host.show(Layer.DIGITS)
                     host.focus(mine)
                 } else if (host.target === mine) {
                     host.focus(null)
@@ -596,7 +603,9 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
     val passwords = PasswordKeys.mixed
     LaunchedEffect(passwords) { host.passwordKeys(passwords) }
     if (target.secret == null) MixSwitch(mixed, host.each) { host.switch(!mixed) }
+    else if (mixed && host.layer == Layer.DIGITS) MixNote(tr("숫자판이에요. 열 때마다 자리가 바뀌어요."))
     else if (mixed) MixNote(tr("비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요."))
+    if (host.layer == Layer.DIGITS) return@Column DigitKeys(host, target, rows, resting, drawn)
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }
@@ -616,12 +625,27 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         Key("한/영", 1.5f) {
             host.show(if (host.layer == Layer.SYMBOLS) host.letters else if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL)
         }
+        // 비밀번호 칸에는 숫자판으로 가는 글쇠를 늘 둔다. 기록된 판이 실제 비밀번호와 어긋나도 갈 수 있어야 한다.
+        if (target.secret != null) Key("123", 1.2f, tr("숫자판")) { host.show(Layer.DIGITS) }
         Key(",") { host.type(',') }
         // 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다. 비밀번호 칸에서는 섞어도 제자리다.
-        if (!mixed || host.spaceFixed) Key(tr("띄어쓰기"), 3f) { host.space() }
+        if (!mixed || host.spaceFixed) Key(tr("띄어쓰기"), if (target.secret != null) 2.2f else 3f) { host.space() }
         Key(".") { host.type('.') }
         Key("?") { host.type('?') }
         if (target.multiline) Key(tr("줄바꿈"), 1.5f) { host.type('\n') } else Key(tr("완료"), 1.5f) { target.onDone() }
+    }
+}
+
+/** 숫자 열 개를 두 줄에 크게 놓는다. 글자판으로 가는 글쇠, 지우기, 완료는 자리가 정해져 있다. */
+@Composable
+private fun DigitKeys(host: KeyboardHost, target: KeyboardHost.Target, rows: List<String>, resting: Boolean, drawn: Int) {
+    for (row in 0..1) KeyRow {
+        rows[row].forEachIndexed { at, c -> Letter(c, resting) { host.type(row, at, drawn) } }
+    }
+    KeyRow {
+        Key(if (host.letters == Layer.LATIN) "ABC" else "가", 1.5f, tr("글자판")) { host.show(host.letters) }
+        Key("⌫", 1.5f, tr("지우기"), repeats = true) { host.erase() }
+        Key(tr("완료"), 1.5f) { target.onDone() }
     }
 }
 

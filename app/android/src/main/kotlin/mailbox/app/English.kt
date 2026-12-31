@@ -98,8 +98,6 @@ internal val ENGLISH_TEXTS = mapOf(
         "Join",
     "{0}자 이상이어야 해요." to
         "Use at least {0} characters.",
-    "숫자만으로는 정할 수 없어요." to
-        "Do not use only digits.",
     "같은 글자가 너무 많아요." to
         "Too many repeated characters.",
     "서로 다른 단어가 {0}개 이상이어야 해요." to
@@ -314,6 +312,36 @@ internal val ENGLISH_TEXTS = mapOf(
         "Shuffle password keys",
     "켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 폰을 분석하는 사람이 남은 터치 기록으로 비밀번호를 알아낼 수 있어요." to
         "When on, the letters move and typing is slower. When off, someone who examines the phone can work out the password from the touch records left on it.",
+    "단어로" to
+        "Words",
+    "숫자로" to
+        "Digits",
+    "짧게" to
+        "Shorter",
+    "길게" to
+        "Longer",
+    "{0}자리" to
+        "{0} digits",
+    "다른 숫자 보기" to
+        "Show another number",
+    "이 숫자를 비밀번호로 쓰려면 외운 다음, 띄어쓰기 없이 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 숫자를 직접 정해도 돼요." to
+        "To use this number as your password, memorize it and type it without spaces in the two fields below. You will type it every time you open the app. You can also choose a number of your own.",
+    "숫자 비밀번호는 치기 쉬워요. 짧은 숫자는 폰을 뺏겨 분석당하면 풀릴 수 있어요. 14자리나 단어 4개가 훨씬 강해요." to
+        "A number is easy to type. A short number can be broken if the phone is taken and examined. 14 digits or 4 words are much stronger.",
+    "아는 사람이 맞힐 수 있는 숫자(전화번호, 기념일)는 10번 안에 풀려요." to
+        "A number that someone who knows you could guess (a phone number, an anniversary) is broken within 10 tries.",
+    "숫자 비밀번호에는 띄어쓰기를 넣을 수 없어요." to
+        "A number password cannot contain spaces.",
+    "숫자만이면 {0}자리 이상이어야 해요." to
+        "A number password needs at least {0} digits.",
+    "맞히기 쉬운 숫자예요. 차례로 이어지거나 되풀이되거나 날짜로 읽혀요." to
+        "That number is easy to guess. It runs in order, repeats, or reads as a date.",
+    "숫자판이에요. 열 때마다 자리가 바뀌어요." to
+        "Number pad. The places change each time it opens.",
+    "숫자판" to
+        "Number pad",
+    "글자판" to
+        "Letters",
     "문질러서 열기" to
         "Rub to open",
     "문질러서 정하기" to

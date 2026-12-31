@@ -15,6 +15,7 @@ import mailbox.core.KeysGone
 import mailbox.core.LinkListener
 import mailbox.core.LinkLost
 import mailbox.core.Lock
+import mailbox.core.Passwords
 import mailbox.core.UnlockResult
 import mailbox.core.meet
 import mailbox.protocol.Id
@@ -180,6 +181,8 @@ class Messenger(
     /** [password]는 부른 쪽이 덮는다. */
     private suspend fun unlock(password: CharArray) {
         current.value = Stage.Locked(busy = true)
+        // 배열은 열쇠를 만든 뒤에 덮이므로 먼저 본다. 맞았을 때만 적는다.
+        val digits = Passwords.isDigits(password)
         val result = try {
             withContext(io) { lock.unlock(password) }
         } catch (_: LinkLost) {
@@ -193,7 +196,10 @@ class Messenger(
             return
         }
         current.value = when (result) {
-            is UnlockResult.Unlocked -> Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs) })
+            is UnlockResult.Unlocked -> {
+                PasswordKeys.setDigits(platform, digits)
+                Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs) })
+            }
             is UnlockResult.Wrong -> Stage.Locked(
                 error = wrong(result.remaining) + if (result.changing) " " + tr("비밀번호를 바꾸다가 끊겼어요. 예전 비밀번호와 새 비밀번호 가운데 하나로 열려요.") else "",
                 waitUntil = after(result.waitSeconds),
@@ -230,6 +236,7 @@ class Messenger(
     /** 계정이 지워졌다. 잠금 밖에 둔 설정도 처음으로 돌린다. */
     private fun stopAlert() {
         setPasswordKeysMixed(true)
+        PasswordKeys.setDigits(platform, false)
         platform.alert = false
         platform.updateAlert()
     }

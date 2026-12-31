@@ -37,6 +37,7 @@ import mailbox.core.NotAllowed
 import mailbox.core.NotTold
 import mailbox.core.OutboxFull
 import mailbox.core.PasswordChange
+import mailbox.core.Passwords
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
 import mailbox.core.Room
@@ -894,6 +895,7 @@ class Session(
             next.fill('\u0000')
         }
         if (state.value.changingPassword || current.all { it.isWhitespace() } || next.all { it.isWhitespace() }) return wipe()
+        nextDigits = Passwords.isDigits(next)
         state.update { it.copy(changingPassword = true, passwordError = null) }
         act(tr("연결이 끊겼어요. 다시 연결되면 비밀번호가 바뀌었는지 알려 드릴게요.")) {
             try {
@@ -924,8 +926,13 @@ class Session(
 
     private fun passwordError(text: String) = state.update { it.copy(passwordError = text) }
 
+    /** 바꾸려는 새 비밀번호가 숫자만인지. 바꾸기가 끝난 것을 안 뒤에 적는다. 그 전에 적으면 끊겼을 때 옛 비밀번호와 어긋난다. */
+    @Volatile
+    private var nextDigits: Boolean? = null
+
     private fun passwordResult(changed: Boolean) {
         if (!changed) return notify(NOT_CHANGED)
+        nextDigits?.let { PasswordKeys.setDigits(platform, it) }
         notify(tr("비밀번호를 바꿨어요. 이제 새 비밀번호로만 열려요."))
         state.update { v -> v.copy(pages = v.pages.filter { it != Page.ChangePassword }) }
     }

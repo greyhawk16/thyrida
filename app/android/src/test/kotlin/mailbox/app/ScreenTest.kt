@@ -99,6 +99,7 @@ import mailbox.server.Core
 import mailbox.server.createInvite
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -180,6 +181,7 @@ class ScreenTest {
         private val passwordKeys = PasswordKeysFile(dir.resolve("me.password-keys").toFile())
         override var mixPasswordKeys by passwordKeys::mixed
         override var rubToOpen by passwordKeys::rub
+        override var digitPassword by passwordKeys::digits
         override fun updateAlert() {
             alertUpdates += alert
         }
@@ -1588,6 +1590,193 @@ class ScreenTest {
         // 가입한 것은 친 비밀번호다.
         val lock = testLock(dir, "me") { LoopbackLink(core, NoListener) }
         runBlocking { assertTrue(lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked) }
+    }
+
+    private val padNote = "숫자판이에요. 열 때마다 자리가 바뀌어요."
+
+    /** 가입하며 "숫자로"를 고르면 앱이 숫자를 뽑아 주고 두 칸이 숫자판으로 열린다. 가입한 뒤의 잠금 화면도 숫자판으로 열린다. */
+    @Test
+    fun digitPasswordWhenJoining() {
+        start()
+        see("서버 초대 QR")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        tap("숫자로")
+        see("14자리")
+        // 뽑은 숫자는 네 자리씩 띄어 보여 준다.
+        fun shown() = compose.onAllNodes(hasText(" ", substring = true)).fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }.first { it.matches(Regex("[0-9]{4}( [0-9]{1,4})+")) }
+        val first = shown()
+        assertEquals(14, first.count { it.isDigit() })
+        assertEquals(null, Passwords.check(first.replace(" ", "")))
+        tap("다른 숫자 보기")
+        compose.waitForIdle()
+        assertNotEquals(first, shown())
+        // 자릿수는 6부터 14까지다.
+        compose.onNodeWithText("길게").assertIsNotEnabled()
+        repeat(8) { tap("짧게") }
+        see("6자리")
+        compose.onNodeWithText("짧게").assertIsNotEnabled()
+        assertEquals(6, shown().count { it.isDigit() })
+        see("짧은 숫자는 폰을 뺏겨 분석당하면 풀릴 수 있어요.")
+        see("아는 사람이 맞힐 수 있는 숫자")
+        picture("50-digit-password")
+
+        // 두 칸은 숫자판으로 열린다. 글쇠는 숫자 열 개, 글자판으로 가는 글쇠, 지우기, 완료뿐이다.
+        field("비밀번호").performScrollTo().performClick()
+        see(padNote)
+        compose.onAllNodesWithContentDescription("한/영").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("띄어쓰기").assertCountEquals(0)
+        for (digit in "0123456789") compose.onNodeWithContentDescription("$digit").assertExists()
+        picture("51-digit-pad")
+        // 맞히기 쉬운 숫자는 칸을 떠날 때 거절한다.
+        shuffledKeys("1", "2", "3", "4", "5", "6")
+        field("한 번 더").performScrollTo().performClick()
+        see("맞히기 쉬운 숫자예요.")
+        // 글자판으로 갔다가 숫자판으로 돌아올 수 있다.
+        shuffledKeys("글자판")
+        compose.onNodeWithContentDescription("한/영").assertExists()
+        shuffledKeys("숫자판")
+        see(padNote)
+        val digits = "48291506"
+        for (label in listOf("비밀번호", "한 번 더")) {
+            val box = field(label)
+            box.performScrollTo().performClick()
+            compose.waitForIdle()
+            while (box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isNotEmpty()) shuffledKeys(tr("지우기"))
+            shuffledKeys(*digits.map { "$it" }.toTypedArray())
+        }
+        assertFalse(PasswordKeys.digits)
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("아직 연결한 상대가 없어요")
+        // 가입이 끝난 뒤에 적는다. 길이는 적지 않는다.
+        assertTrue(PasswordKeys.digits)
+        assertEquals("4", dir.resolve("me.password-keys").toFile().readText())
+        val lock = testLock(dir, "me") { LoopbackLink(core, NoListener) }
+        runBlocking { assertTrue(lock.unlock(digits.toCharArray()) is UnlockResult.Unlocked) }
+    }
+
+    /** 숫자 비밀번호인 계정의 잠금 화면은 숫자판으로 열린다. 단어 비밀번호로 바꾸면 글자판으로 돌아간다. */
+    @Test
+    fun digitPasswordOnTheLockScreen() {
+        val digits = "48291506"
+        val first = Messenger(FakePlatform(), scope)
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        val until = System.currentTimeMillis() + 10_000
+        while (first.stage.value !is Stage.NewPassword && System.currentTimeMillis() < until) Thread.sleep(20)
+        first.setPassword(digits.toCharArray())
+        while (first.stage.value !is Stage.Open && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(first.stage.value is Stage.Open)
+        assertTrue(FakePlatform().digitPassword)
+        PasswordKeys.digits = false
+
+        start()
+        see("잠겨 있어요")
+        assertTrue(PasswordKeys.digits)
+        field("비밀번호").performClick()
+        see(padNote)
+        // 틀리면 적힌 것은 그대로다.
+        shuffledKeys("4", "8", "2", "9", "1", "5", "0", "7")
+        tap("열기")
+        see("비밀번호가 달라요.")
+        assertTrue(FakePlatform().digitPassword)
+        field("비밀번호").performClick()
+        see(padNote)
+        shuffledKeys(*digits.map { "$it" }.toTypedArray())
+        tap("열기")
+        see("아직 연결한 상대가 없어요")
+        uncovered()
+
+        // 단어 비밀번호로 바꾸면, 바꾸기가 끝난 뒤에 글자판으로 돌아간다.
+        val session = (messenger.stage.value as Stage.Open).session
+        session.changePassword(digits.toCharArray(), PASSWORD.toCharArray())
+        compose.waitUntil(10_000) { !FakePlatform().digitPassword }
+        assertFalse(PasswordKeys.digits)
+        // 틀린 지금 비밀번호로는 바뀌지 않고, 적힌 것도 그대로다.
+        session.changePassword("틀린 비밀번호".toCharArray(), digits.toCharArray())
+        compose.waitUntil(10_000) { session.view.value.passwordError != null }
+        assertFalse(FakePlatform().digitPassword)
+        session.changePassword(PASSWORD.toCharArray(), digits.toCharArray())
+        compose.waitUntil(10_000) { FakePlatform().digitPassword }
+
+        // "이 폰의 데이터 지우기"는 이것도 지운다.
+        messenger.wipe()
+        compose.waitUntil(5_000) { messenger.stage.value is Stage.Join }
+        assertFalse(dir.toFile().list()!!.any { it.startsWith("me.password-keys") })
+        assertFalse(PasswordKeys.digits)
+    }
+
+    /** 문질러서 여는 막대는 비밀번호의 종류와 상관없다. 숫자 비밀번호도 정하는 화면, 잠금 화면, 바꾸는 화면에서 막대로 넘긴다. */
+    @Test
+    fun digitPasswordWithRub() {
+        val digits = "48291506"
+        start()
+        see("서버 초대 QR")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        tap("숫자로")
+        // 섞기를 끄면 문질러서 열기가 함께 켜지고, 숫자판은 보통 순서다.
+        switchOf("비밀번호 자판 섞기").performScrollTo().performClick()
+        field("비밀번호").performScrollTo().performClick()
+        compose.waitForIdle()
+        gone(padNote)
+        val row = "12345".map { compose.onNodeWithContentDescription("$it").fetchSemanticsNode().boundsInRoot.left }
+        assertEquals(row.sorted(), row)
+        for (label in listOf("비밀번호", "한 번 더")) {
+            field(label).performScrollTo().performClick()
+            compose.waitForIdle()
+            keys(*digits.map { "$it" }.toTypedArray())
+        }
+        compose.onAllNodesWithText("가입하기").assertCountEquals(0)
+        rub("문질러서 정하기", 700)
+        see("아직 연결한 상대가 없어요")
+        assertEquals("7", dir.resolve("me.password-keys").toFile().readText())
+        uncovered()
+
+        // 바꾸는 화면. 지금 비밀번호 칸은 숫자판으로 열린다.
+        compose.onNodeWithContentDescription("설정").performClick()
+        compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
+        uncovered()
+        field("지금 비밀번호").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("한/영").assertCountEquals(0)
+        keys(*digits.map { "$it" }.toTypedArray())
+        typePassword("새 비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
+        compose.onAllNodesWithText("바꾸기").assertCountEquals(0)
+        uncovered()
+        rub("문질러서 바꾸기", 700)
+        see("비밀번호를 바꿨어요.")
+        compose.waitUntil(10_000) { !FakePlatform().digitPassword }
+        assertEquals("3", dir.resolve("me.password-keys").toFile().readText())
+    }
+
+    /** 숫자 비밀번호인 잠금 화면도 막대로 연다. */
+    @Test
+    fun digitPasswordLockScreenWithRub() {
+        val digits = "48291506"
+        val first = Messenger(FakePlatform(), scope)
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        val until = System.currentTimeMillis() + 10_000
+        while (first.stage.value !is Stage.NewPassword && System.currentTimeMillis() < until) Thread.sleep(20)
+        first.setPasswordKeysMixed(false)
+        first.setPassword(digits.toCharArray())
+        while (first.stage.value !is Stage.Open && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(first.stage.value is Stage.Open)
+
+        start()
+        see("잠겨 있어요")
+        field("비밀번호").performClick()
+        compose.waitForIdle()
+        keys(*digits.map { "$it" }.toTypedArray())
+        compose.onAllNodesWithText("열기").assertCountEquals(0)
+        keys("완료")
+        compose.waitForIdle()
+        assertEquals(Stage.Locked(), messenger.stage.value)
+        rub("문질러서 열기", 700)
+        see("아직 연결한 상대가 없어요")
     }
 
     private val mixNote = "비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요."
