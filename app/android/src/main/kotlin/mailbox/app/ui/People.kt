@@ -433,7 +433,7 @@ fun SettingsPage(view: View, session: Session, onLock: () -> Unit, onLanguage: (
             }
             Switch(view.systemKeyboard, session::setSystemKeyboard)
         }
-        Note(tr("앱 안의 키보드로 쳐도, 대화에 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 초대 코드와 문구를 넣는 칸에서는 키보드 위의 '자판 섞기'를 켜면 글쇠의 자리가 바뀌어요."))
+        Note(tr("앱 안의 키보드로 쳐도, 대화와 이름 칸에 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 초대 코드와 문구를 넣는 칸에서는 키보드 위의 '자판 섞기'를 켜면 글쇠의 자리가 바뀌어요."))
         HorizontalDivider()
         AlertChoice(view.alert, session)
         HorizontalDivider()
