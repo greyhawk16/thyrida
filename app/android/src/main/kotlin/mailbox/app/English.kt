@@ -350,8 +350,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Number pad",
     "글자판" to
         "Letters",
-    "자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요." to
-        "Keys are shuffled. Type only the secret, then turn this off. Turn it on only for values such as codes or numbers. Which row a key is in still shows.",
+    "자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요. 켜기 전에 친 글에는 소용없어요." to
+        "Keys are shuffled. Type only the secret, then turn this off. Turn it on only for values such as codes or numbers. Which row a key is in still shows. It does nothing for text typed before it was on.",
     "이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
         "Turn on Shuffle keys to keep this phrase from staying on the phone.",
     "이 코드를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
