@@ -177,6 +177,14 @@ class KeyboardHost {
     internal val each get() = target?.each == true
 
     /**
+     * 글쇠가 자기 줄을 떠나지 않고 줄 안에서만 섞이는지. 대화나 이름처럼 켤 때 한 번 섞는 보통 칸이 그렇다.
+     * 판 전체를 섞으면 글쇠마다 서른 자리에서 글자를 찾아야 해서, 실제 폰에서 한글 열 자에 1분이 넘게 걸렸다.
+     * 줄 안에서만 섞으면 일곱에서 열 자리에서 찾는다. 대신 누른 자리가 남으면 어느 줄의 글쇠인지는 드러난다.
+     * 띄어쓰기는 아랫줄의 제자리에 있다. 글쇠마다 섞는 칸([each])과 비밀번호 칸은 그대로 판 전체를 섞는다([spaceFixed]).
+     */
+    internal val inRows get() = !each && target?.secret == null
+
+    /**
      * [next]에 글을 받는다. 비밀번호 칸은 사용자가 설정에서 끄지 않았으면 섞고, 나머지 칸은 꺼진 채로 연다.
      * 비밀번호 칸은 열 때마다, 다른 비밀번호 칸으로 옮길 때마다 새 판이다. 틀려서 칸이 비워질 때도 판을 바꾼다.
      */
@@ -255,9 +263,23 @@ class KeyboardHost {
     private fun shuffle(of: Layer) {
         val order = orders[of.ordinal]
         for (i in order.indices) order[i] = i
-        // 띄어쓰기는 마지막 칸이다. 비밀번호 칸에서는 그 칸을 빼고 섞는다.
-        for (i in (if (spaceFixed) order.lastIndex - 1 else order.lastIndex) downTo 1) {
-            val j = random.nextInt(i + 1)
+        if (inRows) {
+            // 줄마다 따로 섞는다. 마지막 칸인 띄어쓰기는 건드리지 않는다.
+            var from = 0
+            for (row in of.rows) {
+                shuffle(order, from, from + row.length)
+                from += row.length
+            }
+        } else {
+            // 띄어쓰기는 마지막 칸이다. 비밀번호 칸에서는 그 칸을 빼고 섞는다.
+            shuffle(order, 0, if (spaceFixed) order.size - 1 else order.size)
+        }
+    }
+
+    /** [order]의 [from]부터 [until] 앞까지를 그 안에서만 섞는다. */
+    private fun shuffle(order: IntArray, from: Int, until: Int) {
+        for (i in until - 1 downTo from + 1) {
+            val j = from + random.nextInt(i - from + 1)
             val kept = order[i]
             order[i] = order[j]
             order[j] = kept
@@ -271,8 +293,10 @@ class KeyboardHost {
         board++
     }
 
-
-    /** 지금 글자판의 글쇠. 섞는 동안에는 띄어쓰기도 글쇠 하나로 들어 있다. 윗글자는 아랫글자와 같은 자리에 온다. */
+    /**
+     * 지금 글자판의 글쇠. 윗글자는 아랫글자와 같은 자리에 온다.
+     * 판 전체를 섞는 동안에는 띄어쓰기도 글쇠 하나로 들어 있다. 줄 안에서만 섞으면 줄의 길이가 보통 배열과 같고 띄어쓰기는 들어 있지 않다.
+     */
     internal val rows: List<String>
         get() {
             if (!mixed) {
@@ -289,7 +313,7 @@ class KeyboardHost {
             board
             val cells = if (shift) layer.shiftedCells else layer.cells
             val order = orders[layer.ordinal]
-            if (spaceFixed) {
+            if (spaceFixed || inRows) {
                 // 띄어쓰기는 아랫줄의 제자리에 있다. 글자 글쇠만 섞어 보통 배열의 줄 길이대로 놓는다.
                 val all = String(CharArray(order.size - 1) { cells[order[it]] })
                 val first = layer.rows[0].length
@@ -449,12 +473,8 @@ class Secret {
      */
     val guard = InputTransformation { revertAllChanges() }
 
-    /**
-     * 글자가 바뀔 때마다 올린다. 한글을 모을 때는 점의 수가 그대로여서, 이것을 읽어야 "보기"가 다시 그린다.
-     * 문지르는 막대도 이것을 보고 처음으로 돌아간다([SubmitPassword]).
-     */
-    internal var version by mutableIntStateOf(0)
-        private set
+    /** 글자가 바뀔 때마다 올린다. 한글을 모을 때는 점의 수가 그대로여서, 이것을 읽어야 "보기"가 다시 그린다. */
+    private var version by mutableIntStateOf(0)
 
     /** "보기"를 눌렀을 때만 쓴다. 이때는 문자열이 생긴다. */
     val reveal = OutputTransformation {
@@ -515,7 +535,6 @@ class Secret {
         joined.fill(Hangul.NONE)
         length = 0
         composing = false
-        version++
         show()
         onWipe?.invoke()
     }
@@ -713,8 +732,8 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
         // 비밀번호 칸에는 숫자판으로 가는 글쇠를 늘 둔다. 기록된 판이 실제 비밀번호와 어긋나도 갈 수 있어야 한다.
         if (target.secret != null) Key("123", 1.2f, tr("숫자판")) { host.show(Layer.DIGITS) }
         Key(",", quiet = quiet) { host.type(',') }
-        // 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다. 비밀번호 칸에서는 섞어도 제자리다.
-        if (!mixed || host.spaceFixed) Key(tr("띄어쓰기"), if (target.secret != null) 2.2f else 3f) { host.space() }
+        // 판 전체를 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다. 비밀번호 칸과 줄 안에서만 섞는 칸에서는 제자리다.
+        if (!mixed || host.spaceFixed || host.inRows) Key(tr("띄어쓰기"), if (target.secret != null) 2.2f else 3f) { host.space() }
         Key(".", quiet = quiet) { host.type('.') }
         Key("?", quiet = quiet) { host.type('?') }
         if (target.multiline) Key(tr("줄바꿈"), 1.5f) { host.type('\n') } else Key(tr("완료"), 1.5f) { target.onDone() }
@@ -790,7 +809,7 @@ private fun MixSwitch(on: Boolean, each: Boolean, onChange: (Boolean) -> Unit) =
     // 한 번 섞은 판에서 아는 글자를 치면 그 자리가 드러난다. 그래서 비밀만 치고 끄라고 한다.
     if (on) MixNote(
         if (each) tr("자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요.")
-        else tr("자판을 섞었어요. 비밀만 치고 끄세요. 켜기 전에 친 글과 긴 글에는 소용없어요."),
+        else tr("자판을 섞었어요. 비밀만 치고 끄세요. 코드나 숫자 같은 값을 칠 때만 켜세요. 어느 줄의 글쇠인지는 남아요."),
         Modifier.weight(1f),
     )
     Box(

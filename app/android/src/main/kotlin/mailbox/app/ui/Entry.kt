@@ -109,8 +109,7 @@ fun NewPasswordPage(stage: Stage.NewPassword, onMixKeys: (Boolean) -> Unit, onDo
     // 누르는 즉시 위의 두 칸에 적용된다.
     PasswordKeysChoice(onMixKeys)
     ErrorNote(stage.error)
-    val busy = if (stage.busy) tr("가입하는 중") else null
-    SubmitPassword(busy ?: tr("가입하기"), busy ?: tr("문질러서 정하기"), !stage.busy && typed.filled, typed.first, typed.second) {
+    WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed.filled) {
         // 가입하다 연결이 끊기면 같은 비밀번호로 다시 누를 수 있게 두 칸을 그대로 둔다. 가입이 끝나 이 화면이 사라질 때 덮는다.
         if (typed.check()) onDone(typed.first.copy())
     }
@@ -132,8 +131,7 @@ fun ChangePasswordPage(view: View, session: Session) = PageFrame(tr("비밀번�
         if (unchanged) ErrorNote(tr("지금 비밀번호와 같아요."))
         Note(tr("바꾸면 대화는 그대로 있고, 예전 비밀번호로는 열 수 없어요."))
         ErrorNote(view.passwordError)
-        val changing = if (busy) tr("바꾸는 중") else null
-        SubmitPassword(changing ?: tr("바꾸기"), changing ?: tr("문질러서 바꾸기"), !busy && next.filled && !current.blank, current, next.first, next.second) {
+        WideButton(if (busy) tr("바꾸는 중") else tr("바꾸기"), !busy && next.filled && !current.blank) {
             if (next.check()) {
                 unchanged = same(current, next.first)
                 // 지금 비밀번호가 틀리면 그 칸만 빈다. 새 비밀번호 두 칸은 바꾸고 나서 이 화면이 사라질 때 덮는다.
@@ -217,7 +215,7 @@ fun PasswordKeysChoice(onChange: (Boolean) -> Unit) =
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(tr("비밀번호 자판 섞기"), style = MaterialTheme.typography.titleMedium)
-            Note(tr("켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 누른 자리가 폰에 남아 비밀번호가 드러날 수 있어요. 문질러서 열기는 이것을 줄일 뿐이에요. 비밀번호의 숫자는 이 설정과 상관없이 늘 섞여요."))
+            Note(tr("켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 누른 자리가 폰에 남아 비밀번호가 드러날 수 있어요. 비밀번호의 숫자는 이 설정과 상관없이 늘 섞여요."))
         }
         // 화면을 읽어 주는 기능이 어느 스위치인지 말하게 한다.
         val title = tr("비밀번호 자판 섞기")
@@ -310,13 +308,10 @@ fun LockedPage(stage: Stage.Locked, onPassword: (CharArray) -> Unit) = FocusPage
     // 넘기면 칸이 빈다. 틀렸으면 처음부터 다시 친다.
     // 다시 그려지기 전에 두 번 눌리면 둘째에는 칸이 비어 있다. 누른 때의 칸을 본다.
     val open = { if (ready && !password.blank) onPassword(password.take()) }
-    // 문질러야 넘기는 동안에는 자판의 완료와 밖의 키보드의 엔터가 넘기지 않고 자판만 닫는다. 넘기면 문지르기를 건너뛰게 된다.
-    val focus = LocalFocusManager.current
-    PasswordField(password, tr("비밀번호"), !stage.busy, digits = PasswordKeys.digits, onDone = if (rubbing()) ({ focus.clearFocus() }) else open)
+    PasswordField(password, tr("비밀번호"), !stage.busy, digits = PasswordKeys.digits, onDone = open)
     ErrorNote(stage.error)
     if (left > 0) Note(tr("{0} 뒤에 다시 시도할 수 있어요.", duration(left)))
-    val opening = if (stage.busy) tr("여는 중") else null
-    SubmitPassword(opening ?: tr("열기"), opening ?: tr("문질러서 열기"), ready, password, onSubmit = open)
+    WideButton(if (stage.busy) tr("여는 중") else tr("열기"), ready, onClick = open)
 }
 
 /** 앱을 켤 때마다 묻는다. 허락한 것을 저장하지 않으므로 다른 사람이 몰래 루팅해도 다음에 켤 때 드러난다. */
