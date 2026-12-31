@@ -21,6 +21,9 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
+#ifdef WIPE_REPORT
+#include <stdio.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -40,6 +43,10 @@
 // 커널이 앱에 내주지 않고 비워 두는 양보다 커야 한다.
 #define SWAP_KB (128L << 10)
 #define SWAPS 4
+// 꼭 하는 바퀴가 끝난 뒤, 빈 메모리를 다시 보기 전에 쉬는 시간.
+#define REFILL_PAUSE_MS 50
+// 그 뒤의 바퀴에서 이만큼(덩어리 수)은 받아야 받은 것으로 센다.
+#define REFILL_LEAST 8
 #define MAX_HELPERS 16
 #define MAX_CHUNKS 32768
 
@@ -354,6 +361,64 @@ static void drop_tables(void) {
     for (int i = 0; i < 30 && free_kb() < before + SWAP_KB / 2; i++) sleep_ms(1);
 }
 
+// 바꿔 받기 한 번. 표를 놓고 그만큼 보통 페이지로 받은 다음, 먼저 받은 페이지를 놓고 CPU 몫과 표를 다시 받는다.
+static void swap_pages(void) {
+    drop_tables();
+    take_pages(SWAP_KB + FLUSH_EXTRA_KB);
+    drop_pages(SWAP_KB * 2);
+    take_own();
+    take_tables();
+}
+
+// 바꿔 받는 사이에 새로 풀린 빈 메모리를 받는다. 받은 덩어리 수를 돌려준다. 받은 것은 놓지 않는다.
+// 빈 메모리가 SWAP_KB 아래면 받지 않는다. 처음에 되풀이해 받을 때와 같은 조건이다.
+static int refill(void) {
+    const long kb = free_kb();
+    if (kb <= SWAP_KB || now_ms() >= state.end) return 0;
+    const int before = state.taken;
+    take_pages(kb);
+    return state.taken - before;
+}
+
+#ifdef WIPE_REPORT
+// 측정용 빌드만 쓴다. 배포하는 앱에는 들어가지 않는다(NativeFlagsTest).
+// 덮기 시작한 뒤에는 libc를 부를 수 없으므로 파일은 그 전에 열어 두고, 숫자는 직접 글자로 바꿔 쓴다.
+static struct { int fd; int rounds; long tail_kb; long began; } report = {-1, 0, 0, 0};
+
+static void open_report(void) {
+    char name[128] = {0}, path[200];
+    const int from = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    if (from < 0) return;
+    const ssize_t n = read(from, name, sizeof(name) - 1);
+    close(from);
+    if (n <= 0) return;
+    snprintf(path, sizeof(path), "/data/data/%s/no_backup/wipe-report", name);
+    report.fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+}
+
+static char *put(char *to, const char *label, long value) {
+    while (*label != 0) *to++ = *label++;
+    char digits[24];
+    int n = 0;
+    do digits[n++] = (char)('0' + value % 10); while ((value /= 10) > 0);
+    while (n > 0) *to++ = digits[--n];
+    return to;
+}
+
+// 한 줄: 꼬리에서 돈 바퀴 수, 꼬리에서 받은 양, 빈 메모리 받기에 걸린 시간, 덮기 전체에 걸린 시간.
+static void write_report(long flush_began) {
+    if (report.fd < 0) return;
+    char line[160], *to = line;
+    const long now = now_ms();
+    to = put(to, "rounds=", report.rounds);
+    to = put(to, " tail_kb=", report.tail_kb);
+    to = put(to, " flush_ms=", now - flush_began);
+    to = put(to, " total_ms=", now - report.began);
+    *to++ = '\n';
+    call(SYS_write, report.fd, (long)line, to - line, 0);
+}
+#endif
+
 // 비어 있는 메모리를 받는다. 받은 것은 끝날 때 0인 채로 돌아간다. 시간 안에 못 받은 것은 남는다.
 //
 // 커널은 구역마다 얼마쯤을 비워 두고 앱에는 내주지 않는다. 막 돌아온 페이지부터 다시 내주므로, 받고 돌려주기를
@@ -367,11 +432,20 @@ static void flush_free(void) {
     take_pages(free_kb() + FLUSH_EXTRA_KB);
     for (int i = 0; i < SWAPS && free_kb() > SWAP_KB && now_ms() < state.end; i++) take_pages(free_kb());
     for (int i = 0; i < SWAPS && now_ms() < state.end; i++) {
-        drop_tables();
-        take_pages(SWAP_KB + FLUSH_EXTRA_KB);
-        drop_pages(SWAP_KB * 2);
-        take_own();
-        take_tables();
+        swap_pages();
+        refill();
+    }
+    // 잠그는 동안 다른 프로세스나 캐시가 내놓는 메모리는 한꺼번에 오지 않는다. 받은 것이 없는 바퀴가 두 번 이어질 때까지 다시 본다.
+    // 여기서는 바꿔 받기를 하지 않는다. 바꿔 받기는 받은 것보다 많이 놓으므로, 하면 스스로 놓은 것을 다시 받느라 끝나지 않는다.
+    // 받은 양이 REFILL_LEAST보다 적은 바퀴는 못 받은 것으로 센다. 빈 메모리의 숫자는 늘 조금씩 흔들리므로 숫자가 아니라 받은 양을 본다.
+    for (int dry = 0; dry < 2 && now_ms() < state.end;) {
+        sleep_ms(REFILL_PAUSE_MS);
+        const int got = refill();
+        dry = got >= REFILL_LEAST ? 0 : dry + 1;
+#ifdef WIPE_REPORT
+        report.rounds++;
+        report.tail_kb += (long)got * (FLUSH_CHUNK >> 10);
+#endif
     }
 }
 
@@ -400,6 +474,9 @@ static void wipe_maps(int pagemap, size_t page, int closed, const char *here) {
         int keep = 0;
         for (int i = 0; i < MAX_HELPERS; i++) keep |= state.helpers[i].stack >= from && state.helpers[i].stack < to;
         for (size_t i = 0; i < sizeof(mine) / sizeof(mine[0]); i++) keep |= mine[i] >= from && mine[i] < to;
+#ifdef WIPE_REPORT
+        keep |= (uintptr_t)&report >= from && (uintptr_t)&report < to;
+#endif
         // 장치나 다른 프로세스와 함께 쓰는 메모리는 건드리지 않는다. ART의 힙은 공유로 잡혀 있어도 이 앱만 쓴다.
         if (starts(name, "/dev/") && !starts(name, "/dev/ashmem")) keep = 1;
         if (mode[3] == 's' && (!contains(name, "dalvik") || contains(name, "zygote") || contains(name, "jit"))) keep = 1;
@@ -420,6 +497,10 @@ static void *wipe(void *unused) {
 
     on_signal(SIGALRM, SIG_DFL);
     alarm(LIMIT_SECONDS);
+#ifdef WIPE_REPORT
+    report.began = now_ms();
+    open_report();
+#endif
     const int crashes[] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT, SIGSYS, PARK_SIGNAL};
     for (size_t i = 0; i < sizeof(crashes) / sizeof(crashes[0]); i++) on_signal(crashes[i], park);
     state.page = page;
@@ -438,7 +519,13 @@ static void *wipe(void *unused) {
     wipe_maps(pagemap, page, 0, &here);
     wipe_maps(pagemap, page, 1, &here);
 
+#ifdef WIPE_REPORT
+    const long flush_began = now_ms();
+#endif
     flush_free();
+#ifdef WIPE_REPORT
+    write_report(flush_began);
+#endif
 #ifdef WIPE_HOLD
     for (;;) call(SYS_ppoll, 0, 0, 0, 0);
 #endif

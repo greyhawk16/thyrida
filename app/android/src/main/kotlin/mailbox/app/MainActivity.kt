@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.view.Choreographer
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,6 +27,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mailbox.app.ui.App
+import mailbox.app.ui.LockingPage
 import androidx.compose.ui.contentcapture.ContentCaptureManager as ComposeContentCapture
 
 class MailboxApp : Application() {
@@ -52,6 +54,10 @@ class MainActivity : ComponentActivity() {
     private val idle = Runnable { lock() }
 
     private var debugging by mutableStateOf(false)
+
+    /** 사용자가 잠그기 단추를 눌러 잠그는 중인지. 그동안에는 내용 없는 화면만 그린다. */
+    private var locking by mutableStateOf(false)
+    private val lockNow = Runnable { messenger.lock() }
 
     /** 아직 모르면 null. 그동안 아무것도 그리지 않는다. */
     private var rooted by mutableStateOf<Boolean?>(null)
@@ -89,11 +95,12 @@ class MainActivity : ComponentActivity() {
         for (name in DeviceCheck.DEBUGGING) contentResolver.registerContentObserver(Settings.Global.getUriFor(name), false, settings)
         lifecycleScope.launch { rooted = withContext(Dispatchers.IO) { DeviceCheck.rooted() } && !rootAccepted }
         setContent {
+            if (locking) return@setContent LockingPage()
             val rooted = rooted ?: return@setContent
             App(
                 messenger, debugging,
                 { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-                rooted, onAcceptRoot = { rootAccepted = true; this.rooted = false }, onQuit = ::lock, onDeleted = ::lock,
+                rooted, onAcceptRoot = { rootAccepted = true; this.rooted = false }, onQuit = ::lock, onDeleted = ::lock, onLock = ::lockByButton,
             )
         }
     }
@@ -160,6 +167,20 @@ class MainActivity : ComponentActivity() {
         messenger.lock()
     }
 
+    /**
+     * 사용자가 잠그기 단추를 눌렀다. 메모리를 덮는 동안에는 화면을 그리는 스레드도 서 있어서 마지막 화면이 굳은 채 보인다.
+     * 그래서 덮기 전에 내용 없는 화면을 한 번 그린다. 굳은 동안 대화가 화면에 남아 있지 않게 하는 것이기도 하다.
+     * 화면이 꺼지거나 앱을 떠나서 잠글 때는 그리지 않고 바로 덮는다([lock]). 그때가 폰을 빼앗기는 때다.
+     */
+    private fun lockByButton() {
+        if (locking) return
+        locking = true
+        // 그리지 못해도 이 시간이 지나면 덮는다. 그리기 신호가 오지 않을 수 있으므로 시계로 잰다.
+        timer.postDelayed(lockNow, LOCKING_MS)
+        // 다음 프레임이 이 화면을 그린다. 그다음 프레임이 시작되면 덮는다. 그 프레임이 화면에 실제로 나갔는지는 기다리지 않는다. 그리는 스레드가 한 프레임 안에 끝내지 못하면 앞의 화면이 굳는다.
+        Choreographer.getInstance().postFrameCallback { Choreographer.getInstance().postFrameCallback { lockNow.run() } }
+    }
+
     private companion object {
         /** 앱이 켜져 있는 동안만 기억한다. 화면을 돌리면 [MainActivity]가 새로 만들어진다. */
         var rootAccepted = false
@@ -168,5 +189,8 @@ class MainActivity : ComponentActivity() {
         var shown: MainActivity? = null
         val timer = Handler(Looper.getMainLooper())
         const val IDLE_MS = 5 * 60_000L
+
+        /** 잠그는 중 화면을 그리려고 기다리는 가장 긴 시간. */
+        const val LOCKING_MS = 100L
     }
 }

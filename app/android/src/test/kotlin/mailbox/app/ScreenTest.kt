@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mailbox.app.ui.App
 import mailbox.app.ui.LocalScanner
+import mailbox.app.ui.LockingPage
 import mailbox.app.ui.WideButton
 import mailbox.app.ui.decodePicture
 import mailbox.app.ui.findLinks
@@ -238,12 +239,15 @@ class ScreenTest {
         assertEquals(emptyList<Throwable>(), crashes)
     }
 
+    /** 잠그기 단추의 길. 없으면 앱의 기본값이다. */
+    private var onLock: (() -> Unit)? = null
+
     private fun start(offlineLimitMs: Long = 30_000) {
         messenger = Messenger(FakePlatform(), scope, offlineLimitMs = offlineLimitMs)
         compose.setContent {
             activity = LocalActivity.current!!
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger) }
+            CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger, onLock = onLock ?: messenger::lock) }
         }
     }
 
@@ -1124,7 +1128,7 @@ class ScreenTest {
         messenger = Messenger(FakePlatform(), scope)
         var debugging by mutableStateOf(true)
         compose.setContent {
-            CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger, debugging) }
+            CompositionLocalProvider(LocalScanner provides { found -> WideButton("시험용 카메라") { found(scanned) } }) { App(messenger, debugging, onLock = messenger::lock) }
         }
         see("언어 · Language")
         picture("32-language")
@@ -1997,7 +2001,7 @@ class ScreenTest {
     @Test
     fun debuggingBlocksEverything() {
         messenger = Messenger(FakePlatform(), scope)
-        compose.setContent { App(messenger, debugging = true) }
+        compose.setContent { App(messenger, debugging = true, onLock = messenger::lock) }
         see("USB 디버깅을 꺼 주세요")
         compose.onAllNodesWithText("서버 초대 QR", substring = true).assertCountEquals(0)
         picture("30-debugging")
@@ -2009,7 +2013,7 @@ class ScreenTest {
         var rooted by mutableStateOf(true)
         var quit = false
         compose.setContent {
-            CompositionLocalProvider(LocalScanner provides { }) { App(messenger, rooted = rooted, onAcceptRoot = { rooted = false }, onQuit = { quit = true }) }
+            CompositionLocalProvider(LocalScanner provides { }) { App(messenger, rooted = rooted, onAcceptRoot = { rooted = false }, onQuit = { quit = true }, onLock = messenger::lock) }
         }
         see("안전하지 않을 수")
         picture("31-rooted")
@@ -2017,6 +2021,26 @@ class ScreenTest {
         compose.runOnIdle { assertTrue(quit) }
         tap("위험을 알고 열기")
         see("서버 초대 QR")
+    }
+
+    /** 잠그기 단추는 화면이 준 길로 간다. 화면은 잠그는 중 화면을 먼저 그리고 잠근다. */
+    @Test
+    fun lockButtonGoesThroughTheScreen() {
+        var pressed = 0
+        onLock = { pressed++ }
+        joinAndOpen()
+        tap("잠그기")
+        compose.runOnIdle { assertEquals(1, pressed) }
+        assertFalse(exited)
+    }
+
+    /** 잠그는 중 화면에는 그 말만 있다. */
+    @Test
+    fun lockingPageShowsNothingElse() {
+        compose.setContent { LockingPage() }
+        see("잠그는 중이에요")
+        compose.onAllNodes(hasText("", substring = true)).assertCountEquals(1)
+        picture("locking")
     }
 
     @Test
