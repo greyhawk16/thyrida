@@ -2581,7 +2581,7 @@ class ScreenTest {
         messenger = first
         first.readInvite(ServerInvite("test", core.invite()).encode())
         compose.waitUntil(5_000) { first.stage.value is Stage.NewPassword }
-        first.setPassword(PASSWORD)
+        first.setPassword(PASSWORD.toCharArray())
         compose.waitUntil(15_000) { (first.stage.value as? Stage.Open)?.session?.view?.value?.online == true }
         assertEquals(emptyList<Throwable>(), crashes)
     }
