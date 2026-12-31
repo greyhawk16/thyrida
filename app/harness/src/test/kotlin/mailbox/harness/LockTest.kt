@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import mailbox.core.AccessRefused
 import mailbox.core.AtomicStateFile
 import mailbox.core.DeviceKeys
+import mailbox.core.Passwords
 import mailbox.core.Link
 import mailbox.core.LinkLost
 import mailbox.core.Lock
@@ -136,6 +137,21 @@ class LockTest {
     fun normalizesHangul() = runBlocking {
         lock.join()
         assertTrue(unlock(Normalizer.normalize(PASSWORD, Normalizer.Form.NFD)) is UnlockResult.Unlocked)
+    }
+
+    @Test
+    @DisplayName("숫자 비밀번호로 가입하고 연다. 전각 숫자로 친 것은 정규화하는 길로 가서, 정규화한 결과가 같을 때만 열린다")
+    fun digitPassword() = runBlocking {
+        val digits = "48291506"
+        val wide = "４８２９１５０６"
+        lock.join(invite(), digits.toCharArray())
+        assertTrue(unlock(digits) is UnlockResult.Unlocked)
+        assertTrue(unlock("48291507") is UnlockResult.Wrong)
+        assertEquals(Passwords.normalize(wide) == digits, unlock(wide) is UnlockResult.Unlocked)
+        // 전각 숫자로 정한 비밀번호도 같은 길로 열린다.
+        val other = testLock(world.dir, "wide") { dial() }
+        other.join(invite(), wide.toCharArray())
+        assertTrue(other.unlock(wide.toCharArray()) is UnlockResult.Unlocked)
     }
 
     @Test
