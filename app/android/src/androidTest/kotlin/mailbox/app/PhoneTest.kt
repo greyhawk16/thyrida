@@ -170,6 +170,8 @@ class PhoneTest {
         assertEquals(if (able) 3 else 2, phone.lock.version())
         phone.unlock()
         report("이 방법으로 잠금 풀기 전체: " + time(5) { phone.unlock() })
+        // 두 번 계산한 것이 한 번이라도 다르면 unlock이 던져서 시험이 실패한다.
+        report("이어서 30번 더 열기: " + time(30) { phone.unlock() })
     }
 
     @Test
