@@ -117,6 +117,8 @@ class KeyboardTest {
     @Test
     fun everyKeyIsOnTheBoardOnce() {
         for (target in listOf(phrase, password)) for (layer in Layer.entries) {
+            // 숫자판은 비밀번호 칸에서만 쓴다.
+            if (layer == Layer.DIGITS && target !== password) continue
             on(target, layer)
             repeat(50) {
                 if (target === password) {
@@ -278,7 +280,7 @@ class KeyboardTest {
     }
 
     /**
-     * 설정에서 끄면 비밀번호 칸은 보통 배열이고 판이 바뀌지 않는다. 글자는 여전히 배열에만 들어간다.
+     * 설정에서 끄면 비밀번호 칸의 글자와 기호는 보통 배열이고 판이 바뀌지 않는다. 숫자만 섞인다([digitsAreAlwaysMixed]). 글자는 여전히 배열에만 들어간다.
      * 켜고 끄는 것은 열려 있는 비밀번호 자판에 바로 적용되고, 다른 칸의 자판 섞기 단추와는 상관없다.
      */
     @Test
@@ -286,13 +288,15 @@ class KeyboardTest {
         PasswordKeys.mixed = false
         host.focus(password)
         assertFalse(host.mixed)
-        for (layer in Layer.entries) {
+        for (layer in listOf(Layer.HANGUL, Layer.LATIN)) {
             host.show(layer)
             assertEquals(layer.rows, host.rows)
             host.shift = true
             assertEquals(layer.shifted, host.rows)
         }
         host.show(Layer.LATIN)
+        // 숫자만 섞은 직후에도 제자리인 글자는 바로 받는다.
+        assertTrue(host.resting)
         host.type(0, 0)
         host.type(0, 0)
         host.space()
@@ -301,11 +305,11 @@ class KeyboardTest {
         assertEquals("••••", secret.dots.text.toString())
         assertEquals("", state.text.toString())
         assertFalse(host.mixed)
-        assertFalse(host.resting)
-        // 칸이 비워져도 섞지 않는다.
+        // 칸이 비워져도 글자는 섞지 않는다.
         secret.clear()
         assertFalse(host.mixed)
         assertEquals(Layer.LATIN.rows, host.rows)
+        rested()
 
         // 가입 화면의 스위치를 켜면 열려 있는 자판이 바로 섞인다.
         PasswordKeys.mixed = true
@@ -335,6 +339,144 @@ class KeyboardTest {
     }
 
     /** 자판을 닫았다 열거나, 다른 비밀번호 칸으로 옮기거나, 틀려서 칸이 비면 새 판이다. 옛 비밀번호와 새 비밀번호가 같은 판에서 쳐지지 않는다. */
+    /** 숫자판은 열 때, 칸을 옮길 때, 칸이 빌 때만 섞인다. 치는 동안은 그대로이고, 그려진 숫자가 들어간다. */
+    @Test
+    fun digitBoard() {
+        val pad = KeyboardHost.Target(secret.dots, Int.MAX_VALUE, multiline = false, secret = secret, digits = true) {}
+        var orders = 0
+        var last = ""
+        repeat(30) {
+            secret.clear()
+            host.show(Layer.HANGUL)
+            host.show(Layer.DIGITS)
+            host.focus(pad)
+            assertTrue(host.mixed)
+            rested()
+            val rows = host.rows
+            assertEquals(listOf(5, 5, 0), rows.map { it.length })
+            assertEquals("0123456789", board().toList().sorted().joinToString(""))
+            if (board() != last) orders++
+            last = board()
+            // 열네 자리를 치는 동안 판은 그대로다.
+            val before = host.board
+            val want = StringBuilder()
+            repeat(14) { i ->
+                val (row, at) = places()[(i * 7) % 10]
+                want.append(host.rows[row][at])
+                host.type(row, at, host.board)
+            }
+            assertEquals(want.toString(), String(secret.copy()))
+            assertEquals(rows, host.rows)
+            assertEquals(before, host.board)
+            assertFalse(host.resting)
+            // 글자판에 갔다 와도 그대로다.
+            host.show(Layer.LATIN)
+            host.show(Layer.DIGITS)
+            assertEquals(rows, host.rows)
+            host.focus(null)
+        }
+        assertTrue(orders > 25)
+        // 틀려서 칸이 비면 새 판이다.
+        host.focus(pad)
+        val seen = (1..20).map { secret.clear(); board() }.toSet()
+        assertTrue(seen.size > 15)
+        // 숫자판에서 돌아가는 글자판은 숫자판이 아니다.
+        assertEquals(Layer.LATIN, host.letters)
+        // 섞기를 꺼도 숫자판은 섞인다.
+        PasswordKeys.mixed = false
+        host.passwordKeys(false)
+        assertFalse(host.mixed)
+        val off = (1..20).map { secret.clear(); board() }.toSet()
+        assertTrue(off.size > 15)
+        assertTrue(off.all { it.toList().sorted().joinToString("") == "0123456789" })
+    }
+
+    /**
+     * 비밀번호 칸의 숫자 글쇠는 스위치를 꺼도 늘 섞인다. 숫자판은 열 개 모두, 기호판은 첫 줄의 숫자 열 자리끼리만.
+     * 글자, 기호, 띄어쓰기, 지우기는 제자리다. 열 때, 칸이 바뀌거나 비워질 때에만 바뀌고 판을 오가거나 윗글자를 눌러서는 바뀌지 않는다.
+     * 어느 판으로 여는지([KeyboardHost.Target.digits])와 상관없다. 비밀번호 칸이 아니면 숫자는 제자리다.
+     */
+    @Test
+    fun digitsAreAlwaysMixed() {
+        PasswordKeys.mixed = false
+        val digits = "1234567890"
+        val pads = mutableSetOf<String>()
+        val firsts = mutableSetOf<String>()
+        var differ = 0
+        repeat(30) {
+            host.focus(password)
+            assertFalse(host.mixed)
+            assertTrue(host.resting)
+            // 섞은 직후에 누른 글쇠는 받지 않는다.
+            host.show(Layer.SYMBOLS)
+            host.type(0, 0, host.board)
+            assertEquals("", typed())
+            rested()
+            val symbols = host.rows
+            assertEquals(digits.toList().sorted(), symbols[0].toList().sorted())
+            assertEquals(Layer.SYMBOLS.rows.drop(1), symbols.drop(1))
+            // 윗글자에서도 같은 숫자 줄이고, 기호는 제자리다.
+            host.shift = true
+            assertEquals(listOf(symbols[0]) + Layer.SYMBOLS.shifted.drop(1), host.rows)
+            host.shift = false
+            assertEquals(symbols, host.rows)
+            // 글자는 제자리다.
+            host.show(Layer.HANGUL)
+            assertEquals(Layer.HANGUL.rows, host.rows)
+            host.show(Layer.LATIN)
+            assertEquals(Layer.LATIN.rows, host.rows)
+            host.show(Layer.DIGITS)
+            val pad = board()
+            assertEquals(digits.toList().sorted(), pad.toList().sorted())
+            // 판을 오가도 두 판 모두 그대로다.
+            host.show(Layer.SYMBOLS)
+            assertEquals(symbols, host.rows)
+            host.show(Layer.DIGITS)
+            assertEquals(pad, board())
+            // 그려진 숫자가 들어가고, 치는 동안과 띄어쓰기 뒤에도 판은 그대로다.
+            host.show(Layer.SYMBOLS)
+            val before = host.board
+            for (at in 0 until 10) host.type(0, at, host.board)
+            host.space()
+            host.type(1, 0, host.board)
+            assertEquals(symbols[0] + " @", typed())
+            assertEquals(before, host.board)
+            assertEquals(symbols, host.rows)
+            pads += pad
+            firsts += symbols[0]
+            if (pad != symbols[0]) differ++
+            // 칸이 비워지면 둘 다 새 판이다.
+            secret.clear()
+            assertTrue(host.resting)
+            pads += host.also { it.show(Layer.DIGITS) }.let { board() }
+            host.focus(null)
+        }
+        assertTrue("$pads", pads.size > 40)
+        assertTrue("$firsts", firsts.size > 25)
+        assertTrue(differ > 25)
+        // 숫자판으로 여는 칸도 같다.
+        val pad = KeyboardHost.Target(secret.dots, Int.MAX_VALUE, multiline = false, secret = secret, digits = true) {}
+        assertTrue((1..20).map { host.focus(pad); host.show(Layer.SYMBOLS); host.rows[0] }.toSet().size > 15)
+        // 비밀번호 칸이 아니면 숫자는 제자리다.
+        for (target in listOf(phrase)) {
+            host.focus(target)
+            host.show(Layer.SYMBOLS)
+            assertEquals(Layer.SYMBOLS.rows, host.rows)
+            assertFalse(host.resting)
+        }
+        // 스위치를 켜면 판 전체를 섞고, 다시 끄면 숫자만 섞인 판으로 돌아온다.
+        host.focus(password)
+        PasswordKeys.mixed = true
+        host.passwordKeys(true)
+        assertTrue(host.mixed)
+        PasswordKeys.mixed = false
+        host.passwordKeys(false)
+        assertFalse(host.mixed)
+        host.show(Layer.SYMBOLS)
+        assertEquals(Layer.SYMBOLS.rows.drop(1), host.rows.drop(1))
+        assertEquals(digits.toList().sorted(), host.rows[0].toList().sorted())
+    }
+
     @Test
     fun passwordBoardChangesWhenTheFieldChangesOrIsWiped() {
         on(password, Layer.LATIN)

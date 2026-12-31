@@ -6,6 +6,8 @@ import mailbox.core.Passwords
 import mailbox.core.Passwords.Problem
 import mailbox.protocol.Words
 import mailbox.core.Phrase
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -77,6 +79,62 @@ class PasswordsTest {
             // 버리는 것이 많으면 뽑을 수 있는 비밀번호가 줄어든다.
             assertTrue(dropped < tries / 20)
         }
+    }
+
+    /** 숫자만으로 된 비밀번호는 6자리부터 받는다. 맞히기 쉬운 꼴은 거절한다. 글자가 섞인 비밀번호의 규칙은 그대로다. */
+    @Test
+    fun digitPasswords() {
+        assertEquals(6, Passwords.MIN_DIGITS)
+        for (ok in listOf("482915", "48291506", "7305918264", "60284917350284")) assertEquals(null, Passwords.check(ok), ok)
+        for (short in listOf("4", "48291")) assertEquals(Problem.TOO_FEW_DIGITS, Passwords.check(short), short)
+        // 서로 다른 숫자가 네 개는 되어야 한다. 글자가 섞인 비밀번호는 다섯 개 그대로다.
+        assertEquals(null, Passwords.check("482184"))
+        assertEquals(Problem.REPEATED, Passwords.check("ab12ab12"))
+        for (same in listOf("000000", "121212", "123123", "112233", "48484848", "482282")) assertEquals(Problem.FEW_DIFFERENT_DIGITS, Passwords.check(same), same)
+        // 하나씩 오르내린다. 9와 0도 이어진 것으로 본다.
+        for (steps in listOf("123456", "987654", "890123", "210987", "1234567890")) assertEquals(Problem.GUESSABLE_DIGITS, Passwords.check(steps), steps)
+        // 토막을 되풀이하거나 둘씩 늘어놓는다.
+        for (again in listOf("1234512345", "9081790817", "48294829", "1122334455", "90817263549081726354")) assertEquals(Problem.GUESSABLE_DIGITS, Passwords.check(again), again)
+        // 날짜로 읽힌다. 연월일, 월일연, 일월연. 네 자리 연도는 1900~2099다.
+        for (date in listOf("990312", "031299", "310899", "19990312", "03121999", "31082004", "20360229")) {
+            assertEquals(Problem.DATE_DIGITS, Passwords.check(date), date)
+        }
+        // 날짜가 못 되는 것은 받는다. 13월, 32일, 1899년.
+        for (notDate in listOf("481537", "18991345", "48133299")) assertEquals(null, Passwords.check(notDate), notDate)
+        // 연월로 읽히는 여섯 자리.
+        for (month in listOf("199812", "121998", "203607")) assertEquals(Problem.DATE_DIGITS, Passwords.check(month), month)
+        assertEquals(null, Passwords.check("189912"))
+        // 널리 쓰이는 숫자. 공개된 목록에서 가져온 것과 손으로 더한 것.
+        for (common in listOf("147258", "159753", "3141592653", "789456123", "123654", "147852369", "142536", "5201314", "123789", "2718281828")) {
+            assertEquals(Problem.COMMON_DIGITS, Passwords.check(common), common)
+        }
+        // 숫자 사이에 띄어쓰기가 있으면 숫자 비밀번호가 아니다. 숫자판에는 띄어쓰기가 없다.
+        assertEquals(Problem.DIGITS_ONLY, Passwords.check("4829 1506"))
+        // 전각 숫자는 같은 비밀번호다.
+        assertEquals("482915", Passwords.normalize("４８２９１５"))
+        assertEquals(null, Passwords.check("４８２９１５"))
+        assertEquals(Problem.GUESSABLE_DIGITS, Passwords.check("１２３４５６"))
+        assertTrue(Passwords.isDigits("482915".toCharArray()))
+        for (not in listOf("", "4829 15", "48291a", "４８２９１５")) assertFalse(Passwords.isDigits(not.toCharArray()), not)
+    }
+
+    /** 앱이 뽑는 숫자는 고른 자릿수이고 거절 규칙에 걸리지 않는다. */
+    @Test
+    fun suggestedDigits() {
+        assertEquals(14, Passwords.SUGGESTED_DIGITS)
+        assertEquals(14, Passwords.suggestDigits().length)
+        for (length in Passwords.MIN_DIGITS..Passwords.SUGGESTED_DIGITS) {
+            val drawn = List(2_000) { Passwords.suggestDigits(length) }
+            for (digits in drawn) {
+                assertEquals(length, digits.length)
+                assertTrue(digits.all { it in '0'..'9' })
+                assertEquals(null, Passwords.check(digits), digits)
+            }
+            // 같은 것만 나오지 않는다.
+            assertTrue(drawn.toSet().size > 1_900, "$length")
+        }
+        assertThrows(IllegalArgumentException::class.java) { Passwords.suggestDigits(5) }
+        assertThrows(IllegalArgumentException::class.java) { Passwords.suggestDigits(15) }
     }
 
     @Test
