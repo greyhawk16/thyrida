@@ -56,8 +56,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one. If a new one fails too, check that the app and the server are versions that work together.",
     "이 계정은 잠금을 풀 때 비밀번호에서 나온 값을 가려서 보안 칩에 맡겨요." to
         "When unlocking, this account hides the value made from the password before handing it to the security chip.",
-    "이 계정은 예전 계산으로 잠금을 풀어요. 가입할 때 이 폰의 보안 칩이 새 계산을 하지 못했어요." to
-        "This account unlocks with the earlier computation. When it joined, this phone's security chip could not do the new one.",
+    "이 계정은 예전 계산으로 잠금을 풀어요." to
+        "This account unlocks with the earlier computation.",
     "Thyrida는 ‘티리다’라고 읽어요." to
         "Thyrida is pronounced “tee-ree-da”.",
     "비밀번호가 달라요." to

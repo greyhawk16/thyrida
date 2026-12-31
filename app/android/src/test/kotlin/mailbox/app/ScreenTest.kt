@@ -164,8 +164,11 @@ class ScreenTest {
     /** 처음 설치한 폰은 null. */
     private var chosenLanguage: String? = "ko"
 
+    /** 이 폰의 칩이 키 합의를 하는지. 못 하면 예전 계산(잠금 version 2)으로 가입한다. */
+    private var chip = true
+
     private inner class FakePlatform : Platform {
-        private val soft = SoftKeys(dir.resolve("me.keys"))
+        private val soft = SoftKeys(dir.resolve("me.keys"), chip)
         private fun soft() = soft.also { keysFailure?.let { throw it } }
         override val keys = object : DeviceKeys by soft {
             override fun sign(data: ByteArray) = soft().sign(data)
@@ -300,6 +303,15 @@ class ScreenTest {
         compose.onNodeWithContentDescription("설정").performClick()
         see("값을 가려서 보안 칩에 맡겨요")
         compose.onAllNodesWithText("예전 계산으로", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun settingsTellTheOldComputation() {
+        chip = false
+        joinAndOpen()
+        compose.onNodeWithContentDescription("설정").performClick()
+        see("이 계정은 예전 계산으로 잠금을 풀어요.")
+        compose.onAllNodesWithText("보안 칩에 맡겨요", substring = true).assertCountEquals(0)
     }
 
     private fun joinAndOpen(offlineLimitMs: Long = 30_000) {
