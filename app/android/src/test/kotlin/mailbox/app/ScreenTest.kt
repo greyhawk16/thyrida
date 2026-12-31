@@ -28,6 +28,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -174,6 +175,11 @@ class ScreenTest {
         override val hash = PasswordHash { password, salt -> MessageDigest.getInstance("SHA-256").digest(salt + password) }
         override var language: String? = chosenLanguage
         override var alert = false
+        override var mixPasswordKeys: Boolean
+            get() = !Files.exists(dir.resolve("me.plain-keys"))
+            set(on) {
+                if (on) Files.deleteIfExists(dir.resolve("me.plain-keys")) else Files.write(dir.resolve("me.plain-keys"), ByteArray(0))
+            }
         override fun updateAlert() {
             alertUpdates += alert
         }
@@ -799,7 +805,8 @@ class ScreenTest {
 
         compose.onNodeWithContentDescription("뒤로").performClick()
         compose.onNodeWithContentDescription("설정").performClick()
-        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        // 설정의 첫 스위치는 비밀번호 자판 섞기다.
+        compose.onAllNodes(isToggleable())[1].performClick()
         compose.waitUntil(5_000) { (messenger.stage.value as Stage.Open).session.view.value.systemKeyboard }
         picture("19-settings")
         compose.onNodeWithContentDescription("뒤로").performClick()
@@ -816,7 +823,7 @@ class ScreenTest {
         val session = (messenger.stage.value as Stage.Open).session
         assertTrue(blocked())
         compose.onNodeWithContentDescription("설정").performClick()
-        val switch = compose.onAllNodes(isToggleable())[2]
+        val switch = compose.onAllNodes(isToggleable())[3]
         switch.performScrollTo().performClick()
         see("화면 캡처를 허용할까요?")
         assertFalse(session.view.value.capture)
@@ -1373,7 +1380,7 @@ class ScreenTest {
         compose.onNodeWithContentDescription("설정").performClick()
         val session = (messenger.stage.value as Stage.Open).session
         assertFalse(session.view.value.alert)
-        compose.onAllNodes(isToggleable())[1].performScrollTo().performClick()
+        compose.onAllNodes(isToggleable())[2].performScrollTo().performClick()
         compose.waitUntil(5_000) { alertUpdates.lastOrNull() == true }
         picture("28-alert")
         assertEquals(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, shadowOf(app).nextStartedActivity.action)
@@ -1583,6 +1590,91 @@ class ScreenTest {
         runBlocking { assertTrue(lock.unlock(PASSWORD.toCharArray()) is UnlockResult.Unlocked) }
     }
 
+    private val mixNote = "비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요."
+
+    private fun switchOf(title: String) = compose.onNode(isToggleable() and hasContentDescription(title))
+
+    /** 가입하며 비밀번호를 정하는 화면의 스위치는 누르는 즉시 열려 있는 자판에 적용되고, 가입한 뒤 잠금 화면이 따른다. */
+    @Test
+    fun passwordKeysChosenWhenJoining() {
+        start()
+        see("서버 초대 QR")
+        scanned = ServerInvite("test", core.invite()).encode()
+        tap("시험용 카메라")
+        see("비밀번호를 정해")
+        see("직접 정할 때는 띄어쓰기를 넣어야 자판 섞기가 제대로 들어요.")
+        // 처음에는 켜져 있다.
+        assertTrue(PasswordKeys.mixed)
+        field("비밀번호").performScrollTo().performClick()
+        see(mixNote)
+        // 켠 채로도 띄어쓰기는 아랫줄의 넓은 글쇠 그대로다.
+        compose.onNodeWithText("띄어쓰기").assertIsDisplayed()
+        picture("49-password-keys-choice")
+        switchOf("비밀번호 자판 섞기").performScrollTo().performClick()
+        gone(mixNote)
+        assertFalse(PasswordKeys.mixed)
+        // 끄면 보통 배열이다. 첫 줄이 늘 같은 차례다.
+        field("비밀번호").performScrollTo().performClick()
+        compose.waitForIdle()
+        val row = "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ".map { compose.onNodeWithContentDescription("$it").fetchSemanticsNode().boundsInRoot.left }
+        assertEquals(row.sorted(), row)
+        assertEquals(1, "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ".map { compose.onNodeWithContentDescription("$it").fetchSemanticsNode().boundsInRoot.top }.toSet().size)
+        typePassword("비밀번호", PASSWORD)
+        typePassword("한 번 더", PASSWORD)
+        compose.onNodeWithText("가입하기").performScrollTo().performClick()
+        see("아직 연결한 상대가 없어요")
+        // 앱을 껐다 켜면 잠금을 풀기 전에 읽는다.
+        PasswordKeys.mixed = true
+        val again = Messenger(FakePlatform(), scope)
+        assertFalse(PasswordKeys.mixed)
+        compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        again.tryPassword(PASSWORD.toCharArray())
+        compose.waitUntil(10_000) { again.stage.value is Stage.Open }
+    }
+
+    /** 설정에서 바꾼 값을 잠금 화면과 비밀번호를 바꾸는 화면이 따른다. 이 폰의 데이터를 지우면 처음 값으로 돌아간다. */
+    @Test
+    fun passwordKeysChangedInSettings() {
+        // 잠그면 앱이 끝난다. 가입은 화면 없이 해 두고, 화면은 잠긴 채로 연다.
+        val first = Messenger(FakePlatform(), scope)
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        val until = System.currentTimeMillis() + 10_000
+        while (first.stage.value !is Stage.NewPassword && System.currentTimeMillis() < until) Thread.sleep(20)
+        first.setPasswordKeysMixed(false)
+        first.setPassword(PASSWORD.toCharArray())
+        while (first.stage.value !is Stage.Open && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(first.stage.value is Stage.Open)
+        PasswordKeys.mixed = true
+
+        start()
+        see("잠겨 있어요")
+        field("비밀번호").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(mixNote).assertCountEquals(0)
+        typePassword("비밀번호", PASSWORD)
+        tap("열기")
+        see("아직 연결한 상대가 없어요")
+        uncovered()
+        compose.onNodeWithContentDescription("설정").performClick()
+        switchOf("비밀번호 자판 섞기").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertTrue(PasswordKeys.mixed)
+        assertTrue(FakePlatform().mixPasswordKeys)
+        compose.onNodeWithText("비밀번호 바꾸기").performScrollTo().performClick()
+        field("지금 비밀번호").performScrollTo().performClick()
+        see(mixNote)
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        switchOf("비밀번호 자판 섞기").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertFalse(FakePlatform().mixPasswordKeys)
+
+        // "이 폰의 데이터 지우기"는 이 파일도 지운다.
+        messenger.wipe()
+        compose.waitUntil(5_000) { messenger.stage.value is Stage.Join }
+        assertTrue(FakePlatform().mixPasswordKeys)
+        assertTrue(PasswordKeys.mixed)
+    }
+
     /** 틀리면 칸이 빈다. 다시 처음부터 쳐서 맞으면 열린다. */
     @Test
     fun wrongPasswordEmptiesTheField() {
@@ -1611,6 +1703,8 @@ class ScreenTest {
         val again = Messenger(FakePlatform(), scope)
         messenger = again
         compose.waitUntil(5_000) { again.stage.value is Stage.Locked }
+        again.setPasswordKeysMixed(false)
+        assertTrue(dir.toFile().list()!!.any { it == "me.plain-keys" })
         repeat(9) { i ->
             val before = again.stage.value
             again.tryPassword("틀린 비밀번호 $i".toCharArray())
@@ -1623,7 +1717,9 @@ class ScreenTest {
         }
         again.tryPassword("틀린 비밀번호".toCharArray())
         compose.waitUntil(5_000) { again.stage.value == Stage.Destroyed }
+        // 잠금 밖에 둔 설정 파일도 함께 지운다.
         assertTrue(dir.toFile().list()!!.none { it.startsWith("me.") })
+        assertTrue(PasswordKeys.mixed)
     }
 
     @Test

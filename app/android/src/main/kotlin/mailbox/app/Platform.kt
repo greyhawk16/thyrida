@@ -23,6 +23,12 @@ interface Platform {
     /** 새 메시지 알림을 켰는지. 잠긴 동안에도 알아야 하므로 언어처럼 암호화하지 않은 파일에 둔다. */
     var alert: Boolean
 
+    /**
+     * 비밀번호 자판을 섞는지. 잠금 화면이 알아야 하므로 암호화하지 않은 작은 파일에 둔다. 적은 적이 없으면 섞는다.
+     * 계정을 여는 데 쓰는 파일([state])에는 두지 않는다. 그 파일은 잘못 쓰면 계정을 잃는다.
+     */
+    var mixPasswordKeys: Boolean
+
     /** [alert]에 맞춰 알림을 기다리기 시작하거나 멈추고, 떠 있던 새 메시지 알림을 지운다. */
     fun updateAlert()
     fun openDatabase(key: ByteArray): Db
@@ -57,6 +63,14 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
             if (on) alertOn.createNewFile() else alertOn.delete()
         }
 
+    /** 끈 것만 파일로 남긴다. 파일이 없으면 켜진 것이다. */
+    private val plainKeys = File(dir, "plain-password-keys")
+    override var mixPasswordKeys: Boolean
+        get() = !plainKeys.exists()
+        set(on) {
+            if (on) plainKeys.delete() else plainKeys.createNewFile()
+        }
+
     override fun updateAlert() = AlertService.update(context, alert)
 
     /** 이 폰의 키와 데이터를 지운다. 순서는 [mailbox.core.Lock.wipe]와 같다. */
@@ -64,6 +78,7 @@ class AndroidPlatform(private val context: Context, override val guarded: Boolea
         keys.destroy()
         deleteDatabase()
         state.delete()
+        mixPasswordKeys = true
         alert = false
         updateAlert()
     }

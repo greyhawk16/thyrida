@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -18,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,14 +30,18 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import mailbox.app.Language
+import mailbox.app.PasswordKeys
 import mailbox.app.Session
 import mailbox.app.Stage
 import mailbox.app.View
@@ -95,11 +101,13 @@ private fun TypeServerPhrase(busy: Boolean, onPhrase: (ServerPhrase) -> Unit) {
 }
 
 @Composable
-fun NewPasswordPage(stage: Stage.NewPassword, onDone: (CharArray) -> Unit) = FocusPage(tr("비밀번호를 정해 주세요")) {
+fun NewPasswordPage(stage: Stage.NewPassword, onMixKeys: (Boolean) -> Unit, onDone: (CharArray) -> Unit) = FocusPage(tr("비밀번호를 정해 주세요")) {
     if (stage.invite == null) Note(tr("가입하다가 연결이 끊겼어요. 비밀번호를 다시 정하면 이어서 가입해요."))
     SuggestedPassword()
     Note(tr("잊으면 되찾을 방법이 없고, 10번 틀리면 모든 대화와 계정이 영구히 지워져요."))
     val typed = newPassword(tr("비밀번호"), !stage.busy)
+    // 누르는 즉시 위의 두 칸에 적용된다.
+    PasswordKeysChoice(onMixKeys)
     ErrorNote(stage.error)
     WideButton(if (stage.busy) tr("가입하는 중") else tr("가입하기"), !stage.busy && typed.filled) {
         // 가입하다 연결이 끊기면 같은 비밀번호로 다시 누를 수 있게 두 칸을 그대로 둔다. 가입이 끝나 이 화면이 사라질 때 덮는다.
@@ -152,8 +160,24 @@ private fun SuggestedPassword() {
     }
     Text(tr("이 단어들을 비밀번호로 쓰려면 외운 다음, 띄어쓰기까지 그대로 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 비밀번호를 직접 정해도 돼요."))
     // 비밀번호 자판은 띄어쓰기 뒤에만 판을 바꾼다. 띄어쓰기 없는 비밀번호는 통째로 한 판에서 쳐진다.
-    Note(tr("직접 정할 때는 띄어쓰기를 넣거나 제안된 단어를 쓰세요."))
+    Note(tr("직접 정할 때는 띄어쓰기를 넣어야 자판 섞기가 제대로 들어요. 제안된 단어를 쓰면 돼요."))
 }
+
+/**
+ * 비밀번호 자판을 섞을지 고른다. 가입하며 비밀번호를 정하는 화면과 설정에 둔다.
+ * 섞인 자판은 치기 힘들고, 틀리면 10번 가운데 하나를 쓴다. 끄면 누른 자리가 곧 글자다. 사용자가 고른다.
+ */
+@Composable
+fun PasswordKeysChoice(onChange: (Boolean) -> Unit) =
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(tr("비밀번호 자판 섞기"), style = MaterialTheme.typography.titleMedium)
+            Note(tr("켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 폰을 분석하는 사람이 남은 터치 기록으로 비밀번호를 알아낼 수 있어요."))
+        }
+        // 화면을 읽어 주는 기능이 어느 스위치인지 말하게 한다.
+        val title = tr("비밀번호 자판 섞기")
+        Switch(PasswordKeys.mixed, onChange, Modifier.semantics { contentDescription = title })
+    }
 
 /** 새 비밀번호를 받는 두 칸과 마지막으로 검사한 결과. */
 private class NewPassword {

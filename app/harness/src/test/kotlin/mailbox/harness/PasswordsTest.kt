@@ -54,6 +54,12 @@ class PasswordsTest {
     @Test
     fun suggestionsHaveManyLookAlikes() {
         assertEquals(1000L, Boards.MIN_ALIKE)
+        // 단어 넷은 서로 달라야 하므로 같은 모양이 또 나오면 남은 단어만 센다. 이 셋은 모양이 같은 단어가 셋뿐이다.
+        val triple = listOf("감수성", "금요일", "화요일")
+        assertEquals(1, triple.map(Boards::shape).toSet().size)
+        assertEquals(3L, Boards.alike(Words.KOREAN, triple.take(1)))
+        assertEquals(6L, Boards.alike(Words.KOREAN, triple))
+        assertEquals(276L, Boards.alike(Words.KOREAN, triple + "갈색"))
         val random = java.util.Random(11)
         for (words in Words.entries) {
             repeat(2_000) {

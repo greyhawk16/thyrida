@@ -69,6 +69,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import mailbox.app.Language
+import mailbox.app.PasswordKeys
 import mailbox.app.tr
 import mailbox.core.Hangul
 import java.security.SecureRandom
@@ -117,7 +118,7 @@ class KeyboardHost {
     private val random = SecureRandom()
 
     /**
-     * [secret]은 비밀번호 칸이다. 늘 섞고 끌 수 없으며, 띄어쓰기를 넣은 뒤에 판을 바꾼다. 한 단어는 한 판에서 친다.
+     * [secret]은 비밀번호 칸이다. 사용자가 설정에서 끄지 않았으면 섞고, 띄어쓰기를 넣은 뒤에 판을 바꾼다. 한 단어는 한 판에서 친다.
      * [each]는 단어 목록에서 뽑은 문구처럼 한 번 섞은 판으로는 지켜지지 않는 값을 넣는 칸이다. 글쇠를 넣을 때마다 다시 섞는다.
      * 나머지 칸은 켤 때 한 번만 섞는다.
      */
@@ -137,20 +138,32 @@ class KeyboardHost {
     internal val each get() = target?.each == true
 
     /**
-     * [next]에 글을 받는다. 비밀번호 칸은 늘 섞고, 나머지 칸은 꺼진 채로 연다.
+     * [next]에 글을 받는다. 비밀번호 칸은 사용자가 설정에서 끄지 않았으면 섞고, 나머지 칸은 꺼진 채로 연다.
      * 비밀번호 칸은 열 때마다, 다른 비밀번호 칸으로 옮길 때마다 새 판이다. 틀려서 칸이 비워질 때도 판을 바꾼다.
      */
     internal fun focus(next: Target?) {
         touched++
         target?.secret?.onWipe = null
         target = next
-        next?.secret?.onWipe = { if (target === next) mix(true) }
-        mix(next?.secret != null)
+        next?.secret?.onWipe = { if (target === next) mix(PasswordKeys.mixed) }
+        mix(next?.secret != null && PasswordKeys.mixed)
     }
 
-    /** 비밀번호 칸에서는 끌 수 없다. 칸이 점이라 틀린 글자가 보이지 않고, 좌표가 남으면 비밀번호가 통째로 나온다. */
+    /**
+     * 비밀번호 자판 섞기를 켜거나 껐다. 비밀번호 칸에 자판이 열려 있으면 바로 따른다.
+     * 가입하며 비밀번호를 정하는 화면에서는 스위치를 누르는 즉시 두 칸에 적용된다.
+     */
+    internal fun passwordKeys(mixed: Boolean) {
+        if (target?.secret != null && mixed != this.mixed) mix(mixed)
+    }
+
+    /** 비밀번호 칸에서는 띄어쓰기를 섞지 않는다. 자리가 바뀌면 찾기 힘들고, 계획의 계산은 처음부터 그 자리가 알려진 것으로 잡았다. */
+    internal val spaceFixed get() = target?.secret != null
+
+
+    /** 비밀번호 칸에서는 자판 위의 단추로 끌 수 없다. 설정에서 끈 사람만 섞지 않는다([PasswordKeys]). */
     internal fun mix(on: Boolean) {
-        if (!on && (!mixed || target?.secret != null)) return
+        if (!on && (!mixed || (target?.secret != null && PasswordKeys.mixed))) return
         mixed = on
         if (on) {
             // 글자판마다 판을 하나씩 만든다. 한 번 섞는 칸은 켜져 있는 동안 이 판들을 쓴다.
@@ -185,7 +198,8 @@ class KeyboardHost {
     private fun shuffle(of: Layer) {
         val order = orders[of.ordinal]
         for (i in order.indices) order[i] = i
-        for (i in order.lastIndex downTo 1) {
+        // 띄어쓰기는 마지막 칸이다. 비밀번호 칸에서는 그 칸을 빼고 섞는다.
+        for (i in (if (spaceFixed) order.lastIndex - 1 else order.lastIndex) downTo 1) {
             val j = random.nextInt(i + 1)
             val kept = order[i]
             order[i] = order[j]
@@ -208,6 +222,13 @@ class KeyboardHost {
             board
             val cells = if (shift) layer.shiftedCells else layer.cells
             val order = orders[layer.ordinal]
+            if (spaceFixed) {
+                // 띄어쓰기는 아랫줄의 제자리에 있다. 글자 글쇠만 섞어 보통 배열의 줄 길이대로 놓는다.
+                val all = String(CharArray(order.size - 1) { cells[order[it]] })
+                val first = layer.rows[0].length
+                val second = first + layer.rows[1].length
+                return listOf(all.substring(0, first), all.substring(first, second), all.substring(second))
+            }
             val all = String(CharArray(order.size) { cells[order[it]] })
             return listOf(all.substring(0, WIDE), all.substring(WIDE, 2 * WIDE), all.substring(2 * WIDE))
         }
@@ -229,9 +250,17 @@ class KeyboardHost {
         if (drawn != board || (mixed && resting)) return
         val c = rows[row].getOrNull(at) ?: return
         type(c)
-        // 비밀번호 칸은 띄어쓰기 뒤에 세 글자판을 함께 새로 섞는다. 단어 안에서는 판이 그대로라 같은 글자를 이어 쳐도 버려지지 않는다.
-        // 글자 수를 세어 섞지는 않는다. 판이 바뀐 횟수가 비밀번호 길이의 단서가 된다.
-        if (mixed && each) reshuffle() else if (target?.secret != null && c == ' ') mix(true)
+        if (mixed && each) reshuffle()
+    }
+
+    /**
+     * 아랫줄의 띄어쓰기 글쇠. 자리가 정해져 있어 판이 바뀐 직후에 눌러도 다른 글자가 들어가지 않으므로 쉬는 동안에도 받는다.
+     * 비밀번호 칸은 띄어쓰기 뒤에 세 글자판을 함께 새로 섞는다. 단어 안에서는 판이 그대로라 같은 글자를 이어 쳐도 버려지지 않는다.
+     * 글자 수를 세어 섞지는 않는다. 판이 바뀐 횟수가 비밀번호 길이의 단서가 된다.
+     */
+    internal fun space() {
+        type(' ')
+        if (mixed && target?.secret != null) mix(true)
     }
 
     internal fun type(c: Char) {
@@ -558,8 +587,11 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
             host.settle(drawn)
         }
     }
-    // 비밀번호 칸은 늘 섞으므로 단추가 없다.
-    if (target.secret != null) MixNote(tr("비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요.")) else MixSwitch(mixed, host.each) { host.switch(!mixed) }
+    // 비밀번호 칸에는 단추가 없다. 섞을지는 설정에서 고른다. 스위치를 누르면 열려 있는 자판이 바로 따른다.
+    val passwords = PasswordKeys.mixed
+    LaunchedEffect(passwords) { host.passwordKeys(passwords) }
+    if (target.secret == null) MixSwitch(mixed, host.each) { host.switch(!mixed) }
+    else if (mixed) MixNote(tr("비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요."))
     KeyRow {
         rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
     }
@@ -580,8 +612,8 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
             host.show(if (host.layer == Layer.SYMBOLS) host.letters else if (host.layer == Layer.HANGUL) Layer.LATIN else Layer.HANGUL)
         }
         Key(",") { host.type(',') }
-        // 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다.
-        if (!mixed) Key(tr("띄어쓰기"), 3f) { host.type(' ') }
+        // 섞는 동안에는 띄어쓰기가 위의 글쇠들 사이에 있다. 비밀번호 칸에서는 섞어도 제자리다.
+        if (!mixed || host.spaceFixed) Key(tr("띄어쓰기"), 3f) { host.space() }
         Key(".") { host.type('.') }
         Key("?") { host.type('?') }
         if (target.multiline) Key(tr("줄바꿈"), 1.5f) { host.type('\n') } else Key(tr("완료"), 1.5f) { target.onDone() }

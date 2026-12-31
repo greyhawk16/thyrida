@@ -5,10 +5,12 @@ import androidx.compose.foundation.text.input.clearText
 import mailbox.app.ui.KeyboardHost
 import mailbox.app.ui.Layer
 import mailbox.app.ui.Secret
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,6 +20,13 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = android.app.Application::class)
 class KeyboardTest {
+    /** 비밀번호 자판 섞기는 앱 전체의 값이다. 시험마다 처음 값(켜짐)으로 돌린다. */
+    @Before
+    @After
+    fun passwordKeysOn() {
+        PasswordKeys.mixed = true
+    }
+
     private val state = TextFieldState()
     private val host = KeyboardHost()
 
@@ -52,6 +61,11 @@ class KeyboardTest {
     }
 
     private fun press(c: Char) {
+        // 비밀번호 칸의 띄어쓰기는 판에 없고 아랫줄의 제자리에 있다.
+        if (c == ' ' && host.spaceFixed) {
+            host.space()
+            return rested()
+        }
         host.shift = c !in board()
         val (row, at) = places().first { (row, at) -> host.rows[row][at] == c }
         host.type(row, at, host.board)
@@ -104,11 +118,20 @@ class KeyboardTest {
         for (target in listOf(plain, phrase, password)) for (layer in Layer.entries) {
             on(target, layer)
             repeat(50) {
-                assertEquals(listOf(10, 10, layer.cells.length - 20), host.rows.map { it.length })
-                assertEquals(layer.cells.toList().sorted(), board().toList().sorted())
-                host.shift = true
-                assertEquals(layer.shiftedCells.toList().sorted(), board().toList().sorted())
-                host.type(0, 0)
+                if (target === password) {
+                    // 비밀번호 칸은 띄어쓰기를 섞지 않는다. 글자 글쇠만 보통 배열의 줄 길이대로 놓인다.
+                    assertEquals(layer.rows.map { it.length }, host.rows.map { it.length })
+                    assertEquals(layer.cells.filter { it != ' ' }.toList().sorted(), board().toList().sorted())
+                    host.shift = true
+                    assertEquals(layer.shiftedCells.filter { it != ' ' }.toList().sorted(), board().toList().sorted())
+                    host.space()
+                } else {
+                    assertEquals(listOf(10, 10, layer.cells.length - 20), host.rows.map { it.length })
+                    assertEquals(layer.cells.toList().sorted(), board().toList().sorted())
+                    host.shift = true
+                    assertEquals(layer.shiftedCells.toList().sorted(), board().toList().sorted())
+                    host.type(0, 0)
+                }
                 rested()
             }
         }
@@ -175,10 +198,8 @@ class KeyboardTest {
         return c
     }
 
-    private fun space() {
-        val (row, at) = places().first { (row, at) -> host.rows[row][at] == ' ' }
-        host.type(row, at, host.board)
-    }
+    /** 비밀번호 칸의 띄어쓰기는 아랫줄의 제자리에 있다. */
+    private fun space() = host.space()
 
     /**
      * 비밀번호 칸은 띄어쓰기를 넣은 뒤에만 판을 바꾼다. 단어 안에서 글자를 아무리 쳐도, 글자판을 오가도, 윗글자를 눌러도,
@@ -236,6 +257,80 @@ class KeyboardTest {
         }
         // 그려진 글자와 들어간 글자가 같다.
         assertEquals(expected.toString(), typed())
+    }
+
+    /** 비밀번호 칸의 띄어쓰기는 판이 바뀐 직후에 눌러도 들어간다. 자리가 정해져 있어 다른 글자가 들어갈 수 없다. */
+    @Test
+    fun passwordSpaceIsTakenWhileResting() {
+        on(password, Layer.LATIN)
+        val a = letter()
+        host.space()
+        assertTrue(host.resting)
+        host.space()
+        host.space()
+        letter()
+        rested()
+        val b = letter()
+        assertEquals("$a   $b", typed())
+        // 판에는 띄어쓰기가 없다.
+        assertFalse(boards().any { ' ' in it })
+    }
+
+    /**
+     * 설정에서 끄면 비밀번호 칸은 보통 배열이고 판이 바뀌지 않는다. 글자는 여전히 배열에만 들어간다.
+     * 켜고 끄는 것은 열려 있는 비밀번호 자판에 바로 적용되고, 다른 칸의 자판 섞기 단추와는 상관없다.
+     */
+    @Test
+    fun passwordKeysCanBeTurnedOff() {
+        PasswordKeys.mixed = false
+        host.focus(password)
+        assertFalse(host.mixed)
+        for (layer in Layer.entries) {
+            host.show(layer)
+            assertEquals(layer.rows, host.rows)
+            host.shift = true
+            assertEquals(layer.shifted, host.rows)
+        }
+        host.show(Layer.LATIN)
+        host.type(0, 0)
+        host.type(0, 0)
+        host.space()
+        host.type(0, 1)
+        assertEquals("qq w", typed())
+        assertEquals("••••", secret.dots.text.toString())
+        assertEquals("", state.text.toString())
+        assertFalse(host.mixed)
+        assertFalse(host.resting)
+        // 칸이 비워져도 섞지 않는다.
+        secret.clear()
+        assertFalse(host.mixed)
+        assertEquals(Layer.LATIN.rows, host.rows)
+
+        // 가입 화면의 스위치를 켜면 열려 있는 자판이 바로 섞인다.
+        PasswordKeys.mixed = true
+        host.passwordKeys(true)
+        assertTrue(host.mixed)
+        assertNotEquals(Layer.LATIN.rows, host.rows)
+        // 켜져 있으면 자판 위의 단추로는 끌 수 없다.
+        host.switch(false)
+        host.mix(false)
+        assertTrue(host.mixed)
+        PasswordKeys.mixed = false
+        host.passwordKeys(false)
+        assertFalse(host.mixed)
+        assertEquals(Layer.LATIN.rows, host.rows)
+
+        // 다른 칸의 자판 섞기 단추는 이 값을 따르지 않는다.
+        host.focus(plain)
+        host.passwordKeys(true)
+        assertFalse(host.mixed)
+        host.switch(true)
+        assertTrue(host.mixed)
+        host.passwordKeys(false)
+        assertTrue(host.mixed)
+        // 끈 채로 다른 비밀번호 칸으로 옮겨도 섞지 않는다.
+        host.focus(password)
+        assertFalse(host.mixed)
     }
 
     /** 자판을 닫았다 열거나, 다른 비밀번호 칸으로 옮기거나, 틀려서 칸이 비면 새 판이다. 옛 비밀번호와 새 비밀번호가 같은 판에서 쳐지지 않는다. */

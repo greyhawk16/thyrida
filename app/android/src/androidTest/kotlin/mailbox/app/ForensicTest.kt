@@ -67,7 +67,7 @@ class ForensicTest {
             press(field)
             delay(500)
             press("한/영")
-            // 비밀번호 자판은 글쇠마다 자리를 섞고, 섞은 직후에 누른 것은 버린다.
+            // 비밀번호 자판은 열 때와 칸을 옮길 때 자리를 섞고, 섞은 직후에 누른 것은 버린다.
             for (c in password) {
                 delay(400)
                 press("$c")
@@ -99,7 +99,7 @@ class ForensicTest {
             press(field)
             delay(500)
             press("한/영")
-            // 비밀번호 자판은 글쇠마다 자리를 섞고, 섞은 직후에 누른 것은 버린다.
+            // 비밀번호 자판은 열 때와 칸을 옮길 때 자리를 섞고, 섞은 직후에 누른 것은 버린다.
             for (c in typed) {
                 delay(400)
                 press("$c")

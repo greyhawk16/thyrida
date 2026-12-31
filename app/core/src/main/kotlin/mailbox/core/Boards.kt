@@ -36,9 +36,17 @@ object Boards {
 
     private val alike = Words.entries.associateWith { words -> lazy { words.list.groupingBy(::shape).eachCount() } }
 
-    /** [picked]와 누른 자리의 모양이 같은 단어 조합의 수. 단어 사이에서는 판이 바뀌므로 단어마다 센 것을 곱한다. */
+    /**
+     * [picked]와 누른 자리의 모양이 같은 단어 조합의 수. 단어 사이에서는 판이 바뀌므로 단어마다 센 것을 곱한다.
+     * 한 비밀번호의 단어는 서로 달라야 하므로([Passwords.check]), 같은 모양이 또 나오면 앞에서 쓴 단어만큼 뺀다.
+     */
     fun alike(words: Words, picked: List<String>): Long {
         val counts = alike.getValue(words).value
-        return picked.fold(1L) { all, word -> all * (counts[shape(word)] ?: 1) }
+        val used = HashMap<String, Int>()
+        return picked.fold(1L) { all, word ->
+            val shape = shape(word)
+            val before = used.merge(shape, 1, Int::plus)!! - 1
+            all * maxOf((counts[shape] ?: 1) - before, 1)
+        }
     }
 }
