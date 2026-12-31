@@ -164,7 +164,6 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
     val sender = rememberSending(typed)
     var attaching by remember { mutableStateOf(false) }
     val tooLong = text.toByteArray().size > Engine.MAX_TEXT
-    val mixing = rememberMixing()
     val transfer = view.transfer
     Box(Modifier.size(48.dp), Alignment.Center) {
         if (transfer != null) CircularProgressIndicator({ transfer }, Modifier.size(28.dp).semantics { contentDescription = tr("보내거나 받는 중") })
@@ -180,14 +179,10 @@ private fun Composer(view: View, session: Session, contact: Long, blocked: Boole
     }
     FilledIconButton({
         sending = true
-        val mark = mixing.mark()
         sender.pressed()
         session.send(contact, text) { stored ->
-            // 지우기 전에 단추가 다시 켜지면 같은 글을 또 보낼 수 있다. 섞기는 글을 지운 다음에 끈다.
-            if (stored) sender.stored(text) {
-                sending = false
-                mixing.sent(mark)
-            } else sending = false
+            // 지우기 전에 단추가 다시 켜지면 같은 글을 또 보낼 수 있다.
+            if (stored) sender.stored(text) { sending = false } else sending = false
         }
     }, Modifier.padding(bottom = 4.dp), enabled = !blocked && !sending && text.isNotBlank() && !tooLong) { Icon(painterResource(R.drawable.ic_send), tr("보내기")) }
 }
