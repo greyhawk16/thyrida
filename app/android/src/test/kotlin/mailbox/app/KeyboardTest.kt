@@ -30,7 +30,7 @@ class KeyboardTest {
     private val state = TextFieldState()
     private val host = KeyboardHost()
 
-    /** 대화나 이름 칸. 켜면 한 번만 섞는다. */
+    /** 대화나 이름 칸. 섞지 않는다. */
     private val plain = KeyboardHost.Target(state, Int.MAX_VALUE, multiline = true) {}
 
     /** 문구나 초대 코드 칸. 켜면 글쇠마다 섞는다. */
@@ -67,7 +67,7 @@ class KeyboardTest {
             return rested()
         }
         host.shift = c !in board()
-        // 줄 안에서만 섞는 칸의 띄어쓰기는 판에 없고 아랫줄의 제자리에 있다.
+        // 섞지 않는 칸의 띄어쓰기는 판에 없고 아랫줄의 제자리에 있다.
         val place = places().firstOrNull { (row, at) -> host.rows[row][at] == c }
         if (place == null && c == ' ') host.type(' ') else host.type(place!!.first, place.second, host.board)
         rested()
@@ -97,7 +97,7 @@ class KeyboardTest {
 
     @Test
     fun drawnKeyIsTypedKey() {
-        for (target in listOf(plain, phrase, password)) for (layer in Layer.entries) for (shift in listOf(false, true)) {
+        for (target in listOf(phrase, password)) for (layer in Layer.entries) for (shift in listOf(false, true)) {
             on(target, layer)
             repeat(20) {
                 for ((row, at) in places()) {
@@ -116,7 +116,7 @@ class KeyboardTest {
 
     @Test
     fun everyKeyIsOnTheBoardOnce() {
-        for (target in listOf(plain, phrase, password)) for (layer in Layer.entries) {
+        for (target in listOf(phrase, password)) for (layer in Layer.entries) {
             // 숫자판은 비밀번호 칸에서만 쓴다.
             if (layer == Layer.DIGITS && target !== password) continue
             on(target, layer)
@@ -128,12 +128,6 @@ class KeyboardTest {
                     host.shift = true
                     assertEquals(layer.shiftedCells.filter { it != ' ' }.toList().sorted(), board().toList().sorted())
                     host.space()
-                } else if (target === plain) {
-                    // 글쇠는 자기 줄을 떠나지 않는다. 띄어쓰기는 판에 없다.
-                    assertEquals(layer.rows.map { it.toList().sorted() }, host.rows.map { it.toList().sorted() })
-                    host.shift = true
-                    assertEquals(layer.shifted.map { it.toList().sorted() }, host.rows.map { it.toList().sorted() })
-                    host.type(0, 0)
                 } else {
                     assertEquals(listOf(10, 10, layer.cells.length - 20), host.rows.map { it.length })
                     assertEquals(layer.cells.toList().sorted(), board().toList().sorted())
@@ -148,7 +142,7 @@ class KeyboardTest {
 
     @Test
     fun shiftedKeyKeepsItsPlace() {
-        for (target in listOf(plain, phrase, password)) for (layer in Layer.entries) {
+        for (target in listOf(phrase, password)) for (layer in Layer.entries) {
             on(target, layer)
             repeat(50) {
                 val low = board()
@@ -332,7 +326,7 @@ class KeyboardTest {
         assertEquals(Layer.LATIN.rows, host.rows)
 
         // 다른 칸의 자판 섞기 단추는 이 값을 따르지 않는다.
-        host.focus(plain)
+        host.focus(phrase)
         host.passwordKeys(true)
         assertFalse(host.mixed)
         host.switch(true)
@@ -464,7 +458,7 @@ class KeyboardTest {
         val pad = KeyboardHost.Target(secret.dots, Int.MAX_VALUE, multiline = false, secret = secret, digits = true) {}
         assertTrue((1..20).map { host.focus(pad); host.show(Layer.SYMBOLS); host.rows[0] }.toSet().size > 15)
         // 비밀번호 칸이 아니면 숫자는 제자리다.
-        for (target in listOf(plain, phrase)) {
+        for (target in listOf(phrase)) {
             host.focus(target)
             host.show(Layer.SYMBOLS)
             assertEquals(Layer.SYMBOLS.rows, host.rows)
@@ -519,61 +513,34 @@ class KeyboardTest {
         assertFalse(host.resting)
     }
 
-    /**
-     * 대화 칸은 켤 때 한 번만, 줄 안에서만 섞는다. 글자판을 오가도 글자판마다 판 하나를 켜져 있는 동안 쓴다.
-     * 한 글을 치는 동안 판이 그대로이고, 끄고 다시 켜면(보낸 뒤, 칸을 옮긴 뒤, 자판을 다시 연 뒤가 모두 그렇다) 새 판이다.
-     */
+    /** 대화나 이름 칸에는 단추가 없고, 켜려고 해도 섞이지 않는다. 실제 폰에서 너무 느려서 뺐다. */
     @Test
-    fun plainFieldShufflesOnceWhenTurnedOn() {
-        on(plain, Layer.LATIN)
-        assertNotEquals(Layer.LATIN.rows.joinToString(""), board())
-        assertFalse(' ' in board())
-        // 모든 줄이 섞인다. 200번 켜면 줄마다 보통 순서와 다른 판이 나온다.
-        for (row in 0..2) assertTrue((1..200).any { host.switch(false); host.switch(true); host.rows[row] != Layer.LATIN.rows[row] })
-        // 윗글자는 아랫글자와 같은 자리다.
-        host.shift = true
-        val upper = host.rows
-        host.shift = false
-        assertEquals(upper.map { it.lowercase() }, host.rows)
-        rested()
-        val latin = board()
-        repeat(200) {
-            host.type(it % 3, it % 7, host.board)
-            // 넣은 뒤에 쉬지 않는다. 판이 그대로라 이어서 눌러도 보인 글자가 들어간다.
-            assertFalse(host.resting)
-            assertEquals(latin, board())
-        }
-        assertEquals(200, typed().length)
-        host.show(Layer.SYMBOLS)
-        val symbols = board()
-        assertNotEquals(Layer.SYMBOLS.cells, symbols)
-        host.show(Layer.HANGUL)
-        val hangul = board()
-        host.show(Layer.LATIN)
-        assertEquals(latin, board())
-        host.show(Layer.SYMBOLS)
-        assertEquals(symbols, board())
-        host.show(Layer.HANGUL)
-        assertEquals(hangul, board())
-        // 끄고 다시 켜면 새 판이다.
-        host.switch(false)
-        assertEquals(Layer.HANGUL.rows, host.rows)
-        host.switch(true)
-        assertTrue(host.resting)
-        assertNotEquals(hangul, board())
-        // 같은 판이 되풀이되지 않는다.
-        val boards = HashSet<String>()
-        repeat(200) {
-            host.switch(false)
+    fun plainFieldIsNeverShuffled() {
+        for (layer in Layer.entries) {
+            host.focus(plain)
+            host.show(layer)
+            val board = host.board
             host.switch(true)
-            boards += board()
+            assertFalse(host.mixed)
+            assertFalse(host.resting)
+            assertEquals(board, host.board)
+            assertEquals(layer.rows, host.rows)
+            state.clearText()
+            host.type(0, 0, host.board)
+            host.type(0, 0, host.board)
+            assertEquals("${layer.rows[0][0]}".repeat(2), typed())
+            assertEquals(layer.rows, host.rows)
         }
-        assertEquals(200, boards.size)
+        // 섞던 칸에서 옮겨 와도 꺼져 있다.
+        on(phrase)
+        host.focus(plain)
+        assertFalse(host.mixed)
+        assertEquals(Layer.HANGUL.rows, host.rows)
     }
 
     @Test
     fun otherKeysDoNotShuffle() {
-        for (target in listOf(plain, phrase, password)) {
+        for (target in listOf(phrase, password)) {
             on(target)
             val before = host.rows
             val board = host.board
@@ -587,7 +554,7 @@ class KeyboardTest {
 
     @Test
     fun pressOnAnOldBoardTypesNothing() {
-        for (target in listOf(plain, phrase)) {
+        for (target in listOf(phrase)) {
             wipe()
             on(target, Layer.LATIN)
             // 글자판을 바꾸면 글쇠의 그림이 통째로 바뀐다. 옛 그림을 보고 누른 글쇠는 버린다.
@@ -643,23 +610,11 @@ class KeyboardTest {
             assertTrue(host.resting)
             rested()
         }
-        // 한 번 섞는 칸은 켠 직후에만 쉰다.
-        wipe()
-        host.focus(plain)
-        host.show(Layer.LATIN)
-        host.switch(true)
-        assertTrue(host.resting)
-        host.type(0, 0, host.board)
-        assertEquals("", typed())
-        rested()
-        host.type(0, 0, host.board)
-        host.type(0, 0, host.board)
-        assertEquals(2, typed().length)
     }
 
     @Test
     fun pressAfterShiftFellBackTypesNothing() {
-        for (target in listOf(plain, phrase, password)) {
+        for (target in listOf(phrase, password)) {
             wipe()
             on(target, Layer.LATIN)
             host.shift = true
@@ -675,7 +630,7 @@ class KeyboardTest {
 
     @Test
     fun hangulJoinsOnAShuffledBoard() {
-        for (target in listOf(plain, phrase, password)) {
+        for (target in listOf(phrase, password)) {
             wipe()
             on(target)
             "ㄲㅗㅏㄱ ㅇㅣㅆㅇㅓ".forEach(::press)
@@ -685,7 +640,7 @@ class KeyboardTest {
 
     @Test
     fun turnsOffWhenTheFieldChangesOrCloses() {
-        for (target in listOf(plain, phrase)) {
+        for (target in listOf(phrase)) {
             on(target)
             assertTrue(host.mixed)
             host.focus(null)
@@ -709,7 +664,6 @@ class KeyboardTest {
         // 끌 수 없다.
         host.mix(false)
         host.switch(false)
-        host.sent(host.touched)
         assertTrue(host.mixed)
         rested()
         for (layer in Layer.entries) {
@@ -729,43 +683,6 @@ class KeyboardTest {
         assertEquals(0, again.length)
         host.focus(plain)
         assertFalse(host.mixed)
-    }
-
-    @Test
-    fun sendingTurnsItOffOnlyIfUntouchedSince() {
-        on(plain, Layer.LATIN)
-        host.type(0, 0, host.board)
-        // 보내기를 누르고, 아무것도 만지지 않은 채 답이 온다.
-        var mark = host.touched
-        host.sent(mark)
-        assertFalse(host.mixed)
-
-        // 답이 오기 전에 다음 글을 위해 다시 켰다.
-        host.switch(true)
-        rested()
-        mark = host.touched
-        host.switch(false)
-        host.switch(true)
-        host.sent(mark)
-        assertTrue(host.mixed)
-
-        // 답이 오기 전에 새로 치기 시작했거나 지웠다.
-        rested()
-        mark = host.touched
-        host.type(0, 0, host.board)
-        host.sent(mark)
-        assertTrue(host.mixed)
-        mark = host.touched
-        host.erase()
-        host.sent(mark)
-        assertTrue(host.mixed)
-
-        // 다른 칸으로 옮겨 켰다. 앞 칸의 답은 이 칸의 것을 끄지 않는다.
-        mark = host.touched
-        host.focus(KeyboardHost.Target(TextFieldState(), Int.MAX_VALUE, multiline = true) {})
-        host.switch(true)
-        host.sent(mark)
-        assertTrue(host.mixed)
     }
 
     private fun arrayOf(secret: Secret, name: String = "chars") =
