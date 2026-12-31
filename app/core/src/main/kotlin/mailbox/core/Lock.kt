@@ -1,5 +1,6 @@
 package mailbox.core
 
+import kotlinx.coroutines.delay
 import mailbox.protocol.ByteReader
 import mailbox.protocol.ByteWriter
 import mailbox.protocol.Id
@@ -41,6 +42,8 @@ class Access internal constructor(
     private val lock: Lock,
     @Volatile private var entry: Entry,
     master: ByteArray,
+    /** 이 계정이 가입할 때 정한 계산 방법. 3이면 값을 가려서 칩에 맡긴다([Blind]). */
+    val version: Int,
 ) {
     /** 비밀번호 하나로 들어오는 길. [wrapped]는 그 비밀번호와 서버 조각으로 잠근 마스터 키다. */
     internal class Entry(val verifier: Secret, val wrapped: ByteArray)
@@ -187,11 +190,14 @@ sealed interface UnlockResult {
  *
  * ```
  * A = Argon2id(비밀번호, 폰의 솔트)
- * M = HMAC(HKDF(A))                 보안 칩 안에서 계산
+ * M = x(k·점(A))                    k는 보안 칩 안의 키. A를 난수로 가려서 맡긴다 ([Blind])
  * B = HKDF(A + M)
  * 확인용 값 = HKDF(B)               서버에는 그 해시만 남는다
  * 마스터 키 = 해제(HKDF(B + 서버 조각))
  * ```
+ *
+ * 위는 version 3이다. 키 합의를 칩 안에서 하지 못하는 폰은 version 2로 가입하고, M = HMAC(HKDF(A))를 칩 안에서 계산한다.
+ * 어느 쪽인지는 가입할 때 한 번 정해 저장하고 그 뒤로는 바꾸지 않는다.
  *
  * 비밀번호를 바꾸면 마스터 키는 그대로 두고, 폰이 새로 뽑은 서버 조각과 새 비밀번호로 다시 잠근다.
  * 폰에 예전 것과 새것을 함께 저장하고, 서버의 조각을 한 번에 바꾼 다음, 폰에서 예전 것을 지운다.
@@ -242,28 +248,68 @@ class Lock(
     /** JOINING이면 가입 도중에 끊긴 것이다. [resumeJoin]으로 잇는다. */
     fun state(): State = load()?.state ?: State.NEW
 
+    /** 가입할 때 정한 계산 방법. 가입 전이면 null. [stretch]를 본다. */
+    fun version(): Int? = load()?.version
+
+    /**
+     * 새 계산(version 3)을 이 폰에서 쓸 수 있는지, 쓰기 전에 확인한다.
+     * 칩 안에 키 합의용 키가 만들어지고([DeviceKeys.createAgreement]), 같은 값을 서로 다른 난수로 두 번 가려 맡긴 결과가 같아야 한다.
+     * 아니면 그 키를 지우고 version 2로 가입한다.
+     *
+     * 폰이 못 한다고 알리거나([DeviceKeys.createAgreement]가 false) 두 결과가 다르면 바로 내려간다.
+     * 칩이 답하지 않으면([KeysBusy]) 잠깐 쉬었다가 한 번 더 해 보고, 그래도 안 되면 내려간다.
+     * 키 저장소는 이미 여러 번 다시 해 본 뒤에 그것을 던진다. 끝까지 던지기만 하면 키는 만들어지는데 키 합의가 늘 실패하는 폰은 영영 가입하지 못한다.
+     */
+    private suspend fun blindable(): Boolean {
+        if (!keys.createAgreement()) return false
+        val probe = randomBytes(Blind.SIZE)
+        for (last in listOf(false, true)) {
+            try {
+                Blind.twice(probe, keys::agree).fill(0)
+                return true
+            } catch (_: BlindFailed) {
+                break
+            } catch (_: KeysBusy) {
+                if (!last) delay(BUSY_PAUSE)
+            }
+        }
+        keys.destroyAgreement()
+        return false
+    }
+
     /**
      * 초대로 가입하고 비밀번호를 정한다. 끝나면 [unlock]으로 연다.
      * @throws AccessRefused 초대가 잘못됐거나 만료됐으면
      * @throws LinkLost 끊기면. [resumeJoin]으로 이어서 한다.
      */
     suspend fun join(invite: ServerInvite, password: CharArray) {
-        require(Passwords.check(String(password)) == null) { "weak password" }
+        require(Passwords.check(password) == null) { "weak password" }
         check(state() == State.NEW) { "already joined" }
         // 이전에 끝까지 지우지 못한 키가 있어도 새로 시작한다.
         keys.destroy()
         deleteDatabase()
         keys.create()
-        save(Saved(VERSION, State.JOINING, invite.url, randomBytes(16), invite.secret, ByteArray(0), ByteArray(0)))
+        // 계산 방법은 여기서 한 번 정해 적는다. [resumeJoin]과 [unlock]은 적힌 것만 따른다.
+        val version = if (blindable()) VERSION else HMAC_VERSION
+        save(Saved(version, State.JOINING, invite.url, randomBytes(16), invite.secret, ByteArray(0), ByteArray(0)))
         resumeJoin(password)
     }
 
     /** 비밀번호가 앞서 넣은 것과 달라도 된다. 아직 아무것도 잠그지 않았다. */
     suspend fun resumeJoin(password: CharArray) {
-        require(Passwords.check(String(password)) == null) { "weak password" }
-        val s = load()!!
+        require(Passwords.check(password) == null) { "weak password" }
+        var s = load()!!
         check(s.state == State.JOINING)
-        val b = stretch(password, s)
+        val b = try {
+            stretch(password, s)
+        } catch (_: BlindFailed) {
+            // 새 계산이 어긋났다. 아직 아무것도 잠그지 않았으므로 예전 계산으로 고쳐 적고 처음부터 다시 한다.
+            // 먼저 적는다. 키부터 지우면 그 사이에 꺼졌을 때 새 계산이라고 적혀 있는데 키가 없다.
+            s = Saved(HMAC_VERSION, s.state, s.url, s.salt, s.invite, s.member, s.wrapped)
+            save(s)
+            keys.destroyAgreement()
+            stretch(password, s)
+        }
         val verifier = derive(b, "verifier")
         try {
             val res = using(s.url) { link ->
@@ -331,7 +377,7 @@ class Lock(
                 } ?: throw AccessRefused()
                 if (s.next != null) keepOnly(wrapped)
                 val entry = Access.Entry(Secret(verifier.copyOf()), wrapped)
-                UnlockResult.Unlocked(Access(s.url, member, keys, this, entry, master)).also { master.fill(0) }
+                UnlockResult.Unlocked(Access(s.url, member, keys, this, entry, master, s.version)).also { master.fill(0) }
             }
             is Response.WrongPassword -> UnlockResult.Wrong(res.remaining, res.waitSeconds, changing = s.next != null)
             is Response.TooSoon -> UnlockResult.Wait(res.waitSeconds)
@@ -352,7 +398,7 @@ class Lock(
 
     /** 지금 쓰는 [current] 옆에 새 비밀번호로 잠근 [master]를 저장하고, 저장한 것이 열리는지 처음부터 다시 계산해 본다. */
     internal fun addEntry(member: Id, current: Access.Entry, password: CharArray, share: ByteArray, master: ByteArray): Access.Entry {
-        require(Passwords.check(String(password)) == null) { "weak password" }
+        require(Passwords.check(password) == null) { "weak password" }
         // 같으면 두 확인용 값도 같아 서버가 바꿨는지 가릴 수 없고, 맞는 쪽을 지울 수 있다.
         require(!current.verifier.use { matches(password, it) }) { "same password" }
         val before = load()!!
@@ -417,17 +463,20 @@ class Lock(
     /**
      * 비밀번호와 이 폰의 키를 모두 알아야 나오는 값.
      *
-     * HMAC은 폰의 키 저장소 프로세스를 거치고, 넣은 값과 나온 값이 그 메모리에 남을 수 있다. 앱은 그것을 지우지 못한다.
-     * 그래서 Argon2id의 결과 a는 해시만 보내고, 돌아온 값에 a를 다시 섞는다. 거기 남은 것만으로는 이 값을 만들 수 없다.
+     * 칩에 맡기는 계산은 폰의 키 저장소 프로세스를 거치고, 넣은 값과 나온 값이 그 메모리에 남을 수 있다. 앱은 그것을 지우지 못한다.
+     *
+     * 버전 3은 Argon2id의 결과 a를 매번 새 난수로 가려서 맡긴다([Blind]). 저장소를 지나는 것은 a와 무관한 점 둘뿐이다.
+     * 서로 다른 난수로 두 번 계산해 같을 때만 쓴다. 다르면 [BlindFailed]이고 서버에는 아무것도 보내지 않는다.
+     * 버전 2는 a의 해시를 HMAC에 넣고, 돌아온 값에 a를 다시 섞는다. 거기 남은 둘과 솔트가 있으면 비밀번호 추측을 가려 볼 수 있다.
      * 버전 1은 그대로 주고받았다.
      */
     private fun stretch(password: CharArray, s: Saved): ByteArray {
-        val bytes = Passwords.normalize(String(password)).toByteArray()
+        val bytes = Passwords.bytes(password)
         val a = hash.argon2id(bytes, s.salt)
         bytes.fill(0)
         try {
             if (s.version == 1) return keys.hmac(a)
-            val mac = keys.hmac(derive(a, "keystore"))
+            val mac = if (s.version == HMAC_VERSION) keys.hmac(derive(a, "keystore")) else Blind.twice(a, keys::agree)
             val both = a + mac
             mac.fill(0)
             return derive(both, "device").also { both.fill(0) }
@@ -438,6 +487,13 @@ class Lock(
 
     companion object {
         private const val RETRIES = 3
-        private const val VERSION = 2
+        /** 가입할 때 고를 수 있는 가장 새 계산. */
+        private const val VERSION = 3
+
+        /** 가입할 때 칩이 답하지 않으면 이만큼 쉬었다가 한 번 더 해 본다. */
+        private const val BUSY_PAUSE = 2_000L
+
+        /** 키 합의를 칩 안에서 하지 못하는 폰이 쓰는 계산. */
+        private const val HMAC_VERSION = 2
     }
 }

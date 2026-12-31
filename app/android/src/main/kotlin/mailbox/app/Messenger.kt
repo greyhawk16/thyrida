@@ -15,6 +15,7 @@ import mailbox.core.KeysGone
 import mailbox.core.LinkListener
 import mailbox.core.LinkLost
 import mailbox.core.Lock
+import mailbox.core.Passwords
 import mailbox.core.UnlockResult
 import mailbox.core.meet
 import mailbox.protocol.Id
@@ -55,6 +56,12 @@ class Messenger(
 ) {
     init {
         Language.current = Language.of(platform.language)
+        PasswordKeys.load(platform)
+    }
+
+    /** 가입하며 비밀번호를 정하는 화면에서 바꾼다. 잠금 화면도 따르므로 암호화하지 않은 파일에 둔다. */
+    fun setPasswordKeysMixed(on: Boolean) {
+        PasswordKeys.setMixed(platform, on)
     }
 
     /** 언어는 비밀번호를 묻는 화면에서도 필요하므로 암호화하지 않은 파일에 둔다. */
@@ -122,19 +129,22 @@ class Messenger(
         }
     }
 
-    fun setPassword(password: String) {
-        val stage = current.value as? Stage.NewPassword ?: return
-        if (stage.busy) return
+    /**
+     * [password]는 화면이 넘긴 배열이다. 가입과 잠금 풀기에 두 번 쓰고, 둘째가 끝난 뒤에 덮는다.
+     * 열쇠는 다른 스레드가 만든다. 먼저 덮으면 0으로 찬 비밀번호로 가입되거나 그것이 서버로 간다.
+     */
+    fun setPassword(password: CharArray) {
+        val stage = current.value as? Stage.NewPassword
+        if (stage == null || stage.busy || password.all { it.isWhitespace() }) return password.fill(NONE)
         current.value = stage.copy(busy = true, error = null)
         scope.launch {
             try {
                 withContext(io) {
-                    val chars = password.toCharArray()
-                    if (stage.invite != null) lock.join(stage.invite, chars) else lock.resumeJoin(chars)
+                    if (stage.invite != null) lock.join(stage.invite, password) else lock.resumeJoin(password)
                 }
                 unlock(password)
             } catch (_: AccessRefused) {
-                current.value = Stage.Join(tr("이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요."))
+                current.value = Stage.Join(tr("이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요. 새 초대도 안 되면 앱과 서버가 서로 맞는 버전인지 확인해 주세요."))
             } catch (_: LinkLost) {
                 // 폰에는 이미 가입 중이라고 적혀 있으므로 초대를 다시 읽지 않고 잇는다.
                 current.value = Stage.NewPassword(null, error = NO_SERVER)
@@ -144,20 +154,39 @@ class Messenger(
                 current.value = Stage.NewPassword(stage.invite.takeUnless { joining }, error = KEYS_BUSY)
             } catch (_: KeysGone) {
                 current.value = Stage.Unusable(NO_KEYS)
+            } finally {
+                password.fill(NONE)
             }
         }
     }
 
-    fun tryPassword(password: String) {
-        val stage = current.value as? Stage.Locked ?: return
-        if (stage.busy || SystemClock.elapsedRealtime() < stage.waitUntil) return
-        scope.launch { unlock(password) }
+    /**
+     * [password]는 열쇠를 다 만든 뒤에 덮는다.
+     * 바쁘다는 표시는 여기서 바로 켠다. 화면이 다시 그려지기 전에 단추가 두 번 눌리면 둘째에는 칸이 이미 비어 있고,
+     * 그것을 시도하면 틀린 횟수를 하나 쓴다. 빈 비밀번호는 시도하지 않는다.
+     */
+    fun tryPassword(password: CharArray) {
+        val stage = current.value as? Stage.Locked
+        if (stage == null || stage.busy || SystemClock.elapsedRealtime() < stage.waitUntil || password.all { it.isWhitespace() }) {
+            return password.fill(NONE)
+        }
+        current.value = Stage.Locked(busy = true)
+        scope.launch {
+            try {
+                unlock(password)
+            } finally {
+                password.fill(NONE)
+            }
+        }
     }
 
-    private suspend fun unlock(password: String) {
+    /** [password]는 부른 쪽이 덮는다. */
+    private suspend fun unlock(password: CharArray) {
         current.value = Stage.Locked(busy = true)
+        // 배열은 열쇠를 만든 뒤에 덮이므로 먼저 본다. 맞았을 때만 적는다.
+        val digits = Passwords.isDigits(password)
         val result = try {
-            withContext(io) { lock.unlock(password.toCharArray()) }
+            withContext(io) { lock.unlock(password) }
         } catch (_: LinkLost) {
             current.value = Stage.Locked(error = NO_SERVER)
             return
@@ -169,7 +198,10 @@ class Messenger(
             return
         }
         current.value = when (result) {
-            is UnlockResult.Unlocked -> Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs) })
+            is UnlockResult.Unlocked -> {
+                PasswordKeys.setDigits(platform, digits)
+                Stage.Open(withContext(io) { Session(platform, result.access, scope, io, offlineLimitMs) })
+            }
             is UnlockResult.Wrong -> Stage.Locked(
                 error = wrong(result.remaining) + if (result.changing) " " + tr("비밀번호를 바꾸다가 끊겼어요. 예전 비밀번호와 새 비밀번호 가운데 하나로 열려요.") else "",
                 waitUntil = after(result.waitSeconds),
@@ -203,7 +235,10 @@ class Messenger(
         }
     }
 
+    /** 계정이 지워졌다. 잠금 밖에 둔 설정도 처음으로 돌린다. */
     private fun stopAlert() {
+        setPasswordKeysMixed(true)
+        PasswordKeys.setDigits(platform, false)
         platform.alert = false
         platform.updateAlert()
     }
@@ -219,6 +254,7 @@ class Messenger(
     }
 
     private companion object {
+        const val NONE = '\u0000'
         const val COUNT_FROM = 5
         val NO_SERVER get() = tr("서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.")
     }

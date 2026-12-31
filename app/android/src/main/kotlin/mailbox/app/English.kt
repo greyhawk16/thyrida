@@ -52,8 +52,12 @@ internal val ENGLISH_TEXTS = mapOf(
         "On this phone's Android, the app cannot erase memory as soon as it stops using it. Memory is still erased when the app locks, but pieces of messages are more likely to remain on the phone.",
     "서버 초대가 아니에요. 서버를 운영하는 사람에게 받은 QR인지 확인해 주세요." to
         "This is not a server invite. Make sure you got this QR code from the person who runs the server.",
-    "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요." to
-        "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one.",
+    "이 초대는 쓸 수 없어요. 이미 썼거나 24시간이 지났으면 새 초대를 받아 주세요. 새 초대도 안 되면 앱과 서버가 서로 맞는 버전인지 확인해 주세요." to
+        "This invite does not work. If it was already used or is more than 24 hours old, ask for a new one. If a new one fails too, check that the app and the server are versions that work together.",
+    "이 계정은 잠금을 풀 때 비밀번호에서 나온 값을 가려서 보안 칩에 맡겨요." to
+        "When unlocking, this account hides the value made from the password before handing it to the security chip.",
+    "이 계정은 예전 계산으로 잠금을 풀어요." to
+        "This account unlocks with the earlier computation.",
     "Thyrida는 ‘티리다’라고 읽어요." to
         "Thyrida is pronounced “tee-ree-da”.",
     "비밀번호가 달라요." to
@@ -98,8 +102,6 @@ internal val ENGLISH_TEXTS = mapOf(
         "Join",
     "{0}자 이상이어야 해요." to
         "Use at least {0} characters.",
-    "숫자만으로는 정할 수 없어요." to
-        "Do not use only digits.",
     "같은 글자가 너무 많아요." to
         "Too many repeated characters.",
     "서로 다른 단어가 {0}개 이상이어야 해요." to
@@ -306,6 +308,62 @@ internal val ENGLISH_TEXTS = mapOf(
         "Use phone keyboard in chats",
     "폰의 키보드 앱에는 친 글이 잠근 뒤에도 남을 수 있고, 이 앱이 지울 수 없어요. 비밀번호와 상대 이름은 켜도 앱 안의 키보드로 넣어요." to
         "What you type can stay in the phone's keyboard app even after locking, and this app cannot erase it. Passwords and contact names always use the in-app keyboard.",
+    "앱 안의 키보드로 쳐도, 대화와 이름 칸에 친 글은 폰을 분석하면 되살릴 수 있어요. 폰이 누른 자리를 기억하고, 이 앱이 지울 수 없기 때문이에요. 초대 코드와 문구를 넣는 칸에서는 키보드 위의 '자판 섞기'를 켜면 글쇠의 자리가 바뀌어요." to
+        "Even with the in-app keyboard, what you type in chats and name fields can be recovered by analysing the phone. The phone remembers where you pressed, and this app cannot erase that. In the fields for invite codes and phrases, 'Shuffle keys' above the keyboard moves the keys around.",
+    "비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요." to
+        "Password keys. They move after every space.",
+    "직접 정할 때는 띄어쓰기를 넣어야 자판 섞기가 제대로 들어요. 제안된 단어를 쓰면 돼요." to
+        "If you make your own, it needs spaces for the shuffling to work well. The suggested words are fine.",
+    "비밀번호 자판 섞기" to
+        "Shuffle password keys",
+    "켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 누른 자리가 폰에 남아 비밀번호가 드러날 수 있어요. 비밀번호의 숫자는 이 설정과 상관없이 늘 섞여요." to
+        "When on, the letters move and typing is slower. When off, the places you pressed stay on the phone and can reveal the password. The digits of a password are always shuffled, whatever this setting is.",
+    "비밀번호의 숫자는 늘 자리가 섞여 있어요." to
+        "The digits of a password are always shuffled.",
+    "단어로" to
+        "Words",
+    "숫자로" to
+        "Digits",
+    "짧게" to
+        "Shorter",
+    "길게" to
+        "Longer",
+    "{0}자리" to
+        "{0} digits",
+    "다른 숫자 보기" to
+        "Show another number",
+    "이 숫자를 비밀번호로 쓰려면 외운 다음, 띄어쓰기 없이 아래 두 칸에 입력하세요. 앱을 열 때마다 입력하게 돼요. 다른 숫자를 직접 정해도 돼요." to
+        "To use this number as your password, memorize it and type it without spaces in the two fields below. You will type it every time you open the app. You can also choose a number of your own.",
+    "숫자 비밀번호는 치기 쉬워요. 짧은 숫자는 폰을 뺏겨 분석당하면 풀릴 수 있어요. 14자리나 단어 4개가 훨씬 강해요." to
+        "A number is easy to type. A short number can be broken if the phone is taken and examined. 14 digits or 4 words are much stronger.",
+    "아는 사람이 맞힐 수 있는 숫자(전화번호, 기념일)는 10번 안에 풀려요." to
+        "A number that someone who knows you could guess (a phone number, an anniversary) is broken within 10 tries.",
+    "숫자 비밀번호에는 띄어쓰기를 넣을 수 없어요." to
+        "A number password cannot contain spaces.",
+    "숫자만이면 {0}자리 이상이어야 해요." to
+        "A number password needs at least {0} digits.",
+    "서로 다른 숫자가 4개 이상 들어 있어야 해요." to
+        "It needs at least 4 different digits.",
+    "맞히기 쉬운 숫자예요. 차례로 이어지거나 같은 토막이 되풀이돼요." to
+        "That number is easy to guess. It runs in order or repeats the same piece.",
+    "날짜로 읽히는 숫자예요. 생일이나 기념일은 아는 사람이 맞히기 쉬워요." to
+        "That number reads as a date. Someone who knows you can guess a birthday or an anniversary.",
+    "많은 사람이 쓰는 숫자예요." to
+        "Many people use that number.",
+    "숫자판이에요. 열 때마다 자리가 바뀌어요." to
+        "Number pad. The places change each time it opens.",
+    "숫자판" to
+        "Number pad",
+    "글자판" to
+        "Letters",
+    "이 문구를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
+        "Turn on Shuffle keys to keep this phrase from staying on the phone.",
+    "이 코드를 폰에 남기지 않으려면 자판 섞기를 켜세요." to
+        "Turn on Shuffle keys to keep this code from staying on the phone.",
+    "자판 섞기" to
+        "Shuffle keys",
+    "자판을 섞는 중이에요. 글쇠를 누를 때마다 자리가 바뀌어요. 켜기 전에 친 글에는 소용없어요." to
+        "Keys are being shuffled. They move after every press. This does nothing for text typed before you turned it on.",
     "지난 대화는 지웠지만 사라지는 메시지는 켜지 못했어요. 지금은 꺼져 있어서 쓰는 글이 저장돼요. 앱을 다시 연 뒤에 켜 주세요." to
         "Past messages were deleted, but disappearing messages could not be turned on. They are off now, so what you write is stored. Turn them on after opening the app again.",
     "대화는 지웠지만 상대는 지우지 못했어요. 앱을 다시 연 뒤에 한 번 더 지워 주세요." to
@@ -320,6 +378,8 @@ internal val ENGLISH_TEXTS = mapOf(
         "Closing this locks the app.",
     "닫고 잠그기" to
         "Close and lock",
+    "보기를 누르면 비밀번호가 메모리에 더 오래 남을 수 있어요." to
+        "Showing the password can make it stay in memory longer.",
     "불러 준 문구로 가입하기" to
         "Join with a spoken phrase",
     "이 문구로 가입하기" to

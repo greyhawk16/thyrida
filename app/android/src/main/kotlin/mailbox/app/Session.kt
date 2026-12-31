@@ -37,6 +37,7 @@ import mailbox.core.NotAllowed
 import mailbox.core.NotTold
 import mailbox.core.OutboxFull
 import mailbox.core.PasswordChange
+import mailbox.core.Passwords
 import mailbox.core.PendingInvite
 import mailbox.core.Phrase
 import mailbox.core.Room
@@ -166,6 +167,9 @@ class Session(
     private val scope = parent + SupervisorJob(parent.coroutineContext[Job])
     val guarded = platform.guarded
     val memberNumber: String = access.member.bytes.hex()
+
+    /** 값을 가려서 보안 칩에 맡기는 계산으로 가입한 계정인지. 잠금을 푼 뒤에만 알 수 있다. */
+    val blinded: Boolean = access.version >= 3
     private val state = MutableStateFlow(View(alert = platform.alert))
     val view: StateFlow<View> = state.asStateFlow()
 
@@ -191,6 +195,10 @@ class Session(
     @Volatile
     private var linked = false
     private val owed = java.util.concurrent.CopyOnWriteArrayList<Owed>()
+
+    /** 바꾸려는 새 비밀번호가 숫자만인지. 바꾸기가 끝난 것을 안 뒤에 적는다. 그 전에 적으면 끊겼을 때 옛 비밀번호와 어긋난다. */
+    @Volatile
+    private var nextDigits: Boolean? = null
 
     init {
         engine.alert = platform.alert
@@ -795,6 +803,11 @@ class Session(
         }
     }
 
+    /** 다음에 비밀번호 자판이 열릴 때부터 따른다. 잠금 화면과 비밀번호를 바꾸는 화면이 같은 값을 쓴다. */
+    fun setPasswordKeysMixed(on: Boolean) {
+        PasswordKeys.setMixed(platform, on)
+    }
+
     fun setSystemKeyboard(on: Boolean) = act { engine.setOption(SYSTEM_KEYBOARD, on) }
     fun setCapture(on: Boolean) = act { engine.setOption(CAPTURE, on) }
 
@@ -879,13 +892,21 @@ class Session(
         }
     }
 
-    /** 지금 비밀번호를 여러 번 틀리면 잠근다. 열린 폰을 든 사람이 비밀번호를 알아내는 데 쓰지 못하게 한다. */
-    fun changePassword(current: String, next: String) {
-        if (state.value.changingPassword) return
+    /**
+     * 지금 비밀번호를 여러 번 틀리면 잠근다. 열린 폰을 든 사람이 비밀번호를 알아내는 데 쓰지 못하게 한다.
+     * 두 배열은 화면이 넘긴 것이다. 열쇠를 다 만든 뒤에 덮는다. 빈 비밀번호는 시도하지 않는다.
+     */
+    fun changePassword(current: CharArray, next: CharArray) {
+        fun wipe() {
+            current.fill('\u0000')
+            next.fill('\u0000')
+        }
+        if (state.value.changingPassword || current.all { it.isWhitespace() } || next.all { it.isWhitespace() }) return wipe()
+        nextDigits = Passwords.isDigits(next)
         state.update { it.copy(changingPassword = true, passwordError = null) }
         act(tr("연결이 끊겼어요. 다시 연결되면 비밀번호가 바뀌었는지 알려 드릴게요.")) {
             try {
-                when (engine.changePassword(current.toCharArray(), next.toCharArray())) {
+                when (engine.changePassword(current, next)) {
                     PasswordChange.CHANGED -> passwordResult(true)
                     PasswordChange.REFUSED -> passwordError(NOT_CHANGED)
                     PasswordChange.WRONG -> if (++wrongPasswords < WRONG_LIMIT) {
@@ -904,6 +925,7 @@ class Session(
             } catch (_: IllegalStateException) {
                 passwordError(NOT_SAVED)
             } finally {
+                wipe()
                 state.update { it.copy(changingPassword = false) }
             }
         }
@@ -913,6 +935,7 @@ class Session(
 
     private fun passwordResult(changed: Boolean) {
         if (!changed) return notify(NOT_CHANGED)
+        nextDigits?.let { PasswordKeys.setDigits(platform, it) }
         notify(tr("비밀번호를 바꿨어요. 이제 새 비밀번호로만 열려요."))
         state.update { v -> v.copy(pages = v.pages.filter { it != Page.ChangePassword }) }
     }

@@ -1,6 +1,7 @@
 package mailbox.app
 
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.security.keystore.KeyProperties
@@ -32,6 +33,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.math.BigInteger
+import java.security.KeyPairGenerator
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import javax.crypto.KeyAgreement
 
 /**
  * 실제 폰에서 하는 시험. `app/android/phone-test.sh`로 돌린다.
@@ -118,6 +124,54 @@ class PhoneTest {
         }
         assertThrows(Exception::class.java) { CipherDb(file, ByteArray(32)).close() }
         CipherDb(file, key).use { assertEquals(1, it.query("SELECT id FROM t") { r -> r.long(0) }.size) }
+    }
+
+    private fun levelName(level: Int?) = when (level) {
+        KeyProperties.SECURITY_LEVEL_STRONGBOX -> "StrongBox"
+        KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "TEE"
+        KeyProperties.SECURITY_LEVEL_SOFTWARE -> "소프트웨어"
+        else -> "알 수 없음 ($level)"
+    }
+
+    /**
+     * 잠금의 새 계산(version 3)을 이 폰이 할 수 있는지 본다. 못 해도 실패가 아니다. 그 폰은 예전 계산(version 2)으로 가입한다.
+     * 확인하는 것: 키 합의용 키가 칩 안에 만들어지는지, 한 번에 걸리는 시간, 난수를 곱하는 소프트웨어 계산이 키 저장소 밖(앱 안)에서 도는지,
+     * 그리고 폰이 답한 대로 가입하고 열리는지.
+     */
+    @Test
+    fun blindedUnlock() = runBlocking {
+        report("기기: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, 보안 패치 ${Build.VERSION.SECURITY_PATCH}")
+        val strongBox = instrumentation.targetContext.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        report("폰이 알리는 별도 칩(StrongBox): " + if (strongBox) "있음" else "없음")
+        val keys = KeystoreKeys("trial-agree", strongBox)
+        keys.destroy()
+        // 아래의 securityLevels()는 서명, HMAC, 감싸기 키도 읽는다. 없으면 키를 잃은 것으로 알고 멈춘다.
+        keys.create()
+        val able = keys.createAgreement()
+        report("키 합의용 키: " + if (able) "칩 안에 만들어짐 (${levelName(keys.securityLevels()["agree"])})" else "만들지 못했거나 칩 밖에 있음. 이 폰은 예전 계산으로 가입한다")
+
+        val soft = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        val provider = KeyAgreement.getInstance("ECDH").apply { init(soft.private) }.provider.name
+        report("소프트웨어 키 합의를 하는 곳: $provider")
+        assertFalse(provider == "AndroidKeyStore")
+
+        if (able) {
+            fun fixed(n: BigInteger) = n.toByteArray().let { raw -> ByteArray(32).also { out -> for (i in 0 until minOf(32, raw.size)) out[31 - i] = raw[raw.size - 1 - i] } }
+            val w = (soft.public as ECPublicKey).w
+            val point = fixed(w.affineX) + fixed(w.affineY)
+            val first = keys.agree(point)
+            assertEquals(32, first.size)
+            assertArrayEquals(first, keys.agree(point))
+            report("칩의 키 합의 한 번: " + time(20) { keys.agree(point) })
+        }
+        keys.destroy()
+
+        val phone = TrialPhone("blind")
+        phone.join()
+        report("가입한 계산 방법: version ${phone.lock.version()}" + (phone.keys.securityLevels()["agree"]?.let { " (키 합의용 키: ${levelName(it)})" } ?: ""))
+        assertEquals(if (able) 3 else 2, phone.lock.version())
+        phone.unlock()
+        report("이 방법으로 잠금 풀기 전체: " + time(5) { phone.unlock() })
     }
 
     @Test

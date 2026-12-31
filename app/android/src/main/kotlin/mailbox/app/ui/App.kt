@@ -53,7 +53,7 @@ fun App(
         when (val s = stage) {
             Stage.Loading, Stage.ChooseLanguage -> Unit
             is Stage.Join -> JoinPage(s, messenger::setLanguage, messenger::readInvite, messenger::readPhrase)
-            is Stage.NewPassword -> NewPasswordPage(s, messenger::setPassword)
+            is Stage.NewPassword -> NewPasswordPage(s, messenger::setPasswordKeysMixed, messenger::setPassword)
             is Stage.Locked -> LockedPage(s, messenger::tryPassword)
             is Stage.Open -> OpenPages(s.session, onLock, onDeleted, messenger::setLanguage)
             Stage.Destroyed -> DestroyedPage(messenger::startOver)
