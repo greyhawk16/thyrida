@@ -230,7 +230,6 @@ class RubTest {
         assertEquals(1, submitted)
     }
 
-    /** 문지를 수 없는 사람의 접근성 서비스는 누르기로 넘긴다. 넘길 수 없는 때에는 누르기도 듣지 않는다. */
     /** 막대 자리에서는 화면 가장자리의 뒤로 가기 몸짓을 뺀다. 그러지 않으면 양 끝에서 시작한 문지르기가 막대에 오지 않는다. */
     @Test
     fun barKeepsEdgeSwipes() {
@@ -245,6 +244,7 @@ class RubTest {
         assertTrue("$kept", kept.any { it.height() > 0 && it.left <= bar.left.toInt() + 1 && it.right >= bar.right.toInt() - 1 })
     }
 
+    /** 문지를 수 없는 사람의 접근성 서비스는 누르기로 넘긴다. 넘길 수 없는 때에는 누르기도 듣지 않는다. */
     @Test
     fun accessibilityClickSubmits() {
         secret.type('a')

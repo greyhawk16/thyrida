@@ -173,7 +173,7 @@ fun RubChoice(onChange: (Boolean) -> Unit) =
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(tr("문질러서 열기"), style = MaterialTheme.typography.titleMedium)
-            Note(tr("비밀번호를 친 뒤 문질러야 열려요. 폰에 남는 비밀번호 터치 기록이 줄어요. 자판 섞기를 껐다면 켜 두세요."))
+            Note(tr("비밀번호를 친 뒤 문질러야 열려요. 폰에 남는 터치 기록이 줄지만 없어지지는 않아요. 자판 섞기를 대신하지 못해요."))
         }
         val title = tr("문질러서 열기")
         Switch(PasswordKeys.rub, onChange, Modifier.semantics { contentDescription = title })
