@@ -1735,16 +1735,14 @@ class ScreenTest {
         tap("시험용 카메라")
         see("비밀번호를 정해")
         tap("숫자로")
-        // 섞기를 끄면 문질러서 열기가 함께 켜지고, 숫자판은 보통 순서다.
+        // 섞기를 끄면 문질러서 열기가 함께 켜진다. 숫자판은 꺼도 섞인다.
         switchOf("비밀번호 자판 섞기").performScrollTo().performClick()
         field("비밀번호").performScrollTo().performClick()
         compose.waitForIdle()
-        gone(padNote)
-        val row = "12345".map { compose.onNodeWithContentDescription("$it").fetchSemanticsNode().boundsInRoot.left }
-        assertEquals(row.sorted(), row)
+        see(padNote)
         for (label in listOf("비밀번호", "한 번 더")) {
             field(label).performScrollTo().performClick()
-            compose.waitForIdle()
+            rested()
             keys(*digits.map { "$it" }.toTypedArray())
         }
         compose.onAllNodesWithText("가입하기").assertCountEquals(0)
@@ -1760,6 +1758,7 @@ class ScreenTest {
         field("지금 비밀번호").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription("한/영").assertCountEquals(0)
+        rested()
         keys(*digits.map { "$it" }.toTypedArray())
         typePassword("새 비밀번호", PASSWORD)
         typePassword("한 번 더", PASSWORD)
@@ -1787,12 +1786,44 @@ class ScreenTest {
         start()
         see("잠겨 있어요")
         field("비밀번호").performClick()
-        compose.waitForIdle()
+        rested()
         keys(*digits.map { "$it" }.toTypedArray())
         compose.onAllNodesWithText("열기").assertCountEquals(0)
         keys("완료")
         compose.waitForIdle()
         assertEquals(Stage.Locked(), messenger.stage.value)
+        rub("문질러서 열기", 700)
+        see("아직 연결한 상대가 없어요")
+    }
+
+    /** 섞기를 끈 사람의 글자 비밀번호에 든 숫자도 섞인 자리에서 쳐진다. 그려진 숫자가 들어가 계정이 열린다. */
+    @Test
+    fun digitsInWordPasswordAreMixedWhenSwitchIsOff() {
+        val words = "가을 37 하늘 8251"
+        val first = Messenger(FakePlatform(), scope)
+        first.readInvite(ServerInvite("test", core.invite()).encode())
+        val until = System.currentTimeMillis() + 10_000
+        while (first.stage.value !is Stage.NewPassword && System.currentTimeMillis() < until) Thread.sleep(20)
+        first.setPasswordKeysMixed(false)
+        first.setPassword(words.toCharArray())
+        while (first.stage.value !is Stage.Open && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(first.stage.value is Stage.Open)
+
+        start()
+        see("잠겨 있어요")
+        field("비밀번호").performClick()
+        rested()
+        gone(mixNote)
+        keys(tr("기호와 숫자"))
+        rested()
+        see("비밀번호의 숫자는 늘 자리가 섞여 있어요.")
+        // 기호는 제자리다.
+        val marks = "@#%&*".map { compose.onNodeWithContentDescription("$it").fetchSemanticsNode().boundsInRoot.left }
+        assertEquals(marks.sorted(), marks)
+        keys(tr("기호와 숫자"))
+        typePassword("비밀번호", words)
+        keys("완료")
+        // 섞기를 끄면 문질러서 열기가 함께 켜져 있다.
         rub("문질러서 열기", 700)
         see("아직 연결한 상대가 없어요")
     }
