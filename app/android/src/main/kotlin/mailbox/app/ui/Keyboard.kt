@@ -118,6 +118,36 @@ class KeyboardHost {
     private val random = SecureRandom()
 
     /**
+     * 비밀번호 칸의 숫자 글쇠는 설정의 스위치와 상관없이 늘 섞는다. 숫자는 글쇠가 열 개뿐이라 자리가 곧 값이고,
+     * 숫자만으로 된 비밀번호는 좌표 몇 개로 다 드러난다. 스위치가 꺼져 있을 때 쓰는 판이 이 둘이다.
+     * 앞의 것은 숫자판, 뒤의 것은 기호판 첫 줄이다. 열 때, 칸이 바뀌거나 비워질 때에만 새로 섞고 판을 오가는 것으로는 바꾸지 않는다.
+     * 어느 판을 먼저 여는지 적어 둔 파일([PasswordKeys.digits])과는 상관없다.
+     */
+    private val digitOrders = List(2) { IntArray(DIGITS.length) }
+
+    /** 비밀번호 칸인데 판 전체를 섞지 않는 동안. 이때는 숫자 글쇠만 섞여 있다. */
+    internal val digitsMixed get() = !mixed && target?.secret != null
+
+    private fun mixDigits() {
+        for (order in digitOrders) {
+            for (i in order.indices) order[i] = i
+            for (i in order.lastIndex downTo 1) {
+                val j = random.nextInt(i + 1)
+                val kept = order[i]
+                order[i] = order[j]
+                order[j] = kept
+            }
+        }
+        resting = true
+        board++
+    }
+
+    private fun digits(pad: Boolean): String {
+        val order = digitOrders[if (pad) 0 else 1]
+        return String(CharArray(order.size) { DIGITS[order[it]] })
+    }
+
+    /**
      * [secret]은 비밀번호 칸이다. 사용자가 설정에서 끄지 않았으면 섞고, 띄어쓰기를 넣은 뒤에 판을 바꾼다. 한 단어는 한 판에서 친다.
      * [each]는 단어 목록에서 뽑은 문구처럼 한 번 섞은 판으로는 지켜지지 않는 값을 넣는 칸이다. 글쇠를 넣을 때마다 다시 섞는다.
      * 나머지 칸은 켤 때 한 번만 섞는다.
@@ -146,8 +176,20 @@ class KeyboardHost {
         touched++
         target?.secret?.onWipe = null
         target = next
-        next?.secret?.onWipe = { if (target === next) mix(PasswordKeys.mixed) }
-        mix(next?.secret != null && PasswordKeys.mixed)
+        next?.secret?.onWipe = { if (target === next) mixPassword() }
+        if (next?.secret != null) mixPassword() else {
+            mix(false)
+            digitOrders.forEach { it.fill(0) }
+            resting = false
+        }
+    }
+
+    /** 비밀번호 칸의 새 판. 스위치가 켜져 있으면 판 전체를, 꺼져 있으면 숫자 글쇠만 섞는다. */
+    private fun mixPassword() {
+        if (PasswordKeys.mixed) mix(true) else {
+            mix(false)
+            mixDigits()
+        }
     }
 
     /**
@@ -155,7 +197,7 @@ class KeyboardHost {
      * 가입하며 비밀번호를 정하는 화면에서는 스위치를 누르는 즉시 두 칸에 적용된다.
      */
     internal fun passwordKeys(mixed: Boolean) {
-        if (target?.secret != null && mixed != this.mixed) mix(mixed)
+        if (target?.secret != null && mixed != this.mixed) mixPassword()
     }
 
     /** 비밀번호 칸에서는 띄어쓰기를 섞지 않는다. 자리가 바뀌면 찾기 힘들고, 계획의 계산은 처음부터 그 자리가 알려진 것으로 잡았다. */
@@ -191,6 +233,12 @@ class KeyboardHost {
         if (mark == touched) mix(false)
     }
 
+    /**
+     * [row]째 줄의 글쇠가 섞은 직후라 잠깐 눌리지 않는지. 판 전체를 섞었으면 모든 줄이고,
+     * 숫자만 섞었으면 숫자가 있는 줄(숫자판의 줄들, 기호판의 첫 줄)뿐이다. 제자리인 글자는 바로 받는다.
+     */
+    internal fun rests(row: Int) = resting && (mixed || (digitsMixed && (layer == Layer.DIGITS || (layer == Layer.SYMBOLS && row == 0))))
+
     /** 섞은 뒤 [SETTLE]이 지나면 화면이 부른다. */
     internal fun settle(at: Int) {
         if (at == board) resting = false
@@ -219,7 +267,17 @@ class KeyboardHost {
     /** 지금 글자판의 글쇠. 섞는 동안에는 띄어쓰기도 글쇠 하나로 들어 있다. 윗글자는 아랫글자와 같은 자리에 온다. */
     internal val rows: List<String>
         get() {
-            if (!mixed) return if (shift) layer.shifted else layer.rows
+            if (!mixed) {
+                val plain = if (shift) layer.shifted else layer.rows
+                if (target?.secret == null) return plain
+                board
+                // 숫자만 섞는다. 기호판의 첫 줄은 윗글자에서도 같은 숫자 줄이라 같은 판을 쓴다.
+                return when (layer) {
+                    Layer.DIGITS -> digits(pad = true).let { listOf(it.substring(0, plain[0].length), it.substring(plain[0].length), "") }
+                    Layer.SYMBOLS -> listOf(digits(pad = false)) + plain.drop(1)
+                    else -> plain
+                }
+            }
             board
             val cells = if (shift) layer.shiftedCells else layer.cells
             val order = orders[layer.ordinal]
@@ -240,6 +298,7 @@ class KeyboardHost {
         shift = false
         // 섞는 동안에는 글자판이 바뀌면 글쇠의 그림이 통째로 바뀐다. 옛 그림을 보고 누른 글쇠는 버린다.
         if (mixed) if (each) reshuffle() else board++
+        else if (digitsMixed) board++
     }
 
     /**
@@ -248,7 +307,7 @@ class KeyboardHost {
      * 빠진 글자는 칸에서 보이지만 틀린 글자는 보이지 않을 수 있다.
      */
     internal fun type(row: Int, at: Int, drawn: Int = board) {
-        if (drawn != board || (mixed && resting)) return
+        if (drawn != board || rests(row)) return
         val c = rows[row].getOrNull(at) ?: return
         type(c)
         if (mixed && each) reshuffle()
@@ -336,6 +395,7 @@ internal enum class Layer(val rows: List<String>, val shifted: List<String>) {
 
 /** 섞은 판의 첫 두 줄에 놓는 글쇠 수. 나머지는 셋째 줄에 놓는다. */
 private const val WIDE = 10
+private const val DIGITS = "1234567890"
 
 /** 섞은 뒤 글쇠를 받지 않는 시간. */
 private const val SETTLE = 250L
@@ -597,7 +657,8 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
     val mixed = host.mixed
     val rows = host.rows
     val drawn = host.board
-    val resting = mixed && host.resting
+    val resting = (mixed || host.digitsMixed) && host.resting
+    val rests = List(3) { host.rests(it) }
     LaunchedEffect(drawn, resting) {
         if (resting) {
             delay(SETTLE)
@@ -608,18 +669,19 @@ private fun Keyboard(host: KeyboardHost, target: KeyboardHost.Target) = Column(
     val passwords = PasswordKeys.mixed
     LaunchedEffect(passwords) { host.passwordKeys(passwords) }
     if (target.secret == null) MixSwitch(mixed, host.each) { host.switch(!mixed) }
-    else if (mixed && host.layer == Layer.DIGITS) MixNote(tr("숫자판이에요. 열 때마다 자리가 바뀌어요."))
+    else if (host.layer == Layer.DIGITS) MixNote(tr("숫자판이에요. 열 때마다 자리가 바뀌어요."), whole = mixed)
     else if (mixed) MixNote(tr("비밀번호 자판이에요. 띄어쓰기를 누르면 자리가 바뀌어요."))
-    if (host.layer == Layer.DIGITS) return@Column DigitKeys(host, target, rows, resting, drawn)
+    else if (host.layer == Layer.SYMBOLS) MixNote(tr("비밀번호의 숫자는 늘 자리가 섞여 있어요."), whole = false)
+    if (host.layer == Layer.DIGITS) return@Column DigitKeys(host, target, rows, rests[0], drawn)
     KeyRow {
-        rows[0].forEachIndexed { at, c -> Letter(c, resting) { host.type(0, at, drawn) } }
+        rows[0].forEachIndexed { at, c -> Letter(c, rests[0]) { host.type(0, at, drawn) } }
     }
     KeyRow(inset = rows[1].length < WIDE) {
-        rows[1].forEachIndexed { at, c -> Letter(c, resting) { host.type(1, at, drawn) } }
+        rows[1].forEachIndexed { at, c -> Letter(c, rests[1]) { host.type(1, at, drawn) } }
     }
     KeyRow {
         Key(if (host.layer == Layer.SYMBOLS) (if (host.shift) "2/2" else "1/2") else "⇧", 1.5f, tr("윗글자"), strong = host.shift) { host.shift = !host.shift }
-        rows[2].forEachIndexed { at, c -> Letter(c, resting) { host.type(2, at, drawn) } }
+        rows[2].forEachIndexed { at, c -> Letter(c, rests[2]) { host.type(2, at, drawn) } }
         Key("⌫", 1.5f, tr("지우기"), repeats = true) { host.erase() }
     }
     KeyRow {
@@ -675,8 +737,13 @@ private fun MixSwitch(on: Boolean, each: Boolean, onChange: (Boolean) -> Unit) =
 }
 
 @Composable
-private fun MixNote(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier.padding(horizontal = 4.dp), MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
+private fun MixNote(text: String, modifier: Modifier = Modifier, whole: Boolean = true) =
+    Text(
+        text, modifier.padding(horizontal = 4.dp),
+        // 판 전체를 섞는 동안에는 자판의 바탕색이 다르다. 숫자만 섞을 때는 보통 바탕이다.
+        if (whole) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+        style = MaterialTheme.typography.labelMedium,
+    )
 
 /** 글자판의 글쇠 하나. 섞은 판에서는 띄어쓰기도 여기에 온다. */
 @Composable
