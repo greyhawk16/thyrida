@@ -310,8 +310,10 @@ internal val ENGLISH_TEXTS = mapOf(
         "If you make your own, it needs spaces for the shuffling to work well. The suggested words are fine.",
     "비밀번호 자판 섞기" to
         "Shuffle password keys",
-    "켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 누른 자리가 폰에 남아 비밀번호가 드러날 수 있어요. 문질러서 열기는 이것을 줄일 뿐이에요." to
-        "When on, the letters move and typing is slower. When off, the places you pressed stay on the phone and can reveal the password. Rub to open only reduces this.",
+    "켜면 글자 자리가 바뀌어 치기 느려져요. 끄면 누른 자리가 폰에 남아 비밀번호가 드러날 수 있어요. 문질러서 열기는 이것을 줄일 뿐이에요. 비밀번호의 숫자는 이 설정과 상관없이 늘 섞여요." to
+        "When on, the letters move and typing is slower. When off, the places you pressed stay on the phone and can reveal the password. Rub to open only reduces this. The digits of a password are always shuffled, whatever this setting is.",
+    "비밀번호의 숫자는 늘 자리가 섞여 있어요." to
+        "The digits of a password are always shuffled.",
     "단어로" to
         "Words",
     "숫자로" to
